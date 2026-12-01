@@ -118,6 +118,11 @@ def require_local_token(authorization: str) -> None:
         raise HTTPException(status_code=401, detail="Authentication required")
 
 
+@app.get("/health")
+async def health():
+    return {"status": "ok", "source": "model" if PROVIDER else "fixture"}
+
+
 @app.post("/v1/memory", response_model=MemoryResponse)
 async def get_memory(request: MemoryRequest, authorization: str = Header(default="")) -> MemoryResponse:
     require_local_token(authorization)

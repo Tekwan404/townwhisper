@@ -17,5 +17,27 @@ services:
       interval: 2s
       timeout: 3s
       retries: 15
+  api:
+    build: .
+    environment:
+      PHASE0_DB_PASSWORD: ${PHASE0_DB_PASSWORD:?Set PHASE0_DB_PASSWORD}
+      PHASE0_TOKEN: ${PHASE0_TOKEN:?Set PHASE0_TOKEN}
+      TOWNWHISPER_MODEL: ${TOWNWHISPER_MODEL:-}
+      TOWNWHISPER_BASE_URL: ${TOWNWHISPER_BASE_URL:-}
+      TOWNWHISPER_API_KEY: ${TOWNWHISPER_API_KEY:-}
+      TOWNWHISPER_ALLOW_PAID: ${TOWNWHISPER_ALLOW_PAID:-0}
+      TOWNWHISPER_MODEL_CALL_LIMIT: ${TOWNWHISPER_MODEL_CALL_LIMIT:-50}
+      TOWNWHISPER_MODEL_TIMEOUT: ${TOWNWHISPER_MODEL_TIMEOUT:-40}
+      TOWNWHISPER_DISABLE_THINKING: ${TOWNWHISPER_DISABLE_THINKING:-0}
+    ports:
+      - "127.0.0.1:${TOWNWHISPER_API_PORT:-8765}:8765"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
 volumes:
   phase0-data:
