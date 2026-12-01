@@ -38,7 +38,7 @@ class GameContextTests(unittest.TestCase):
     def test_self_chat_omits_relationship_and_unavailable_mood(self):
         actor = SimpleNamespace(sim_id=101, full_name="", relationship_tracker=Mock())
         self.assertEqual(collect_context(actor, actor, None, None), {
-            "recipient_name": "Sim",
+            "recipient_name": "Собеседник",
             "personality_traits": [],
             "equipped_traits": [],
         })
