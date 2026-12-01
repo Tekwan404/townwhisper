@@ -49,7 +49,7 @@ class PieMenuTests(unittest.TestCase):
         ):
             data = resources[key]
             self.assertEqual(data[:7], b"STBL\x05\x00\x00")
-            self.assertEqual(struct.unpack_from("<Q", data, 7)[0], 5)
+            self.assertEqual(struct.unpack_from("<Q", data, 7)[0], 7)
             offset = 21
             for entry_id, expected in ((text_id, label), (phone_id, phone_label)):
                 stored_id, flags, length = struct.unpack_from("<IBH", data, offset)

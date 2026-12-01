@@ -66,9 +66,11 @@ def show_options(actor):
     settings = load_settings()
     key = uuid.uuid4().hex
     _session = (key, actor, zone)
-    if show_game_options(actor, key, settings, lambda: current(actor, zone)):
-        return True
-    show_fallback_option(actor, zone, tuple(DEFAULTS))
+    def fallback():
+        show_fallback_option(actor, zone, tuple(DEFAULTS))
+
+    if not show_game_options(actor, key, settings, lambda: current(actor, zone), fallback):
+        fallback()
     return True
 
 

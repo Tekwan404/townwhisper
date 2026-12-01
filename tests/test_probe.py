@@ -64,6 +64,46 @@ class ProbeTests(unittest.TestCase):
         with psycopg.connect(DSN) as conn:
             conn.execute("DELETE FROM phase0_turn WHERE operation_id = %s", (operation_id,))
             conn.execute("DELETE FROM townwhisper_turn_job WHERE operation_id = %s", (operation_id,))
+            conn.execute("DELETE FROM townwhisper_forgotten_operation WHERE operation_id = %s", (operation_id,))
+            conn.execute("DELETE FROM townwhisper_autonomy_call WHERE operation_id = %s", (operation_id,))
+
+    def test_playable_fixture_scene_memory_control_and_autonomy(self):
+        def call(path, body):
+            request = Request("http://127.0.0.1:{}{}".format(self.port, path), json.dumps(body).encode(),
+                              {"Authorization": "Bearer " + KEY, "Content-Type": "application/json"})
+            with urlopen(request, timeout=5) as response:
+                return json.load(response)
+
+        branch, scene = str(uuid.uuid4()), str(uuid.uuid4())
+        scope = {"branch_id": branch, "actor_sim_id": "51", "sim_id": "52"}
+        first = dict(self.payload(), **scope, scene_id=scene, speech_style="whisper",
+                     prompt="Обещаю принести чай, обнимемся?", game_context={
+                         "recipient_name": "Мира", "mood": "Happy", "mood_reason": "GoodConversation",
+                         "nearby": ["Олег"], "needs": {"hunger": -25}, "location": "Парк", "game_time": "12:05",
+                     })
+        other = dict(self.payload(), branch_id=branch, actor_sim_id="51", sim_id="53", scene_id=scene,
+                     game_context={"recipient_name": "Олег", "mood": "Angry"}, speech_style="shout")
+        a = self.send(first)
+        b = self.send(other)
+        self.assertEqual((a["emotion"], a["action"], a["importance"], b["emotion"]), ("joy", "hug", 2, "anger"))
+        self.assertNotEqual(a["reply"], b["reply"])
+        recall = dict(self.payload(), **scope, scene_id=str(uuid.uuid4()), prompt="Помнишь чай?")
+        self.assertIn("принести чай", self.send(recall)["reply"])
+        self.assertEqual(call("/v1/memory/erase", dict(scope, mode="last")), {"erased": 1})
+        with self.assertRaises(HTTPError) as erased:
+            self.send(recall)
+        self.assertEqual(erased.exception.code, 409)
+        self.assertEqual(call("/v1/memory/erase", dict(scope, mode="pair")), {"erased": 1})
+        self.assertEqual(call("/v1/memory", scope)["turns"], [])
+        self.assertEqual(len(call("/v1/memory", dict(scope, sim_id="53"))["turns"]), 1)
+
+        autos = [dict(self.payload(), **scope, autonomous=True, prompt="Мира, как твой день?") for _ in range(4)]
+        for line in autos[:3]:
+            self.assertEqual(self.send(line)["reply"], line["prompt"])
+        self.assertEqual(self.send(autos[0]), self.send(autos[0]))
+        with self.assertRaises(HTTPError) as limit:
+            self.send(autos[-1])
+        self.assertEqual(limit.exception.code, 429)
 
     def send(self, payload, key=KEY):
         try:

@@ -251,13 +251,17 @@ def show_turn(sim_info, context, turn, style="normal"):
             return
     if context[3] and style not in ("thought", "whisper") and get_setting("actions"):
         try_speech_action(turn.get("action"), target, actor)
-    if get_setting("bubbles") and show_anchored_speech(sim_info, target, title, turn["reply"],
-                                                      turn.get("emotion"), can_present, style):
-        return
     moods = {"joy": "Радость", "sadness": "Грусть", "anger": "Злость", "flirt": "Флирт",
              "embarrassment": "Смущение", "fear": "Страх", "boredom": "Скука", "surprise": "Удивление"}
     label = {"whisper": "Шёпот", "shout": "Крик", "thought": "Мысль"}.get(style) or moods.get(turn.get("emotion"))
-    show_native_notice(sim_info, recipient, title + (" · " + label if label else ""), turn["reply"])
+
+    def fallback():
+        show_native_notice(sim_info, recipient, title + (" · " + label if label else ""), turn["reply"])
+
+    if not get_setting("bubbles") or not show_anchored_speech(
+        sim_info, target, title, turn["reply"], turn.get("emotion"), can_present, style, fallback,
+    ):
+        fallback()
 
 
 def show_native_notice(actor, recipient, title, text):
@@ -276,10 +280,15 @@ def test_native_speech(actor, recipient):
     context = (str(actor.sim_id), zone, recipient, True, None)
     text = ("Привет! Это облачко Townwhisper. Поверни камеру и проверь, что реплика остаётся над симом. "
             "Эта длинная строка должна переноситься.")
-    if show_anchored_speech(actor, sim, sim_name(recipient), text, "joy", lambda: is_current_context(context)):
-        return True
-    show_native_notice(actor, recipient, "Проверка Townwhisper", "Игровой виджет ещё не подтвердил загрузку.")
-    return False
+    title = sim_name(recipient)
+
+    def fallback():
+        show_native_notice(actor, recipient, title + " · Радость", text)
+
+    if not show_anchored_speech(actor, sim, title, text, "joy",
+                                lambda: is_current_context(context), fallback=fallback):
+        fallback()
+    return True
 
 
 @sims4.commands.Command("dialogueprobe.chat", command_type=sims4.commands.CommandType.Live)
@@ -330,9 +339,15 @@ def show_chat(
     context = (str(sim_info.sim_id), zone, recipient, requires_instance, branch_id)
     session = uuid.uuid4().hex
     _composer = (session, sim_info, context, token, previous_operation_id, [])
-    if show_game_composer(sim_info, session, sim_name(recipient), lambda: is_current_context(context)):
-        return True
-    fallback_composer(session, sim_info, recipient, description)
+
+    def current():
+        return _composer is not None and _composer[0] == session and is_current_context(context)
+
+    def fallback():
+        fallback_composer(session, sim_info, recipient, description)
+
+    if not show_game_composer(sim_info, session, sim_name(recipient), current, fallback):
+        fallback()
     return True
 
 

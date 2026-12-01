@@ -10,7 +10,7 @@ from sims4.collections import AttributeDict
 from ui.ui_dialog_generic import UiDialogTextInputOkCancel
 from ui.ui_text_input import UiTextInput, _TextInputLengthFixed
 
-from phase0_context import collect_context
+from phase0_context import collect_context, collect_scene
 from phase0_dialogue import CHAT_TIMEOUT_SECONDS, localized, read_local_token, request_async, show_reply, sim_name, valid_token
 from phase0_wire import exchange_memory, post_json
 from townwhisper_branch import current_branch
@@ -75,12 +75,31 @@ def open_profile(actor, recipient):
         return False
     title = "Профиль · " + sim_name(recipient)
     snapshot = collect_context(actor, recipient, RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK)
+    try:
+        collect_scene(snapshot, recipient, (actor,))
+    except (AttributeError, TypeError, ValueError):
+        pass
     profile = []
     relationship = snapshot.get("relationship")
     if relationship:
         profile.append(describe_relationship(relationship["friendship"], relationship["romance"]))
     if snapshot.get("personality_traits"):
         profile.append("Черты: " + ", ".join(snapshot["personality_traits"][:6]))
+    if snapshot.get("mood"):
+        profile.append("Настроение: " + snapshot["mood"] + (
+            " · " + snapshot["mood_reason"] if snapshot.get("mood_reason") else ""
+        ))
+    if snapshot.get("careers"):
+        profile.append("Карьера: " + ", ".join(snapshot["careers"]))
+    moment = " · ".join(snapshot[key] for key in ("location", "game_time") if snapshot.get(key))
+    if moment:
+        profile.append(moment)
+    if snapshot.get("needs"):
+        labels = {"hunger": "голод", "energy": "энергия", "bladder": "туалет",
+                  "fun": "досуг", "social": "общение", "hygiene": "гигиена"}
+        profile.append("Потребности: " + ", ".join(
+            "{} {:.0f}".format(labels[need], value) for need, value in snapshot["needs"].items()
+        ))
 
     def valid_context():
         active = services.active_sim_info()

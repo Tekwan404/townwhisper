@@ -46,8 +46,9 @@ package
         private static var body:Shape;
         private static var lines:Array;
         private static var revealTimer:Timer;
-        private static var characterCount:int;
-        private static var bodyLength:int;
+        private static var revealLine:int;
+        private static var revealColumn:int;
+        private static var bubbleHeight:int;
 
         public static function Enable(stage:Stage):void
         {
@@ -92,9 +93,10 @@ package
             if (fields[0] == "speech" && (fields.length == 5 || fields.length == 6) &&
                 /^[1-9][0-9]{0,19}$/.test(fields[1]))
             {
-                if (pending.length < 6)
-                    pending.push(fields);
+                if (pending.length >= 6) throw new Error("Speech queue full");
+                pending.push(fields);
                 if (!anchor) nextSpeech();
+                CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-speech-queued");
                 return;
             }
             throw new Error("Invalid dialogue frame");
@@ -165,6 +167,7 @@ package
             option(fields[1], "actions", "Действия симов", 152, fields[4] == "1");
             viewport.addEventListener(Event.RESIZE, positionComposer);
             positionComposer();
+            CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-options-received");
         }
 
         private static function option(key:String, preference:String, title:String, y:Number, enabled:Boolean):void
@@ -254,9 +257,9 @@ package
             if (!EMOTIONS.hasOwnProperty(emotion)) emotion = "neutral";
             var palette:Array = EMOTIONS[emotion];
             lines = SpeechLettering.wrap(text, 33);
-            bodyLength = lines.join("").length;
-            characterCount = 0;
+            revealLine = revealColumn = 0;
             var height:int = 51 + lines.length * 15;
+            bubbleHeight = height;
             anchor = new Sprite();
             anchor.mouseEnabled = anchor.mouseChildren = false;
             card = new Sprite();
@@ -333,21 +336,28 @@ package
 
         private static function reveal(event:TimerEvent):void
         {
-            if (card) card.alpha = fade.currentCount / 6;
+            var progress:Number = fade.currentCount / 6;
+            card.alpha = progress;
+            card.scaleX = card.scaleY = .92 + .08 * progress;
+            card.x = -175 * card.scaleX;
+            card.y = -bubbleHeight * card.scaleY - 13;
         }
 
         private static function typeNext(event:TimerEvent):void
         {
-            characterCount += 2;
-            var count:int = characterCount;
-            body.graphics.clear();
-            for (var i:int = 0; i < lines.length && count > 0; i++)
+            var remaining:int = 2;
+            while (remaining > 0 && revealLine < lines.length)
             {
-                var line:String = lines[i];
-                SpeechLettering.draw(body.graphics, line.substr(0, count), 18, 42 + i * 15, 1.48, 0x272132);
-                count -= line.length;
+                var line:String = lines[revealLine];
+                var count:int = Math.min(remaining, line.length - revealColumn);
+                if (count > 0)
+                    SpeechLettering.draw(body.graphics, line.substr(revealColumn, count),
+                                          18 + revealColumn * 8.88, 42 + revealLine * 15, 1.48, 0x272132);
+                remaining -= count;
+                revealColumn += count;
+                if (revealColumn >= line.length) { revealLine++; revealColumn = 0; }
             }
-            if (characterCount >= bodyLength) revealTimer.stop();
+            if (revealLine >= lines.length) revealTimer.stop();
         }
 
         private static function beginExit(event:TimerEvent):void

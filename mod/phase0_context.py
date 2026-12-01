@@ -83,9 +83,9 @@ def collect_scene(profile, recipient, witnesses):
         mood = buffs.get_mood()
         best_reason = (0, "")
         for buff in buffs:
-            weights = buff.effect_modification.get_mood_category_weight_mapping()
-            name = tuning_label(buff.buff_type, "buff_")
-            best_reason = max(best_reason, (weights.get(mood, 0), name))
+            if buff.mood_type is mood:
+                name = tuning_label(buff.buff_type, "buff_")
+                best_reason = max(best_reason, (buff.mood_weight, name))
         if best_reason[0] > 0 and best_reason[1]:
             profile["mood_reason"] = best_reason[1]
 

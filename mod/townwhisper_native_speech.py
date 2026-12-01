@@ -13,6 +13,7 @@ from townwhisper_speech_wire import EMOTIONS, HUD_DIALOGUE_PREFIX, HUD_PHONE_PRE
 
 _ready = set()
 _sending = None
+_awaiting = None
 _frames = []
 BATCH_SIZE = 96
 
@@ -39,38 +40,41 @@ def widget_status(state: str = "", _connection=None):
     elif state == "unloaded":
         _ready.discard(PREFIX)
     elif state not in ("received", "rejected", "phone-received", "hud-phone-received",
-                       "hud-composer-received", "hud-speech-bound", "hud-wire-rejected"):
+                       "hud-composer-received", "hud-options-received", "hud-speech-queued",
+                       "hud-speech-bound", "hud-wire-rejected"):
         return
     _trace(state)
+    if _awaiting is not None and state in (_awaiting[1], "hud-wire-rejected"):
+        finish_ack(state == _awaiting[1])
 
 
-def show_anchored_speech(owner, target, speaker, text, emotion, is_current, style="normal"):
+def show_anchored_speech(owner, target, speaker, text, emotion, is_current, style="normal", fallback=None):
     if target is None:
         return False
     try:
         if HUD_DIALOGUE_PREFIX in _ready:
             frame = encode_hud(HUD_DIALOGUE_PREFIX, "speech", target.id, speaker[:80], text[:400],
                                emotion if emotion in EMOTIONS else "neutral", style)
-            return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX)
+            return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-speech-queued", fallback)
         frame = encode_frame(target.id, speaker, text, emotion)
     except (UnicodeError, ValueError):
         return False
     return send_widget_frame(owner, frame, is_current)
 
 
-def show_game_composer(owner, session, speaker, is_current):
+def show_game_composer(owner, session, speaker, is_current, fallback=None):
     frame = encode_hud(HUD_DIALOGUE_PREFIX, "compose", session, speaker[:80])
-    return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX)
+    return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-composer-received", fallback)
 
 
-def show_game_options(owner, session, settings, is_current):
+def show_game_options(owner, session, settings, is_current, fallback=None):
     frame = encode_hud(HUD_DIALOGUE_PREFIX, "settings", session, *(
         int(settings[key]) for key in ("bubbles", "autonomy", "actions")
     ))
-    return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX)
+    return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-options-received", fallback)
 
 
-def send_widget_frame(owner, frame, is_current, prefix=PREFIX):
+def send_widget_frame(owner, frame, is_current, prefix=PREFIX, ack=None, fallback=None):
     if not is_current():
         return False
     if prefix not in _ready:
@@ -78,21 +82,21 @@ def send_widget_frame(owner, frame, is_current, prefix=PREFIX):
         return False
     if len(_frames) >= 8:
         return False
-    _frames.append((owner, frame, is_current, prefix))
+    _frames.append((owner, frame, is_current, prefix, ack, fallback))
     start_frame()
     return True
 
 
 def start_frame():
     global _sending
-    if _sending is not None or not _frames:
+    if _sending is not None or _awaiting is not None or not _frames:
         return
-    owner, frame, is_current, prefix = _frames.pop(0)
+    owner, frame, is_current, prefix, ack, fallback = _frames.pop(0)
     cursor = 0
 
     def send_next(alarm):
         nonlocal cursor
-        global _sending
+        global _sending, _awaiting
         distributor = Distributor.instance()
         if prefix in _ready and is_current():
             end = min(cursor + BATCH_SIZE, len(frame))
@@ -102,6 +106,13 @@ def start_frame():
             if cursor < len(frame):
                 return
             _trace("sent")
+            if ack and fallback:
+                timeout = alarms.add_alarm_real_time(
+                    owner, clock.interval_in_real_seconds(2.5), expire_ack, cross_zone=True
+                )
+                _awaiting = (timeout, ack, is_current, fallback)
+        elif fallback is not None and is_current():
+            fallback()
         if _sending is not None:
             alarms.cancel_alarm(alarm)
             _sending = None
@@ -112,14 +123,35 @@ def start_frame():
     )
 
 
+def finish_ack(accepted):
+    global _awaiting
+    if _awaiting is None:
+        return
+    timeout, _, is_current, fallback = _awaiting
+    _awaiting = None
+    alarms.cancel_alarm(timeout)
+    if not accepted and is_current():
+        _trace("hud-fallback")
+        fallback()
+    start_frame()
+
+
+def expire_ack(alarm):
+    if _awaiting is not None and _awaiting[0] is alarm:
+        finish_ack(False)
+
+
 def _clear_at_zone_end(original):
     @wraps(original)
     def on_teardown(zone, client):
-        global _sending
+        global _sending, _awaiting
         _frames[:] = []
         if _sending is not None:
             alarms.cancel_alarm(_sending)
             _sending = None
+        if _awaiting is not None:
+            alarms.cancel_alarm(_awaiting[0])
+            _awaiting = None
         for prefix in _ready:
             Distributor.instance().add_op_with_no_owner(SendUIMessage(prefix + "Clear"))
         if _ready:
