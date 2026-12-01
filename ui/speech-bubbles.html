@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Облачка разговора</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100svh; display: grid; place-items: center;
+    color: #f8eafa; font: 16px/1.5 "Segoe UI", sans-serif;
+    background: #21182d;
+  }
+  main {
+    position: relative; isolation: isolate; overflow: hidden;
+    width: min(960px, 100%); min-height: 560px; padding: 42px clamp(20px, 6vw, 64px);
+    display: grid; grid-template-rows: auto 1fr; gap: 34px;
+    background:
+      radial-gradient(ellipse at 86% 11%, #784f65, transparent 51%),
+      radial-gradient(ellipse at 7% 99%, #45405c, transparent 52%),
+      linear-gradient(135deg, #2d2239, #2d203b 60%, #462943);
+  }
+  main::after {
+    content: ""; position: absolute; z-index: -1; inset: 0; opacity: .19;
+    background-image: radial-gradient(#f9d4c0 1px, transparent 1px);
+    background-size: 36px 36px; mask-image: linear-gradient(black, transparent 77%);
+  }
+  h1 { margin: 0; font: 500 clamp(26px, 5vw, 43px)/1.1 Georgia, serif; }
+  .scene { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(28px, 6vw, 90px); align-items: center; }
+  .speaker { display: grid; gap: 34px; justify-items: start; }
+  .speaker + .speaker { margin-top: 90px; }
+  .speech {
+    --paper: #ffe9d4; --edge: #e7a989; --accent: #994827;
+    padding: 17px 24px 20px; border: 1px solid var(--edge);
+    background: var(--paper); color: #291e32;
+    border-radius: 26px 28px 28px 12px; position: relative;
+    box-shadow: 0 10px 24px #1d14285e, inset 0 1px #fff8ee;
+    overflow-wrap: anywhere;
+  }
+  .speaker + .speaker .speech {
+    --paper: #eee4ff; --edge: #ad88e2; --accent: #663ea5;
+    border-radius: 27px 26px 12px 27px;
+  }
+  .speech::after {
+    content: ""; position: absolute; width: 21px; height: 21px; bottom: -11px; left: 35px;
+    background: var(--paper); border: solid var(--edge); border-width: 0 1px 1px 0;
+    transform: rotate(45deg) skew(-9deg, -9deg); border-radius: 0 0 5px 0;
+  }
+  .speaker + .speaker .speech::after { left: auto; right: 35px; }
+  .name {
+    display: flex; align-items: center; gap: 9px;
+    color: var(--accent); font-size: 13px; letter-spacing: .075em; font-weight: 700;
+  }
+  .name::before { content: ""; width: 7px; height: 7px; transform: rotate(45deg); background: currentColor; border-radius: 1px; }
+  .line { margin: 8px 0 0; font-size: clamp(17px, 2.7vw, 23px); line-height: 1.37; font-weight: 600; }
+  .marker {
+    display: grid; place-items: center; width: 56px; aspect-ratio: 1;
+    margin-left: 18px; color: #ffebd2; font: 24px Georgia, serif;
+    background: #9b554c; border: 1px solid #de9c83; border-radius: 50%;
+    box-shadow: 0 6px 18px #1e12295e;
+  }
+  .speaker + .speaker .marker { justify-self: end; margin: 0 18px 0 0; background: #604d96; border-color: #a48ace; }
+  @media (max-width: 590px) {
+    main { min-height: 100svh; }
+    .scene { grid-template-columns: 1fr; }
+    .speaker + .speaker { margin-top: 0; justify-self: end; }
+  }
+</style>
+<main>
+  <h1>Облачка разговора</h1>
+  <section class="scene" aria-label="Предпросмотр двух реплик">
+    <article class="speaker">
+      <div class="speech">
+        <div class="name">Мира</div>
+        <p class="line">Пойдём на крышу? Оттуда видно, как весь район зажигает свет.</p>
+      </div>
+      <div class="marker" aria-hidden="true">М</div>
+    </article>
+    <article class="speaker">
+      <div class="speech">
+        <div class="name">Лев</div>
+        <p class="line">Только захватим чай. Вчера ты сказала, что будем смотреть до первой звезды.</p>
+      </div>
+      <div class="marker" aria-hidden="true">Л</div>
+    </article>
+  </section>
+</main>

@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: phase0
+      POSTGRES_USER: phase0
+      POSTGRES_PASSWORD: ${PHASE0_DB_PASSWORD:?Set PHASE0_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${PHASE0_DB_PORT:-55432}:5432"
+    volumes:
+      - phase0-data:/var/lib/postgresql/data
+      - ./db/001_phase0.sql:/docker-entrypoint-initdb.d/001_phase0.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U phase0 -d phase0"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+volumes:
+  phase0-data:

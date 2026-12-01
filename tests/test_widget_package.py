@@ -1,0 +1,30 @@
+import importlib.util
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+
+MODULE = Path(__file__).resolve().parents[1] / "tools" / "build_widget_package.py"
+SPEC = importlib.util.spec_from_file_location("build_widget_package", MODULE)
+widget = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(widget)
+
+
+class WidgetPackageTests(unittest.TestCase):
+    def test_hash_matches_existing_game_widget(self):
+        self.assertEqual(widget.resource_hash("ObjectBoundElements"), 0x499F6A94F677B6C7)
+
+    def test_registers_only_in_play_state(self):
+        source = b"""<widgetList><widgets><widget name="Existing"/></widgets><gameStates>
+            <gameState stateName="play"><widget name="Existing"/></gameState>
+            <gameState stateName="mainmenu"><widget name="Existing"/></gameState>
+        </gameStates></widgetList>"""
+        registry = ET.fromstring(widget.register(source))
+        self.assertEqual(registry.find("./widgets/widget[@name='SpeechWorkshop']/layerProps").get("layer"), "WIDGETS")
+        for name, count in (("play", 2), ("mainmenu", 1)):
+            self.assertEqual(len(registry.findall("./gameStates/gameState[@stateName='%s']/widget" % name)), count)
+
+    def test_packages_registry_and_movie(self):
+        resources = {widget.REGISTRY: b"<widgets/>", widget.WIDGET: b"GFX-test"}
+        import io
+        self.assertEqual(widget.read_resources(io.BytesIO(widget.pack(resources)), resources), resources)
