@@ -84,6 +84,7 @@ class PieMenuTests(unittest.TestCase):
             "townwhisper_ids": SimpleNamespace(
                 INTERACTION_ID=123, PHONE_INTERACTION_ID=124, PROFILE_INTERACTION_ID=125,
                 INITIATIVES_INTERACTION_ID=126, SPEECH_TEST_INTERACTION_ID=127,
+                UNDO_INTERACTION_ID=128, ERASE_INTERACTION_ID=129,
             ),
             "townwhisper_phone": SimpleNamespace(open_contacts=open_contacts),
             "townwhisper_profile": SimpleNamespace(open_profile=Mock()),

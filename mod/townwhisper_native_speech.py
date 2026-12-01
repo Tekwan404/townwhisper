@@ -63,6 +63,13 @@ def show_game_composer(owner, session, speaker, is_current):
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX)
 
 
+def show_game_options(owner, session, settings, is_current):
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "settings", session, *(
+        int(settings[key]) for key in ("bubbles", "autonomy", "actions")
+    ))
+    return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX)
+
+
 def send_widget_frame(owner, frame, is_current, prefix=PREFIX):
     if not is_current():
         return False

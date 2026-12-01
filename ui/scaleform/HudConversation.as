@@ -84,6 +84,11 @@ package
                 compose(fields[1], fields[2]);
                 return;
             }
+            if (fields[0] == "settings" && fields.length == 5 && /^[0-9a-f]{32}$/.test(fields[1]))
+            {
+                options(fields);
+                return;
+            }
             if (fields[0] == "speech" && (fields.length == 5 || fields.length == 6) &&
                 /^[1-9][0-9]{0,19}$/.test(fields[1]))
             {
@@ -144,6 +149,35 @@ package
             lettering(styleButton, title, (114 - title.length * 9) / 2, 11, 1.5, INK);
         }
 
+        private static function options(fields:Array):void
+        {
+            closeComposer();
+            composer = new Sprite();
+            viewport.addChild(composer);
+            composer.graphics.beginFill(0x213C50);
+            composer.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 38);
+            composer.graphics.endFill();
+            composer.filters = [new DropShadowFilter(9, 90, 0x101626, .65, 20, 20)];
+            lettering(composer, "Настройки Townwhisper", 20, 22, 1.82, INK);
+            button(composer, 364, 13, 32, "X", closeComposer);
+            option(fields[1], "bubbles", "Облачки", 68, fields[2] == "1");
+            option(fields[1], "autonomy", "Автономные разговоры", 110, fields[3] == "1");
+            option(fields[1], "actions", "Действия симов", 152, fields[4] == "1");
+            viewport.addEventListener(Event.RESIZE, positionComposer);
+            positionComposer();
+        }
+
+        private static function option(key:String, preference:String, title:String, y:Number, enabled:Boolean):void
+        {
+            lettering(composer, title, 20, y + 11, 1.45, INK);
+            var item:Sprite = button(composer, 309, y, 87, enabled ? "ВКЛ" : "ВЫКЛ", function():void {
+                enabled = !enabled;
+                item.removeChildAt(0);
+                lettering(item, enabled ? "ВКЛ" : "ВЫКЛ", enabled ? 30 : 26, 11, 1.5, INK);
+                CommunicationManager.PostServerCommand("townwhisper.setting", key, preference, enabled ? "1" : "0");
+            });
+        }
+
         private static function positionComposer(event:Event = null):void
         {
             var scale:Number = Math.max(.25, Math.min(1, (viewport.stageWidth - 36) / WIDTH,
@@ -172,8 +206,11 @@ package
         private static function closeComposer():void
         {
             if (!composer) return;
-            if (viewport.focus == input) viewport.focus = null;
-            input.removeEventListener(KeyboardEvent.KEY_DOWN, onKey);
+            if (input)
+            {
+                if (viewport.focus == input) viewport.focus = null;
+                input.removeEventListener(KeyboardEvent.KEY_DOWN, onKey);
+            }
             viewport.removeEventListener(Event.RESIZE, positionComposer);
             viewport.removeChild(composer);
             composer = null;

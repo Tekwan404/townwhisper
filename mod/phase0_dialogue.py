@@ -17,8 +17,9 @@ from ui.ui_dialog import UiDialogOk
 from phase0_context import character_name, collect_context, collect_scene
 from phase0_wire import HTTP_TIMEOUT_SECONDS, MAX_PROMPT_LENGTH, exchange, normalize_prompt
 from townwhisper_branch import current_branch, local_data_path
-from townwhisper_in_person import nearby_speakers, start_conversation, within_talking_distance
+from townwhisper_in_person import nearby_speakers, start_conversation, try_speech_action, within_talking_distance
 from townwhisper_native_speech import show_anchored_speech, show_game_composer
+from townwhisper_settings import get_setting
 
 
 _pending = None
@@ -216,6 +217,12 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
 
 
 def start_autonomous_chat(actor, recipient, opening):
+    global _composer, _route_alarm, _route_context
+    if _composer is not None and not is_current_context(_composer[2]):
+        _composer = None
+    if _route_alarm is not None and not is_current_context(_route_context):
+        alarms.cancel_alarm(_route_alarm)
+        _route_alarm = _route_context = None
     if _chat_alarm is not None or _route_alarm is not None or _composer is not None:
         return False
     zone = services.current_zone()
@@ -242,13 +249,15 @@ def show_turn(sim_info, context, turn, style="normal"):
         if actor is None or target is None or not within_talking_distance(actor, target):
             show_native_notice(sim_info, recipient, "Townwhisper", "Собеседник уже отошёл.")
             return
-    if show_anchored_speech(sim_info, target, title, turn["reply"],
-                            turn.get("emotion"), can_present, style):
+    if context[3] and style not in ("thought", "whisper") and get_setting("actions"):
+        try_speech_action(turn.get("action"), target, actor)
+    if get_setting("bubbles") and show_anchored_speech(sim_info, target, title, turn["reply"],
+                                                      turn.get("emotion"), can_present, style):
         return
-    if not context[3]:
-        show_native_notice(sim_info, recipient, title, turn["reply"])
-    else:
-        show_native_notice(sim_info, recipient, "Townwhisper", "Не удалось показать игровое облачко.")
+    moods = {"joy": "Радость", "sadness": "Грусть", "anger": "Злость", "flirt": "Флирт",
+             "embarrassment": "Смущение", "fear": "Страх", "boredom": "Скука", "surprise": "Удивление"}
+    label = {"whisper": "Шёпот", "shout": "Крик", "thought": "Мысль"}.get(style) or moods.get(turn.get("emotion"))
+    show_native_notice(sim_info, recipient, title + (" · " + label if label else ""), turn["reply"])
 
 
 def show_native_notice(actor, recipient, title, text):
@@ -323,9 +332,32 @@ def show_chat(
     _composer = (session, sim_info, context, token, previous_operation_id, [])
     if show_game_composer(sim_info, session, sim_name(recipient), lambda: is_current_context(context)):
         return True
-    _composer = None
-    show_native_notice(sim_info, recipient, "Townwhisper", "Игровое поле ввода ещё не подключилось.")
-    return False
+    fallback_composer(session, sim_info, recipient, description)
+    return True
+
+
+def fallback_composer(session, actor, recipient, description):
+    from sims4.collections import AttributeDict
+    from ui.ui_dialog_generic import UiDialogTextInputOkCancel
+    from ui.ui_text_input import UiTextInput, _TextInputLengthFixed
+
+    length = _TextInputLengthFixed.TunableFactory(locked_args={"max_length": MAX_PROMPT_LENGTH}).default
+    field = UiTextInput.TunableFactory(locked_args={"sort_order": 0, "length_restriction": length}).default
+    dialog = UiDialogTextInputOkCancel.TunableFactory().default(
+        actor, title=localized("Разговор с " + sim_name(recipient)), text=localized(description or "Что сказать?"),
+        text_ok=localized("Отправить"), text_inputs=AttributeDict(message=field),
+    )
+
+    def submit(response):
+        global _composer
+        if _composer is None or session != _composer[0]:
+            return
+        _, owner, context, token, previous_id, _ = _composer
+        _composer = None
+        if response.accepted and is_current_context(context):
+            submit_prompt(owner, context, token, previous_id, response.text_input_responses.get("message", ""), "normal")
+
+    dialog.show_dialog(on_response=submit, icon_override=IconInfoData(obj_instance=recipient))
 
 
 @sims4.commands.Command("townwhisper.compose", command_type=sims4.commands.CommandType.Live)
@@ -347,9 +379,19 @@ def compose_chunk(session: str = "", action: str = "", chunk: str = "", style: s
     if chunk != str(len(parts)) or style not in ("normal", "whisper", "shout", "thought"):
         return
     try:
-        prompt = normalize_prompt(bytes.fromhex("".join(parts)).decode("utf-16-be"))
+        prompt = bytes.fromhex("".join(parts)).decode("utf-16-be")
     except ValueError:
         show_native_notice(actor, context[2], "Townwhisper", "Не удалось прочитать реплику. Напиши её ещё раз.")
+        return
+    submit_prompt(actor, context, token, previous_operation_id, prompt, style)
+
+
+def submit_prompt(actor, context, token, previous_operation_id, prompt, style):
+    global _route_alarm, _route_context
+    try:
+        prompt = normalize_prompt(prompt)
+    except ValueError:
+        show_native_notice(actor, context[2], "Townwhisper", "Введите от 1 до 500 символов.")
         return
     active_branch = current_branch(services)
     previous_id = previous_operation_id if context[4] == active_branch else None

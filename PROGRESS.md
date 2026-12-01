@@ -9,6 +9,6 @@
 | C | Контракт и провайдер готовы | `townwhisper_provider.py`, `server.py` |
 | D | Досье, память и удаление реализованы | `mod/phase0_context.py`, `townwhisper_memory.py` |
 | E | Триггер и почасовой бюджет реализованы | `mod/townwhisper_director.py` |
-| F | В очереди | `mod/townwhisper_settings.py` |
+| F | Переключатели реализованы | `mod/townwhisper_settings.py` |
 
 Предыдущий игровой журнал подтвердил приём поля ввода и вызов `BindDisplayObject`. Координаты и видимость облачка проверяются в игровом кадре.

@@ -21,7 +21,7 @@ MENU_ITEMS = (
     (PROFILE_INTERACTION_ID, "OpenSimProfile", 0x9BD25D8C, 0,
      "Profile · Townwhisper", "Профиль · Townwhisper"),
     (INITIATIVES_INTERACTION_ID, "ConfigureInitiatives", 0x6B52F37A, PHONE_SOCIAL_CATEGORY,
-     "Initiatives · Townwhisper", "Инициативы · Townwhisper"),
+     "Settings · Townwhisper", "Настройки · Townwhisper"),
     (SPEECH_TEST_INTERACTION_ID, "TestSpeechBubble", 0x7C7092AD, 0,
      "Test speech bubble · Townwhisper", "Проверить облачко · Townwhisper"),
     (UNDO_INTERACTION_ID, "UndoConversation", 0x62CD7D22, 0,

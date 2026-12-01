@@ -1,0 +1,95 @@
+import json
+import uuid
+
+import services
+import sims4.commands
+
+from townwhisper_branch import local_data_path
+from townwhisper_native_speech import show_game_options
+
+
+DEFAULTS = {"bubbles": True, "autonomy": False, "actions": False}
+LABELS = {"bubbles": "Облачки", "autonomy": "Автономные разговоры", "actions": "Действия симов"}
+_session = None
+
+
+def load_settings():
+    path = local_data_path("settings.json")
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8")) if path else {}
+    except (OSError, ValueError):
+        saved = {}
+    if not isinstance(saved, dict):
+        saved = {}
+    return {key: saved[key] if type(saved.get(key)) is bool else default for key, default in DEFAULTS.items()}
+
+
+def get_setting(key):
+    return load_settings()[key]
+
+
+def save_setting(key, value):
+    path = local_data_path("settings.json")
+    if path is None or key not in DEFAULTS or type(value) is not bool:
+        return False
+    settings = load_settings()
+    settings[key] = value
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pending = path.with_suffix(".tmp")
+        pending.write_text(json.dumps(settings), encoding="utf-8")
+        pending.replace(path)
+        return True
+    except OSError:
+        return False
+
+
+def current(actor, zone):
+    return services.current_zone() is zone and services.active_sim_info() is actor
+
+
+@sims4.commands.Command("townwhisper.setting", command_type=sims4.commands.CommandType.Live)
+def set_game_option(session: str = "", key: str = "", value: str = "", _connection=None):
+    if _session is None or session != _session[0] or value not in ("0", "1"):
+        return
+    _, actor, zone = _session
+    if current(actor, zone) and not save_setting(key, value == "1"):
+        from phase0_dialogue import show_reply
+        show_reply(actor, "Настройки Townwhisper", "Не удалось записать настройку.")
+
+
+def show_options(actor):
+    global _session
+    zone = services.current_zone()
+    if zone is None or not current(actor, zone):
+        return False
+    settings = load_settings()
+    key = uuid.uuid4().hex
+    _session = (key, actor, zone)
+    if show_game_options(actor, key, settings, lambda: current(actor, zone)):
+        return True
+    show_fallback_option(actor, zone, tuple(DEFAULTS))
+    return True
+
+
+def show_fallback_option(actor, zone, remaining):
+    from ui.ui_dialog import UiDialogOkCancel
+    from phase0_dialogue import localized
+
+    if not remaining or not current(actor, zone):
+        return
+    key = remaining[0]
+    was_enabled = get_setting(key)
+    dialog = UiDialogOkCancel.TunableFactory().default(
+        actor, title=localized("Настройки Townwhisper"), text=localized(LABELS[key]),
+        text_ok=localized("Выключить" if was_enabled else "Включить"),
+        text_cancel=localized("Оставить как есть"),
+    )
+
+    def apply(response):
+        if current(actor, zone):
+            if response.accepted:
+                save_setting(key, not was_enabled)
+            show_fallback_option(actor, zone, remaining[1:])
+
+    dialog.show_dialog(on_response=apply)

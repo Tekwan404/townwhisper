@@ -5,47 +5,20 @@ import services
 from event_testing.test_events import TestEvent
 from relationships.relationship_track import RelationshipTrack
 from sims.sim import Sim
-from ui.ui_dialog import UiDialogOkCancel
 from zone import Zone
 
-from phase0_dialogue import localized, show_reply, sim_name
-from townwhisper_branch import local_data_path
+from phase0_dialogue import sim_name
 from townwhisper_director_rules import InitiativeBudget, greeting
 
 
 def enabled():
-    path = local_data_path("initiatives.enabled")
-    return path is not None and path.is_file()
+    from townwhisper_settings import get_setting
+    return get_setting("autonomy")
 
 
 def show_initiative_settings(actor):
-    path = local_data_path("initiatives.enabled")
-    if path is None:
-        show_reply(actor, "Инициативы · Townwhisper", "Локальные настройки недоступны.")
-        return False
-    was_enabled = enabled()
-    dialog = UiDialogOkCancel.TunableFactory().default(
-        actor, title=localized("Инициативы · Townwhisper"),
-        text=localized("Знакомый сим может предложить разговор после обычного общения. "
-                       "Инициативы работают локально."),
-        text_ok=localized("Выключить" if was_enabled else "Включить"),
-        text_cancel=localized("Закрыть"),
-    )
-
-    def apply(response):
-        if not response.accepted or enabled() != was_enabled:
-            return
-        try:
-            if was_enabled:
-                path.unlink()
-            else:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.touch()
-        except OSError:
-            show_reply(actor, "Инициативы · Townwhisper", "Не удалось записать настройку.")
-
-    dialog.show_dialog(on_response=apply)
-    return True
+    from townwhisper_settings import show_options
+    return show_options(actor)
 
 
 class ConversationDirector:
