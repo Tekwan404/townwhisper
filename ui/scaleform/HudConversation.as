@@ -34,6 +34,10 @@ package
         private static var composer:Sprite;
         private static var input:TextField;
         private static var session:String;
+        private static var styleIndex:int;
+        private static var styleButton:Sprite;
+        private static const STYLES:Array = ["normal", "whisper", "shout", "thought"];
+        private static const STYLE_LABELS:Array = ["Обычно", "Шёпот", "Крик", "Мысль"];
         private static var anchor:Sprite;
         private static var card:Sprite;
         private static var fade:Timer;
@@ -117,17 +121,27 @@ package
             input.background = true;
             input.backgroundColor = 0x132A38;
             input.defaultTextFormat = new TextFormat("Arial", 17, INK, false);
-            input.maxChars = 240;
+            input.maxChars = 1000;
             input.multiline = true;
             input.wordWrap = true;
             input.addEventListener(KeyboardEvent.KEY_DOWN, onKey);
             composer.addChild(input);
-            lettering(composer, "До 240 символов", 20, 169, 1.2, GOLD);
+            styleIndex = 0;
+            styleButton = button(composer, 20, 158, 114, STYLE_LABELS[styleIndex], changeStyle);
+            lettering(composer, "До 500", 149, 169, 1.2, GOLD);
             button(composer, 243, 158, 153, "Отправить", send);
             viewport.addEventListener(Event.RESIZE, positionComposer);
             positionComposer();
             viewport.focus = input;
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-composer-received");
+        }
+
+        private static function changeStyle():void
+        {
+            styleIndex = (styleIndex + 1) % STYLES.length;
+            styleButton.removeChildAt(0);
+            var title:String = STYLE_LABELS[styleIndex];
+            lettering(styleButton, title, (114 - title.length * 9) / 2, 11, 1.5, INK);
         }
 
         private static function positionComposer(event:Event = null):void
@@ -163,6 +177,7 @@ package
             viewport.removeEventListener(Event.RESIZE, positionComposer);
             viewport.removeChild(composer);
             composer = null;
+            styleButton = null;
             input = null;
             session = null;
         }
@@ -171,7 +186,13 @@ package
         {
             if (!input || input.text.replace(/\s/g, "").length == 0) return;
             var text:String = input.text;
+            if (text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, ".").length > 500)
+            {
+                input.textColor = 0xFFA099;
+                return;
+            }
             var key:String = session;
+            var style:String = STYLES[styleIndex];
             var count:int = 0;
             closeComposer();
             for (var i:int = 0; i < text.length; i += 24)
@@ -181,7 +202,7 @@ package
                     part += ("000" + text.charCodeAt(j).toString(16)).substr(-4);
                 CommunicationManager.PostServerCommand("townwhisper.compose", key, String(count++), part);
             }
-            CommunicationManager.PostServerCommand("townwhisper.compose", key, "send", String(count));
+            CommunicationManager.PostServerCommand("townwhisper.compose", key, "send", String(count), style);
         }
 
         private static function nextSpeech():void
@@ -326,7 +347,7 @@ package
             owner.addChild(layer);
         }
 
-        private static function button(owner:Sprite, x:Number, y:Number, width:Number, title:String, click:Function):void
+        private static function button(owner:Sprite, x:Number, y:Number, width:Number, title:String, click:Function):Sprite
         {
             var item:Sprite = new Sprite();
             item.x = x;
@@ -339,6 +360,7 @@ package
             lettering(item, title, (width - title.length * 9) / 2, 11, 1.5, INK);
             item.addEventListener(MouseEvent.CLICK, function(event:MouseEvent):void { click(); });
             owner.addChild(item);
+            return item;
         }
     }
 }

@@ -17,14 +17,14 @@ from ui.ui_dialog import UiDialogOk
 from phase0_context import character_name, collect_context
 from phase0_wire import HTTP_TIMEOUT_SECONDS, MAX_PROMPT_LENGTH, exchange, normalize_prompt
 from townwhisper_branch import current_branch, local_data_path
-from townwhisper_in_person import start_conversation, within_talking_distance
+from townwhisper_in_person import nearby_speakers, start_conversation, within_talking_distance
 from townwhisper_native_speech import show_anchored_speech, show_game_composer
 
 
 _pending = None
 _chat_alarm = None
 _chat_context = None
-_last_native_turn = None
+_last_native_turn = {}
 _composer = None
 _route_alarm = None
 _route_context = None
@@ -105,7 +105,7 @@ def open_player_chat(actor, recipient, requires_instance, description=None):
         return False
     branch = current_branch(services)
     scope = (actor.sim_id, recipient.sim_id, zone, branch)
-    previous_id = _last_native_turn[1] if _last_native_turn and _last_native_turn[0] == scope else None
+    previous_id = _last_native_turn.get(scope)
     return show_chat(actor, recipient, zone, token, previous_operation_id=previous_id, previous_branch=branch,
                      requires_instance=requires_instance, description=description)
 
@@ -148,38 +148,58 @@ def clear_chat_alarm():
     _chat_context = None
 
 
-def send_chat(sim_info, context, token, prompt, previous_operation_id):
+def send_chat(sim_info, context, token, prompt, previous_operation_id, style="normal"):
     global _chat_alarm, _chat_context
     recipient = context[2]
-    try:
-        game_context = collect_context(
-            sim_info, recipient, RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK
+    listeners = [recipient]
+    if context[3] and style in ("normal", "shout") and sim_info is not recipient:
+        actor_sim, target_sim = sim_info.get_sim_instance(), recipient.get_sim_instance()
+        if actor_sim is not None and target_sim is not None:
+            listeners = nearby_speakers(actor_sim, target_sim, services.sim_info_manager().instanced_sims_gen())
+    waiting = []
+    for listener in listeners:
+        try:
+            game_context = collect_context(
+                sim_info, listener, RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK
+            )
+        except (AttributeError, TypeError, ValueError):
+            continue
+        listener_context = (context[0], context[1], listener, context[3], context[4])
+        earlier = previous_operation_id if listener is recipient else _last_native_turn.get(
+            (sim_info.sim_id, listener.sim_id, context[1], context[4])
         )
-    except (AttributeError, TypeError, ValueError):
+        result = enqueue(
+            str(listener.sim_id), token, prompt, actor_sim_id=context[0], game_context=game_context,
+            previous_operation_id=earlier, branch_id=context[4],
+        )
+        waiting.append((listener_context, result))
+    if not waiting:
         show_reply(sim_info, "Контекст сима недоступен", "Выберите другого сима и повторите попытку.")
         return
-    result = enqueue(
-        str(recipient.sim_id), token, prompt, actor_sim_id=context[0],
-        game_context=game_context, previous_operation_id=previous_operation_id, branch_id=context[4]
-    )
     deadline = time.monotonic() + CHAT_TIMEOUT_SECONDS
 
     def check_reply(_alarm):
         if not is_current_context(context):
             clear_chat_alarm()
             return
-        try:
-            response = result.get_nowait()
-        except queue.Empty:
-            if time.monotonic() >= deadline:
-                clear_chat_alarm()
-                show_reply(sim_info, "Ответ задерживается", "Попробуйте отправить реплику ещё раз.")
-            return
-        clear_chat_alarm()
-        if isinstance(response, str):
-            show_reply(sim_info, "Ответ недоступен", "Проверьте локальный сервер и повторите попытку.")
-            return
-        show_turn(sim_info, context, response)
+        for item in waiting[:]:
+            listener_context, result = item
+            if not is_current_context(listener_context):
+                waiting.remove(item)
+                continue
+            try:
+                response = result.get_nowait()
+            except queue.Empty:
+                continue
+            waiting.remove(item)
+            if isinstance(response, str):
+                show_native_notice(sim_info, listener_context[2], "Townwhisper", "Ответ недоступен.")
+            else:
+                show_turn(sim_info, listener_context, response, style)
+        if not waiting or time.monotonic() >= deadline:
+            clear_chat_alarm()
+            if waiting:
+                show_native_notice(sim_info, recipient, "Townwhisper", "Часть ответов задержалась.")
 
     _chat_alarm = alarms.add_alarm_real_time(
         sim_info, clock.interval_in_real_seconds(1), check_reply, repeating=True, cross_zone=False
@@ -187,11 +207,12 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id):
     _chat_context = context
 
 
-def show_turn(sim_info, context, turn):
-    global _last_native_turn
+def show_turn(sim_info, context, turn, style="normal"):
     _, zone, recipient, _, branch_id = context
     title = sim_name(recipient)
-    _last_native_turn = ((sim_info.sim_id, recipient.sim_id, zone, branch_id), turn["operation_id"])
+    if len(_last_native_turn) >= 24:
+        _last_native_turn.pop(next(iter(_last_native_turn)))
+    _last_native_turn[(sim_info.sim_id, recipient.sim_id, zone, branch_id)] = turn["operation_id"]
     target = recipient.get_sim_instance()
     def can_present():
         return is_current_context(context) and (not context[3] or within_talking_distance(actor, target))
@@ -202,7 +223,7 @@ def show_turn(sim_info, context, turn):
             show_native_notice(sim_info, recipient, "Townwhisper", "Собеседник уже отошёл.")
             return
     if show_anchored_speech(sim_info, target, title, turn["reply"],
-                            turn.get("emotion"), can_present):
+                            turn.get("emotion"), can_present, style):
         return
     if not context[3]:
         show_native_notice(sim_info, recipient, title, turn["reply"])
@@ -288,7 +309,7 @@ def show_chat(
 
 
 @sims4.commands.Command("townwhisper.compose", command_type=sims4.commands.CommandType.Live)
-def compose_chunk(session: str = "", action: str = "", chunk: str = "", _connection=None):
+def compose_chunk(session: str = "", action: str = "", chunk: str = "", style: str = "normal", _connection=None):
     global _composer, _route_alarm, _route_context
     if _composer is None or session != _composer[0]:
         return
@@ -296,14 +317,14 @@ def compose_chunk(session: str = "", action: str = "", chunk: str = "", _connect
     if not is_current_context(context) or action == "cancel":
         _composer = None
         return
-    if action == str(len(parts)) and len(parts) < 10 and 0 < len(chunk) <= 96 and len(chunk) % 4 == 0:
+    if action == str(len(parts)) and len(parts) < 42 and 0 < len(chunk) <= 96 and len(chunk) % 4 == 0:
         if all(char in "0123456789abcdef" for char in chunk):
             parts.append(chunk)
         return
     if action != "send":
         return
     _composer = None
-    if chunk != str(len(parts)):
+    if chunk != str(len(parts)) or style not in ("normal", "whisper", "shout", "thought"):
         return
     try:
         prompt = normalize_prompt(bytes.fromhex("".join(parts)).decode("utf-16-be"))
@@ -315,13 +336,13 @@ def compose_chunk(session: str = "", action: str = "", chunk: str = "", _connect
     context = (*context[:4], active_branch)
     recipient = context[2]
     if not context[3]:
-        send_chat(actor, context, token, prompt, previous_id)
+        send_chat(actor, context, token, prompt, previous_id, style)
         return
 
     def arrive():
         global _route_alarm, _route_context
         _route_alarm = _route_context = None
-        send_chat(actor, context, token, prompt, previous_id)
+        send_chat(actor, context, token, prompt, previous_id, style)
 
     def failed():
         global _route_alarm, _route_context

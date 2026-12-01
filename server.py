@@ -62,7 +62,7 @@ class TurnRequest(BaseModel):
     actor_sim_id: SimId | None = None
     branch_id: UUID | None = None
     previous_operation_id: UUID | None = None
-    prompt: str = Field(min_length=1, max_length=240)
+    prompt: str = Field(min_length=1, max_length=500)
     game_context: CharacterContext | None = None
 
 

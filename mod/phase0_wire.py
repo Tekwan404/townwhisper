@@ -2,14 +2,14 @@ import json
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
-MAX_PROMPT_LENGTH = 240
-HTTP_TIMEOUT_SECONDS = 45
+MAX_PROMPT_LENGTH = 500
+HTTP_TIMEOUT_SECONDS = 95
 
 
 def normalize_prompt(value):
     prompt = value.strip()
     if not 1 <= len(prompt) <= MAX_PROMPT_LENGTH:
-        raise ValueError("Dialogue text must contain 1–240 characters")
+        raise ValueError("Dialogue text must contain 1–500 characters")
     return prompt
 
 

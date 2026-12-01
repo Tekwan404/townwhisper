@@ -18,6 +18,19 @@ def within_talking_distance(actor, recipient):
     return abs(a.y - b.y) < 1.5 and (a.x - b.x) ** 2 + (a.z - b.z) ** 2 <= TALK_DISTANCE_SQUARED
 
 
+def nearby_speakers(actor, primary, candidates):
+    a = actor.position
+    available = []
+    for candidate in candidates:
+        if candidate is actor or candidate is primary or not candidate.sim_info.is_human:
+            continue
+        if within_talking_distance(actor, candidate):
+            b = candidate.position
+            available.append(((a.x - b.x) ** 2 + (a.z - b.z) ** 2, candidate.sim_info.sim_id, candidate.sim_info))
+    available.sort(key=lambda item: item[:2])
+    return [primary.sim_info] + [item[2] for item in available[:2]]
+
+
 def start_conversation(actor_info, recipient_info, is_current, on_arrival, on_failure):
     actor = actor_info.get_sim_instance()
     recipient = recipient_info.get_sim_instance()

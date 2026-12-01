@@ -12,7 +12,7 @@ class DialogueInputTests(unittest.TestCase):
         self.assertEqual(normalize_prompt("  Привет, как дела?  "), "Привет, как дела?")
 
     def test_rejects_blank_and_oversized_lines(self):
-        for value in ("", " \t", "я" * 241):
+        for value in ("", " \t", "я" * 501):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 normalize_prompt(value)
-        self.assertEqual(normalize_prompt("я" * 240), "я" * 240)
+        self.assertEqual(normalize_prompt("я" * 500), "я" * 500)
