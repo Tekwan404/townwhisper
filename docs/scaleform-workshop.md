@@ -59,7 +59,7 @@ python tools/build_widget_package.py "<игра>/Data/Client/UI.package" Townwhi
 
 Текущий экран рассчитан на Windows с мышью. Для управления геймпадом используется штатное представление. Входящие звонки отображаются через игровой контроллер. «Цвет» меняет тему Townwhisper на время игровой сессии, а стандартные настройки чехла и обоев в новой панели пока отсутствуют.
 
-Сборка из корня проекта с Apache Royale 0.9.12, JRE 17 и JPEXS 26.6.0. Поместите `TownwhisperPhoneScreen.as`, `SpeechLettering.as`, `PhoneContacts.as`, `HudPhoneContacts.as`, `PhoneIconAtlas.as` и папки `phone-icons` и `mx` во временную папку `phone-as`. Используйте ту же конфигурацию компилятора, что в сборке диалога.
+Сборка из корня проекта с Apache Royale 0.9.12, JRE 17 и JPEXS 26.6.0. Поместите `TownwhisperPhoneScreen.as`, `SpeechLettering.as`, `PhoneContacts.as`, `HudPhoneContacts.as`, `HudConversation.as`, `HudFrames.as`, `PhoneIconAtlas.as` и папки `phone-icons` и `mx` во временную папку `phone-as`. Используйте ту же конфигурацию компилятора, что в сборке диалога.
 
 Иконки сгенерированы через встроенный ImageGen как оригинальный атлас 3 × 3. Запрос описывал отдельные эмалевые пиктограммы в бирюзовых, латунных и коралловых тонах с прозрачным фоном, читаемые при размере 46 пикселей. Темы включают общение, дом, поездки, работу, развлечения, камеру, покупки, настройки и прочие разделы. Исходники для сборки в `ui/scaleform/phone-icons`. При сборке PNG переводятся в `DefineBitsLossless2` с сохранением альфа-канала. Упаковщик выдаёт иконкам отдельные идентификаторы и добавляет привязку к классам. [Теги SWF в Scaleform](https://help.autodesk.com/cloudhelp/ENU/Scaleform-Help/scaleform_help/flash_support/controltags.html)
 
@@ -69,9 +69,20 @@ java -jar ffdec.jar -swf2xml SimInfoTray.gfx SimInfoTray.xml
 java -jar ffdec.jar -selectclass widgets.Gameplay.SimInfoHUD.SimInfoTray.PhonePanel -format script:pcode -export script phone-pcode SimInfoTray.gfx
 python -m tools.build_phone_override hook SimInfoTray.xml phone-pcode/scripts/widgets/Gameplay/SimInfoHUD/SimInfoTray/PhonePanel.pcode SetScreen.pcode
 java -jar ffdec.jar -replace SimInfoTray.gfx SimInfoTray-patched.gfx widgets.Gameplay.SimInfoHUD.SimInfoTray.PhonePanel SetScreen.pcode <индекс из предыдущей команды>
+java -jar ffdec.jar -selectclass widgets.Gameplay.SimInfoHUD.SimInfoTray.SimInfoTrayMain -format script:pcode -export script phone-pcode SimInfoTray.gfx
+python -m tools.build_phone_override hud-hook SimInfoTray.xml phone-pcode/scripts/widgets/Gameplay/SimInfoHUD/SimInfoTray/SimInfoTrayMain.pcode Initialize.pcode
+java -jar ffdec.jar -replace SimInfoTray-patched.gfx SimInfoTray-hud.gfx widgets.Gameplay.SimInfoHUD.SimInfoTray.SimInfoTrayMain Initialize.pcode <индекс из предыдущей команды>
 java -jar compc.jar -load-config=compiler.xml -external-library-path=playerglobal.swc -source-path=ui/scaleform/externs -include-classes=widgets.Gameplay.SimInfoHUD.SimInfoTray.IPhoneScreen,gamedata.Gameplay.InteractionMenu.InteractionCategory,olympus.io.CommunicationManager -output=phone-externs.swc
 java -jar mxmlc.jar -load-config=compiler.xml -external-library-path=playerglobal.swc,phone-externs.swc -source-path=phone-as -swf-version=15 -compress=false -output=TownwhisperPhoneScreen.swf phone-as/TownwhisperPhoneScreen.as
 python -m tools.build_phone_override icon-args TownwhisperPhoneScreen.swf phone-as/phone-icons phone-icon-args.txt
 java -jar ffdec.jar -replace TownwhisperPhoneScreen.swf TownwhisperPhoneScreen-linked.swf phone-icon-args.txt
-python -m tools.build_phone_override pack SimInfoTray.gfx SimInfoTray-patched.gfx TownwhisperPhoneScreen-linked.swf TownwhisperPhoneHUD.package
+python -m tools.build_phone_override pack SimInfoTray.gfx SimInfoTray-hud.gfx TownwhisperPhoneScreen-linked.swf TownwhisperPhoneHUD.package
 ```
+
+### Личный разговор из кругового меню
+
+- **Найдено в 1.129.39.1030 DX11.** Снимок игровых ресурсов содержит настройку `sim_Chat` (13998), основанную на `SocialSuperInteraction`. В игровых скриптах найдены `Sim.push_super_affordance`, `Sim.running_interactions_with_target_gen`, `SocialSuperInteraction.social_group` и `InteractionContext.SOURCE_SCRIPT`. Из HUD переиспользуются привязка `BALLOON` и передача команд через `PostServerCommand`.
+- **Проверено сборкой.** В итоговом ресурсе `SimInfoTrayMain.Initialize` открывает игровые каналы Townwhisper. Ввод использует поле GFx и передаёт 16-битные символы короткими порциями. Контакты и реплики используют поля UTF-8. В журнале предыдущего игрового запуска видны `hud-phone-ready` и `rejected`. Причина отклонения внутри предыдущего декодера пока не установлена.
+- **Предстоит проверить в игре.** В круговом меню начните с «Проверить облачко · Townwhisper». Затем выберите «Поговорить · Townwhisper» на симе в другой части участка, введите кириллицу и проверьте его приближение, сам разговор и облачко. Журнал отмечает `hud-dialogue-ready`, `hud-composer-received` и `hud-speech-bound`. Последняя метка подтверждает вызов привязки, её положение проверяется в кадре.
+
+Запрос к модели начинается после входа собеседника в социальную группу рядом с активным симом. Снимок черт, настроения и отношений собирается в этот момент. Тон ответа влияет на оформление облачка. Текст модели используется для отображения. Если собеседник находится вне участка, контакты телефона продолжают доставлять его ответ уведомлением. Сближение и ответ проверяются в текущей зоне и для текущей пары.
