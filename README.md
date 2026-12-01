@@ -18,6 +18,7 @@ $env:PHASE0_TOKEN = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString
 $env:PHASE0_DSN = "postgresql://phase0:$($env:PHASE0_DB_PASSWORD)@127.0.0.1:55432/phase0"
 docker compose up -d --wait
 Get-Content -Raw db/002_branch_memory.sql | docker compose exec -T db psql -v ON_ERROR_STOP=1 -U phase0 -d phase0
+Get-Content -Raw db/003_turn_job.sql | docker compose exec -T db psql -v ON_ERROR_STOP=1 -U phase0 -d phase0
 & .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 $townwhisperConfig = Join-Path $env:LOCALAPPDATA 'Townwhisper'
 New-Item -ItemType Directory -Force $townwhisperConfig | Out-Null
@@ -25,7 +26,7 @@ Set-Content -LiteralPath (Join-Path $townwhisperConfig 'local-token.txt') -Value
 & .\.venv\Scripts\python.exe server.py
 ```
 
-Файл `.env` хранит пароль одного локального Compose-тома. Порт PostgreSQL меняется одновременно в `PHASE0_DB_PORT` и DSN. Тесты выполняются в режиме `fixture`. Уберите `PHASE0_OPENAI_MODEL` из окружения перед запуском тестов.
+Файл `.env` хранит пароль одного локального Compose-тома. Порт PostgreSQL меняется одновременно в `PHASE0_DB_PORT` и DSN. Тесты выполняются в режиме `fixture`. Уберите `TOWNWHISPER_MODEL` и `PHASE0_OPENAI_MODEL` из окружения перед запуском тестов.
 
 ## Прогон внутри игры
 
@@ -55,12 +56,15 @@ docker compose exec db psql -U phase0 -d phase0 -c "SELECT request->'game_contex
 
 ## Проверка настоящей модели
 
-После теста `fixture` остановите FastAPI через `Ctrl+C`. В том же окне PowerShell 7 укажите модель OpenAI с поддержкой Responses API и Structured Outputs, введите API-ключ в скрытое поле и перезапустите FastAPI.
+Для запуска модели остановите FastAPI через `Ctrl+C`. Пример ниже подключает DeepSeek V4 Pro через Tooken Club. Допустим и другой совместимый сервер Chat Completions. Ключ вводится в PowerShell 7 и остаётся в окружении процесса.
 
 ```powershell
-$env:PHASE0_OPENAI_MODEL = Read-Host "ID модели OpenAI"
-$env:OPENAI_API_KEY = Read-Host "Ключ OpenAI API" -MaskInput
+$env:TOWNWHISPER_BASE_URL = 'https://tooken.club/v1'
+$env:TOWNWHISPER_MODEL = 'deepseek-v4-pro'
+$env:TOWNWHISPER_API_KEY = Read-Host "Ключ Tooken Club" -MaskInput
+$env:TOWNWHISPER_ALLOW_PAID = '1'
+$env:TOWNWHISPER_MODEL_TIMEOUT = '40'
 & .\.venv\Scripts\python.exe server.py
 ```
 
-Снова напишите двум симам через круговое меню. Провайдер получает введённую реплику, имена персонажей, доступные черты, состояние отношений, до четырёх предыдущих обменов и до трёх релевантных записей той же ветки. Sim ID и локальный токен остаются на ПК. Ожидается ответ от лица каждого сима и источник `model` в БД. Каждая реплика использует свежий снимок игры.
+Напишите симу через круговое меню. При отправке появится облачко с индикатором ожидания, затем с именем, репликой и эмоцией. Edge может открыть его в отдельном плавающем окне. При недоступности режима «картинка в картинке» облачко остаётся внутри телефона. Провайдер получает введённую реплику, имена персонажей, доступные черты, состояние отношений, до четырёх предыдущих обменов и до трёх релевантных записей той же ветки. Sim ID и локальный токен остаются на ПК. Привязка облачка к персонажу через GFx проверяется отдельно.
