@@ -6,7 +6,7 @@ import re
 import socket
 import threading
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 import uuid
 from pathlib import Path
 import sys
@@ -104,6 +104,35 @@ class ProbeTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as limit:
             self.send(autos[-1])
         self.assertEqual(limit.exception.code, 429)
+
+    def test_group_scene_charges_one_provider_request_and_replays_atomically(self):
+        branch, scene = str(uuid.uuid4()), str(uuid.uuid4())
+        turns = [dict(self.payload(), actor_sim_id="11", sim_id=sim, branch_id=branch, scene_id=scene,
+                      game_context={"recipient_name": name})
+                 for sim, name in (("19", "Мира"), ("18", "Даня"))]
+        replies = [{"say": name, "emotion": "joy", "action": "none", "memory": None, "importance": 0}
+                   for name in ("Первая.", "Второй.")]
+
+        def send(values):
+            payload = Request(f"http://127.0.0.1:{self.port}/v1/dialogue/scene",
+                              json.dumps({"turns": values}).encode(),
+                              {"Authorization": "Bearer " + KEY, "Content-Type": "application/json"})
+            with urlopen(payload, timeout=5) as response:
+                return json.load(response)["replies"]
+
+        with patch("server.PROVIDER", Mock(timeout=3)), patch("server.request_reply", new_callable=AsyncMock) as model:
+            model.return_value = replies
+            with self.assertRaises(HTTPError) as private:
+                send([dict(turn, speech_style="thought") for turn in turns])
+            self.assertEqual(private.exception.code, 422)
+            private.exception.close()
+            result = send(turns)
+            self.assertEqual(send(turns), result)
+            model.assert_awaited_once()
+            self.assertEqual(model.call_args.kwargs["count"], 2)
+        self.assertEqual([item["reply"] for item in result], ["Первая.", "Второй."])
+        self.assertEqual([item["operation_id"] for item in result], [turn["operation_id"] for turn in turns])
+        self.assertEqual([self.send(turn) for turn in turns], result)
 
     def send(self, payload, key=KEY):
         try:

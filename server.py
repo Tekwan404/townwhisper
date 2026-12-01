@@ -89,6 +89,17 @@ class TurnResponse(ModelReply):
     action: Literal["none", "hug", "high_five"] | None = None
     memory: str | None = Field(default=None, max_length=360)
     importance: int | None = Field(default=None, ge=0, le=3)
+    friendship_delta: int | None = Field(default=None, ge=-2, le=2, strict=True)
+    romance_delta: int | None = Field(default=None, ge=-2, le=2, strict=True)
+
+
+class SceneRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    turns: list[TurnRequest] = Field(min_length=2, max_length=3)
+
+
+class SceneResponse(BaseModel):
+    replies: list[TurnResponse]
 
 
 class MemoryRequest(BaseModel):
@@ -209,6 +220,7 @@ async def generate(
             operation_id=request.operation_id,
             source="fixture",
             reply=reply, emotion=emotion, action=action, memory=memory, importance=2 if memory else 0,
+            friendship_delta=1 if action != "none" else 0, romance_delta=0,
         )
 
     context = request.game_context
@@ -222,15 +234,17 @@ async def generate(
     }
     try:
         turn = await request_reply(PROVIDER, model_input)
-        return TurnResponse(
-            operation_id=request.operation_id,
-            source="model",
-            reply=turn["say"], emotion=turn["emotion"], action=turn["action"],
-            memory=turn["memory"], importance=turn["importance"],
-        )
+        return model_turn(request, turn)
     except ProviderError as error:
         logger.warning("Dialogue provider failed: %s", error)
         raise HTTPException(status_code=502, detail="Dialogue provider failed") from None
+
+
+def model_turn(request, turn):
+    return TurnResponse(operation_id=request.operation_id, source="model", reply=turn["say"],
+                        emotion=turn["emotion"], action=turn["action"], memory=turn["memory"],
+                        importance=turn["importance"], friendship_delta=turn.get("friendship_delta"),
+                        romance_delta=turn.get("romance_delta"))
 
 
 async def claim_autonomous_call(conn, operation_id):
@@ -246,77 +260,135 @@ async def claim_autonomous_call(conn, operation_id):
         return await cursor.fetchone() is not None
 
 
-@app.post("/v1/probe/turn", response_model=TurnResponse, response_model_exclude_none=True)
-async def create_turn(
-    request: TurnRequest, authorization: str = Header(default="")
-) -> TurnResponse:
-    require_local_token(authorization)
-
-    payload = request.model_dump(mode="json", exclude_none=True)
+async def store_turns(requests: list[TurnRequest]) -> list[TurnResponse]:
+    known = {}
+    pending = []
     try:
         async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3, autocommit=True) as conn:
             await conn.execute("SELECT set_config('lock_timeout', %s, false)", (
                 f"{(PROVIDER.timeout if PROVIDER else 3) + 3}s",
             ))
-            if request.branch_id and request.actor_sim_id:
-                await lock_pair(conn, request.branch_id, request.actor_sim_id, request.sim_id)
-            await conn.execute("SELECT pg_advisory_lock(%s)", (
-                int.from_bytes(request.operation_id.bytes[:8], "big", signed=True),
-            ))
-            cursor = await conn.execute(
-                "SELECT request, response FROM phase0_turn WHERE operation_id = %s",
-                (request.operation_id,),
-            )
-            row = await cursor.fetchone()
-            if row is not None:
-                if row[0] != payload:
-                    raise HTTPException(status_code=409, detail="Operation ID already used")
-                return TurnResponse.model_validate(row[1])
-            cursor = await conn.execute("SELECT 1 FROM townwhisper_forgotten_operation WHERE operation_id = %s",
-                                        (request.operation_id,))
-            if await cursor.fetchone() is not None:
-                raise HTTPException(status_code=409, detail="Operation was erased")
+            pairs = {(turn.branch_id, *sorted((turn.actor_sim_id, turn.sim_id))) for turn in requests
+                     if turn.branch_id and turn.actor_sim_id}
+            for branch, actor, sim in sorted(pairs):
+                await lock_pair(conn, branch, actor, sim)
+            for lock in sorted({int.from_bytes(turn.operation_id.bytes[:8], "big", signed=True) for turn in requests}):
+                await conn.execute("SELECT pg_advisory_lock(%s)", (lock,))
+            async with conn.transaction():
+                for request in requests:
+                    payload = request.model_dump(mode="json", exclude_none=True)
+                    result = await prepare_turn(conn, request, payload)
+                    if isinstance(result, TurnResponse):
+                        known[request.operation_id] = result
+                    else:
+                        previous, memories = result
+                        pending.append((request, payload, previous, memories))
 
-            previous_turns = await load_previous_turns(conn, request)
-            memories = []
-            if request.branch_id and request.actor_sim_id:
-                memories = await recall_events(conn, request.branch_id, request.actor_sim_id, request.sim_id)
-                words = memory_terms(request.prompt)
-                if PROVIDER and words and len(memories) < 3:
-                    hits = await read_memory(conn, request.branch_id, request.actor_sim_id, request.sim_id, words, 7)
-                    memories.extend(turn for turn in hits if turn not in previous_turns)
-                    memories = memories[:3]
-            cursor = await conn.execute(
-                """INSERT INTO townwhisper_turn_job (operation_id, request, status) VALUES (%s, %s, 'pending')
-                   ON CONFLICT (operation_id) DO UPDATE SET status = 'pending', updated_at = clock_timestamp()
-                   WHERE townwhisper_turn_job.request = EXCLUDED.request RETURNING operation_id""",
-                (request.operation_id, Jsonb(payload)),
-            )
-            if await cursor.fetchone() is None:
-                raise HTTPException(status_code=409, detail="Operation ID already used")
+            if not pending:
+                return [known[turn.operation_id] for turn in requests]
+            ids = [row[0].operation_id for row in pending]
             try:
-                if request.autonomous and not await claim_autonomous_call(conn, request.operation_id):
+                if requests[0].autonomous and not await claim_autonomous_call(conn, ids[0]):
                     raise HTTPException(status_code=429, detail="Autonomous dialogue limit reached")
-                response = await generate(request, previous_turns, memories)
+                generated = await generate_pending(pending)
             except HTTPException:
                 await conn.execute(
-                    "UPDATE townwhisper_turn_job SET status = 'failed', updated_at = clock_timestamp() WHERE operation_id = %s",
-                    (request.operation_id,),
+                    "UPDATE townwhisper_turn_job SET status = 'failed', updated_at = clock_timestamp() WHERE operation_id = ANY(%s)",
+                    (ids,),
                 )
                 raise
             async with conn.transaction():
+                for (_, payload, _, _), response in zip(pending, generated, strict=True):
+                    await conn.execute(
+                        "INSERT INTO phase0_turn (operation_id, request, response) VALUES (%s, %s, %s)",
+                        (response.operation_id, Jsonb(payload), Jsonb(response.model_dump(mode="json", exclude_none=True))),
+                    )
+                    known[response.operation_id] = response
                 await conn.execute(
-                    "INSERT INTO phase0_turn (operation_id, request, response) VALUES (%s, %s, %s)",
-                    (request.operation_id, Jsonb(payload), Jsonb(response.model_dump(mode="json", exclude_none=True))),
+                    "UPDATE townwhisper_turn_job SET status = 'done', updated_at = clock_timestamp() WHERE operation_id = ANY(%s)",
+                    (ids,),
                 )
-                await conn.execute(
-                    "UPDATE townwhisper_turn_job SET status = 'done', updated_at = clock_timestamp() WHERE operation_id = %s",
-                    (request.operation_id,),
-                )
-        return response
+        return [known[turn.operation_id] for turn in requests]
     except psycopg.Error as error:
         logger.warning("Dialogue storage failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
         raise HTTPException(status_code=503, detail="Dialogue storage unavailable") from None
+
+
+async def prepare_turn(conn, request, payload):
+    cursor = await conn.execute("SELECT request, response FROM phase0_turn WHERE operation_id = %s",
+                                (request.operation_id,))
+    row = await cursor.fetchone()
+    if row is not None:
+        if row[0] != payload:
+            raise HTTPException(status_code=409, detail="Operation ID already used")
+        return TurnResponse.model_validate(row[1])
+    cursor = await conn.execute("SELECT 1 FROM townwhisper_forgotten_operation WHERE operation_id = %s",
+                                (request.operation_id,))
+    if await cursor.fetchone() is not None:
+        raise HTTPException(status_code=409, detail="Operation was erased")
+    previous = await load_previous_turns(conn, request)
+    memories = []
+    if request.branch_id and request.actor_sim_id:
+        scope = request.branch_id, request.actor_sim_id, request.sim_id
+        memories = await recall_events(conn, *scope)
+        words = memory_terms(request.prompt)
+        if PROVIDER and words and len(memories) < 3:
+            hits = await read_memory(conn, *scope, words, 7)
+            memories.extend(turn for turn in hits if turn not in previous)
+            memories = memories[:3]
+    cursor = await conn.execute(
+        """INSERT INTO townwhisper_turn_job (operation_id, request, status) VALUES (%s, %s, 'pending')
+           ON CONFLICT (operation_id) DO UPDATE SET status = 'pending', updated_at = clock_timestamp()
+           WHERE townwhisper_turn_job.request = EXCLUDED.request RETURNING operation_id""",
+        (request.operation_id, Jsonb(payload)),
+    )
+    if await cursor.fetchone() is None:
+        raise HTTPException(status_code=409, detail="Operation ID already used")
+    return previous, memories
+
+
+async def generate_pending(pending):
+    if not PROVIDER or len(pending) == 1:
+        return [await generate(turn, previous, memories) for turn, _, previous, memories in pending]
+    first = pending[0][0]
+    model_input = {
+        "player_message": first.prompt,
+        "speech_style": first.speech_style or "normal",
+        "speakers": [{
+            "speaker": slot,
+            "character_context": turn.game_context.model_dump(mode="json", exclude_none=True) if turn.game_context else None,
+            "previous_turns": previous,
+            "remembered_dialogue": memories,
+        } for slot, (turn, _, previous, memories) in enumerate(pending, 1)],
+    }
+    try:
+        replies = await request_reply(PROVIDER, model_input, count=len(pending))
+    except ProviderError as error:
+        logger.warning("Scene provider failed: %s", error)
+        raise HTTPException(status_code=502, detail="Dialogue provider failed") from None
+    return [model_turn(turn, row) for (turn, _, _, _), row in zip(pending, replies, strict=True)]
+
+
+@app.post("/v1/probe/turn", response_model=TurnResponse, response_model_exclude_none=True)
+async def create_turn(request: TurnRequest, authorization: str = Header(default="")) -> TurnResponse:
+    require_local_token(authorization)
+    return (await store_turns([request]))[0]
+
+
+@app.post("/v1/dialogue/scene", response_model=SceneResponse, response_model_exclude_none=True)
+async def create_scene(request: SceneRequest, authorization: str = Header(default="")) -> SceneResponse:
+    require_local_token(authorization)
+    turns = request.turns
+    first = turns[0]
+    if (not first.actor_sim_id or first.scene_id is None or first.speech_style not in (None, "normal", "shout") or
+            len({turn.operation_id for turn in turns}) != len(turns) or
+            len({turn.sim_id for turn in turns}) != len(turns) or
+            any(turn.autonomous or turn.sim_id == first.actor_sim_id or
+                (turn.actor_sim_id, turn.branch_id, turn.scene_id, turn.prompt, turn.speech_style) !=
+                (first.actor_sim_id, first.branch_id, first.scene_id, first.prompt, first.speech_style)
+                for turn in turns)):
+        raise HTTPException(status_code=422, detail="Invalid scene participants or scope")
+    return SceneResponse(replies=await store_turns(turns))
 
 
 install_phone(app, TOKEN, TurnRequest, create_turn, get_memory, MemoryRequest, bool(PROVIDER))

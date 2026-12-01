@@ -4,12 +4,13 @@ import struct
 
 from mod.townwhisper_ids import (
     INITIATIVES_INTERACTION_ID, INTERACTION_ID, PHONE_INTERACTION_ID, PROFILE_INTERACTION_ID,
-    SPEECH_TEST_INTERACTION_ID, UNDO_INTERACTION_ID, ERASE_INTERACTION_ID,
+    SPEECH_TEST_INTERACTION_ID, UNDO_INTERACTION_ID, ERASE_INTERACTION_ID, MOODLETS,
 )
 from tools.build_widget_package import pack
 
 
 INTERACTION_TYPE = 0xE882D22F
+BUFF_TYPE = 0x6017E896
 STRING_TABLE_TYPE = 0x220557DA
 STRING_TABLE_ID = 0x5D691A87EEC346
 PHONE_SOCIAL_CATEGORY = 105919
@@ -64,11 +65,27 @@ def build():
         (INTERACTION_TYPE, 0, tuning_id): interaction_tuning(tuning_id, class_name, label_id, category)
         for tuning_id, class_name, label_id, category, _, _ in MENU_ITEMS
     }
+    for emotion, (tuning_id, mood_id) in MOODLETS.items():
+        resources[(BUFF_TYPE, 0, tuning_id)] = moodlet_tuning(emotion, tuning_id, mood_id)
     for locale, column in ((0, 4), (RUSSIAN, 5)):
         resources[(STRING_TABLE_TYPE, 0, (locale << 56) | STRING_TABLE_ID)] = string_table(
             (item[2], item[column]) for item in MENU_ITEMS
         )
     return pack(resources)
+
+
+def moodlet_tuning(emotion, tuning_id, mood_id):
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<I c="Buff" i="buff" m="buffs.buff" n="TownwhisperDialogue_{emotion}" s="{tuning_id}">
+  <V n="_temporary_commodity_info" t="enabled">
+    <U n="enabled"><T n="max_duration">45</T></U>
+  </V>
+  <T n="mood_type">{mood_id}</T>
+  <T n="mood_weight">1</T>
+  <T n="visible">False</T>
+  <T n="refresh_on_add">True</T>
+</I>
+""".encode("utf-8")
 
 
 def main():

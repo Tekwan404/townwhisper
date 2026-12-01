@@ -15,11 +15,12 @@ from sims4.localization import LocalizationHelperTuning
 from ui.ui_dialog import UiDialogOk
 
 from phase0_context import character_name, collect_context, collect_scene
-from phase0_wire import HTTP_TIMEOUT_SECONDS, MAX_PROMPT_LENGTH, exchange, normalize_prompt
+from phase0_wire import HTTP_TIMEOUT_SECONDS, MAX_PROMPT_LENGTH, exchange, exchange_scene, normalize_prompt
 from townwhisper_branch import current_branch, local_data_path
 from townwhisper_in_person import nearby_speakers, start_conversation, try_speech_action, within_talking_distance
 from townwhisper_native_speech import show_anchored_speech, show_game_composer
 from townwhisper_settings import get_setting
+from townwhisper_outcome import apply_outcome
 
 
 _pending = None
@@ -53,8 +54,8 @@ def request_async(exchange_request, payload, token):
     return result
 
 
-def enqueue(sim_id, token, prompt, actor_sim_id=None, game_context=None, previous_operation_id=None,
-            branch_id=None, style=None, scene_id=None, autonomous=False):
+def turn_payload(sim_id, prompt, actor_sim_id=None, game_context=None, previous_operation_id=None,
+                 branch_id=None, style=None, scene_id=None, autonomous=False):
     payload = {
         "schema_version": 1,
         "operation_id": str(uuid.uuid4()),
@@ -75,7 +76,11 @@ def enqueue(sim_id, token, prompt, actor_sim_id=None, game_context=None, previou
         payload["scene_id"] = scene_id
     if autonomous:
         payload["autonomous"] = True
-    return request_async(exchange, payload, token)
+    return payload
+
+
+def enqueue(sim_id, token, prompt):
+    return request_async(exchange, turn_payload(sim_id, prompt), token)
 
 
 def valid_token(token):
@@ -161,7 +166,8 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
         actor_sim, target_sim = sim_info.get_sim_instance(), recipient.get_sim_instance()
         if actor_sim is not None and target_sim is not None:
             listeners = nearby_speakers(actor_sim, target_sim, services.sim_info_manager().instanced_sims_gen())
-    waiting = []
+    listeners_by_turn = []
+    turns = []
     scene_id = str(uuid.uuid4())
     for listener in listeners:
         try:
@@ -176,39 +182,38 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
             pass
         listener_context = (context[0], context[1], listener, context[3], context[4])
         earlier = previous_operation_id if listener is recipient else None
-        result = enqueue(
-            str(listener.sim_id), token, prompt, actor_sim_id=context[0], game_context=game_context,
+        turns.append(turn_payload(
+            str(listener.sim_id), prompt, actor_sim_id=context[0], game_context=game_context,
             previous_operation_id=earlier, branch_id=context[4], style=style, scene_id=scene_id, autonomous=autonomous,
-        )
-        waiting.append((listener_context, result))
-    if not waiting:
+        ))
+        listeners_by_turn.append(listener_context)
+    if not turns:
         show_reply(sim_info, "Контекст сима недоступен", "Выберите другого сима и повторите попытку.")
         return
+    result = request_async(exchange_scene, turns, token) if len(turns) > 1 else request_async(exchange, turns[0], token)
     deadline = time.monotonic() + CHAT_TIMEOUT_SECONDS
 
     def check_reply(_alarm):
         if not is_current_context(context):
             clear_chat_alarm()
             return
-        for item in waiting[:]:
-            listener_context, result = item
-            if not is_current_context(listener_context):
-                waiting.remove(item)
-                continue
-            try:
-                response = result.get_nowait()
-            except queue.Empty:
-                continue
-            waiting.remove(item)
-            if isinstance(response, str):
+        try:
+            response = result.get_nowait()
+        except queue.Empty:
+            if time.monotonic() >= deadline:
+                clear_chat_alarm()
                 if not autonomous:
-                    show_native_notice(sim_info, listener_context[2], "Townwhisper", "Ответ недоступен.")
-            else:
+                    show_native_notice(sim_info, recipient, "Townwhisper", "Ответ задерживается.")
+            return
+        clear_chat_alarm()
+        if isinstance(response, str):
+            if not autonomous:
+                show_native_notice(sim_info, recipient, "Townwhisper", "Ответ недоступен.")
+            return
+        replies = response if isinstance(response, list) else [response]
+        for listener_context, response in zip(listeners_by_turn, replies):
+            if is_current_context(listener_context):
                 show_turn(sim_info, listener_context, response, style)
-        if not waiting or time.monotonic() >= deadline:
-            clear_chat_alarm()
-            if waiting and not autonomous:
-                show_native_notice(sim_info, recipient, "Townwhisper", "Часть ответов задержалась.")
 
     _chat_alarm = alarms.add_alarm_real_time(
         sim_info, clock.interval_in_real_seconds(1), check_reply, repeating=True, cross_zone=False
@@ -251,6 +256,11 @@ def show_turn(sim_info, context, turn, style="normal"):
             return
     if context[3] and style not in ("thought", "whisper") and get_setting("actions"):
         try_speech_action(turn.get("action"), target, actor)
+        try:
+            apply_outcome(sim_info, recipient, turn)
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            # Presentation remains independent of optional world effects.
+            pass
     moods = {"joy": "Радость", "sadness": "Грусть", "anger": "Злость", "flirt": "Флирт",
              "embarrassment": "Смущение", "fear": "Страх", "boredom": "Скука", "surprise": "Удивление"}
     label = {"whisper": "Шёпот", "shout": "Крик", "thought": "Мысль"}.get(style) or moods.get(turn.get("emotion"))

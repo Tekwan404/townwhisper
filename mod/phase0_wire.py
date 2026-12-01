@@ -18,7 +18,7 @@ class RejectRedirects(HTTPRedirectHandler):
         return None
 
 
-def post_json(path, payload, token, port=8765):
+def post_json(path, payload, token, port=8765, max_response=8192):
     endpoint = "http://127.0.0.1:{}{}".format(port, path)
     request = Request(
         endpoint,
@@ -27,24 +27,40 @@ def post_json(path, payload, token, port=8765):
         method="POST",
     )
     with build_opener(ProxyHandler({}), RejectRedirects()).open(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
-        body = response.read(8193)
-    if len(body) > 8192:
+        body = response.read(max_response + 1)
+    if len(body) > max_response:
         raise ValueError("Response too large")
 
     return json.loads(body)
 
 
 def exchange(payload, token, port=8765):
-    data = post_json("/v1/probe/turn", payload, token, port)
+    return validate_reply(post_json("/v1/probe/turn", payload, token, port), payload)
+
+
+def exchange_scene(turns, token, port=8765):
+    data = post_json("/v1/dialogue/scene", {"turns": turns}, token, port, max_response=24576)
+    if not isinstance(data, dict) or set(data) != {"replies"}:
+        raise ValueError("Invalid scene response")
+    replies = data["replies"]
+    if not isinstance(replies, list) or len(replies) != len(turns):
+        raise ValueError("Invalid scene reply count")
+    return [validate_reply(reply, turn) for reply, turn in zip(replies, turns)]
+
+
+def validate_reply(data, payload):
     if (
         not isinstance(data, dict)
-        or set(data) - {"emotion", "action", "memory", "importance"} != {"schema_version", "operation_id", "source", "reply"}
+        or set(data) - {"emotion", "action", "memory", "importance", "friendship_delta", "romance_delta"}
+        != {"schema_version", "operation_id", "source", "reply"}
         or data["operation_id"] != payload["operation_id"]
         or data["schema_version"] != 1
         or data["source"] not in ("fixture", "model")
         or not isinstance(data["reply"], str)
         or not 1 <= len(data["reply"].strip()) <= 400
         or data.get("action", "none") not in ("none", "hug", "high_five")
+        or any(type(data.get(field, 0)) is not int or not -2 <= data.get(field, 0) <= 2
+               for field in ("friendship_delta", "romance_delta"))
     ):
         raise ValueError("Invalid dialogue response")
     return data

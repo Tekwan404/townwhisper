@@ -21,7 +21,9 @@ SYSTEM_PROMPT = (
     'Return a JSON object with "say" (1 to 400 characters), "emotion" (one of '
     + ", ".join(EMOTIONS) + '), "action" (none, hug, high_five), "memory" (null or a short factual '
     'record of an explicit agreement, promise, or meaningful event in this exchange), and '
-    '"importance" (integer from 0 to 3, 0 if no memory). Pick at most one action. '
+    '"importance" (integer from 0 to 3, 0 if no memory), and two small integer changes '
+    '"friendship_delta" and "romance_delta" (-2 to 2). Use zero for routine talk and '
+    'use a romance delta only for an explicitly romantic exchange in an established romance. Pick at most one action. '
     'Honor speech_style and keep a thought private. With autonomous_opening, treat player_message '
     'as a topic seed and start the conversation instead of answering it.'
 )
@@ -98,20 +100,37 @@ def parse_completion(content):
     return turn["say"], turn["emotion"]
 
 
-def parse_turn(content):
-    if not isinstance(content, str):
+def decode_object(content):
+    if not isinstance(content, str) or len(content) > 65536:
         raise ValueError("Completion content must contain JSON")
-    text = content.strip()
+    text = content.strip().lstrip("\ufeff")
     fence = re.fullmatch(r"```(?:json)?\s+([\s\S]+?)\s*```", text, re.IGNORECASE)
-    body = json.loads(fence.group(1) if fence else text)
-    if (not isinstance(body, dict) or not {"say", "emotion"} <= set(body)
-            or set(body) - {"say", "emotion", "action", "memory", "importance"}
-            or not isinstance(body["say"], str)):
+    if fence:
+        body = json.loads(fence.group(1))
+    else:
+        start = text.find("{")
+        # A JSON array is a different envelope. Explanatory text around one object is tolerated.
+        if start < 0 or text.startswith("["):
+            raise ValueError("Missing completion object")
+        body, end = json.JSONDecoder().raw_decode(text, start)
+        if re.search(r"[{}]", text[end:]):
+            raise ValueError("Ambiguous completion objects")
+    if not isinstance(body, dict):
+        raise ValueError("Invalid completion object")
+    return body
+
+
+def parse_turn(content):
+    return validate_turn(decode_object(content))
+
+
+def validate_turn(body):
+    if not isinstance(body, dict) or not isinstance(body.get("say"), str):
         raise ValueError("Invalid completion fields")
     say = body["say"].strip()
     if not 1 <= len(say) <= 400:
         raise ValueError("Invalid reply length")
-    emotion = body["emotion"]
+    emotion = body.get("emotion")
     action = body.get("action")
     importance = body.get("importance")
     memory = body.get("memory")
@@ -119,7 +138,25 @@ def parse_turn(content):
     if type(importance) is not int or importance not in (1, 2, 3) or not memory:
         memory, importance = None, 0
     return {"say": say, "emotion": emotion if emotion in EMOTIONS else "neutral",
-            "action": action if action in ACTIONS else "none", "memory": memory, "importance": importance}
+            "action": action if action in ACTIONS else "none", "memory": memory, "importance": importance,
+            **{name: small_delta(body.get(name)) for name in ("friendship_delta", "romance_delta")}}
+
+
+def small_delta(value):
+    return value if type(value) is int and -2 <= value <= 2 else 0
+
+
+def parse_scene(content, count):
+    rows = decode_object(content).get("replies")
+    if not isinstance(rows, list) or len(rows) != count:
+        raise ValueError("Invalid scene reply count")
+    results = {}
+    for row in rows:
+        speaker = row.get("speaker") if isinstance(row, dict) else None
+        if type(speaker) is not int or not 1 <= speaker <= count or speaker in results:
+            raise ValueError("Invalid scene speaker")
+        results[speaker] = validate_turn(row)
+    return [results[index] for index in range(1, count + 1)]
 
 
 def _chat(config, body):
@@ -137,29 +174,35 @@ def _chat(config, body):
         return json.loads(raw)["choices"][0]["message"]["content"]
 
 
-def _request_reply(config, model_input):
+def _request_reply(config, model_input, count=None):
+    instructions = SYSTEM_PROMPT
+    if count is not None:
+        instructions += (
+            ' For this request the only top-level field is "replies", an array with exactly one '
+            'reply per speaker in the input. Each reply includes the integer "speaker" from the input '
+            'plus the reply fields. Keep each voice distinct. Do not mix private memories between speakers.'
+        )
     body = {
         "model": config.model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": instructions},
             {"role": "user", "content": json.dumps(model_input, ensure_ascii=False)},
         ],
-        "max_tokens": 400,
+        "max_tokens": 1500 if count is None else 3800,
         "response_format": {"type": "json_object"},
     }
     if config.disable_thinking:
         body["thinking"] = {"type": "disabled"}
     try:
+        content = chat_compatible(config, body)
+        parser = parse_turn if count is None else lambda value: parse_scene(value, count)
         try:
-            content = _chat(config, body)
-        except HTTPError as error:
-            with error:
-                details = error.read(4096).lower()
-            if error.code not in (400, 422) or b"response_format" not in details:
-                raise ProviderError(f"Provider returned HTTP {error.code}") from None
-            body.pop("response_format")
-            content = _chat(config, body)
-        return parse_turn(content)
+            return parser(content)
+        except ValueError:
+            body["messages"] = [*body["messages"], {
+                "role": "user", "content": "The previous response was invalid. Generate it again as one valid JSON object matching the requested fields and speakers.",
+            }]
+            return parser(_chat(config, body))
     except HTTPError as error:
         error.close()
         raise ProviderError(f"Provider returned HTTP {error.code}") from None
@@ -167,8 +210,23 @@ def _request_reply(config, model_input):
         raise ProviderError("Provider returned no validated dialogue") from None
 
 
-async def request_reply(config, model_input):
+def chat_compatible(config, body):
+    while True:
+        try:
+            return _chat(config, body)
+        except HTTPError as error:
+            with error:
+                details = error.read(4096).lower()
+            options = [name for name in ("response_format", "thinking")
+                       if name in body and name.encode("ascii") in details]
+            if error.code not in (400, 422) or not options:
+                raise ProviderError(f"Provider returned HTTP {error.code}") from None
+            for name in options:
+                body.pop(name)
+
+
+async def request_reply(config, model_input, count=None):
     try:
-        return await asyncio.wait_for(asyncio.to_thread(_request_reply, config, model_input), timeout=config.timeout)
+        return await asyncio.wait_for(asyncio.to_thread(_request_reply, config, model_input, count), timeout=config.timeout)
     except TimeoutError:
         raise ProviderError("Provider timed out") from None

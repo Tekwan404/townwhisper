@@ -13,7 +13,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(parse_completion('{"say":" Привет! ","emotion":"joy"}'), ("Привет!", "joy"))
         self.assertEqual(parse_completion('```json\n{"say":"Привет!","emotion":"wild"}\n```'),
                          ("Привет!", "neutral"))
-        for invalid in ("Обычный текст", '{"say":" "}', '{"say":"a","action":"run"}'):
+        for invalid in ("Обычный текст", '{"say":" "}', '{"action":"run"}'):
             with self.assertRaises(ValueError):
                 parse_completion(invalid)
 
@@ -58,3 +58,37 @@ class ProviderTests(unittest.TestCase):
         budget.spend()
         with self.assertRaises(ProviderError):
             budget.spend()
+
+    def test_ignores_extra_keys_and_extracts_one_object_from_prose(self):
+        self.assertEqual(parse_turn('Вот ответ: {"say":"Ладно.","debug":42}')["say"], "Ладно.")
+        with self.assertRaises(ValueError):
+            parse_turn('{"say":"Первый"} {"say":"Второй"}')
+
+    def test_retries_invalid_model_output_once_with_a_format_reminder(self):
+        config = ProviderConfig("model", "http://127.0.0.1/v1", "test", 2)
+        with patch("townwhisper_provider._chat", side_effect=["not JSON", '{"say":"Ладно."}']) as endpoint:
+            response = asyncio.run(request_reply(config, {"player_message": "Привет"}))
+        self.assertEqual(response["say"], "Ладно.")
+        self.assertEqual(endpoint.call_count, 2)
+        self.assertIn("valid JSON", endpoint.call_args.args[1]["messages"][-1]["content"])
+
+    def test_world_effects_are_small_explicit_integers(self):
+        turn = parse_turn('{"say":"Спасибо","friendship_delta":2,"romance_delta":12}')
+        self.assertEqual((turn["friendship_delta"], turn["romance_delta"]), (2, 0))
+        invalid = parse_turn('{"say":"Окей","friendship_delta":true,"romance_delta":-2}')
+        self.assertEqual((invalid["friendship_delta"], invalid["romance_delta"]), (0, -2))
+
+    def test_gateway_can_reject_optional_thinking_parameter(self):
+        requests = []
+
+        def endpoint(config, body):
+            requests.append(dict(body))
+            if "thinking" in body:
+                raise HTTPError(config.base_url, 400, "Bad request", {}, io.BytesIO(b"thinking is unsupported"))
+            return '{"say":"Хорошо."}'
+
+        config = ProviderConfig("model", "http://127.0.0.1/v1", "test", 2, disable_thinking=True)
+        with patch("townwhisper_provider._chat", side_effect=endpoint):
+            self.assertEqual(asyncio.run(request_reply(config, {}))["say"], "Хорошо.")
+        self.assertIn("thinking", requests[0])
+        self.assertNotIn("thinking", requests[1])

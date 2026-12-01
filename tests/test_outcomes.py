@@ -1,0 +1,54 @@
+import importlib.util
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from uuid import uuid4
+from xml.etree import ElementTree
+
+from mod import townwhisper_ids
+from tools.build_menu_package import BUFF_TYPE, build
+from tools.build_widget_package import read_resources
+
+
+class OutcomeTests(unittest.TestCase):
+    def test_temporary_moodlets_are_in_menu_package(self):
+        keys = {(BUFF_TYPE, 0, tuning_id) for tuning_id, _ in townwhisper_ids.MOODLETS.values()}
+        resources = read_resources(io.BytesIO(build()), keys)
+        self.assertEqual(resources.keys(), keys)
+        for (_, _, tuning_id), data in resources.items():
+            tuning = ElementTree.fromstring(data)
+            self.assertEqual(int(tuning.get("s")), tuning_id)
+            self.assertEqual(tuning.findtext(".//T[@n='max_duration']"), "45")
+            self.assertEqual(tuning.findtext(".//T[@n='mood_weight']"), "1")
+
+    def test_applies_once_and_does_not_create_romance(self):
+        source = Path(__file__).resolve().parents[1] / "mod" / "townwhisper_outcome.py"
+        spec = importlib.util.spec_from_file_location("outcome_fixture", source)
+        outcome = importlib.util.module_from_spec(spec)
+        track = Mock()
+        track.get_relationship_score.return_value = 0
+        moodlet = object()
+        modules = {
+            "townwhisper_ids": townwhisper_ids,
+            "services": SimpleNamespace(get_instance_manager=lambda _: {townwhisper_ids.MOODLETS["joy"][0]: moodlet}),
+            "relationships.relationship_track": SimpleNamespace(
+                RelationshipTrack=SimpleNamespace(FRIENDSHIP_TRACK="friendship", ROMANCE_TRACK="romance")
+            ),
+            "sims4.resources": SimpleNamespace(Types=SimpleNamespace(BUFF="buff")),
+        }
+        adult = SimpleNamespace(name="ADULT")
+        actor = SimpleNamespace(sim_id=12, age=adult)
+        recipient = SimpleNamespace(sim_id=17, age=adult, relationship_tracker=track, Buffs=Mock())
+        turn = {"operation_id": str(uuid4()), "friendship_delta": 2, "romance_delta": 2, "emotion": "joy"}
+        with tempfile.TemporaryDirectory() as temp:
+            modules["townwhisper_branch"] = SimpleNamespace(local_data_path=lambda name: Path(temp) / name)
+            with patch.dict(sys.modules, modules):
+                spec.loader.exec_module(outcome)
+                outcome.apply_outcome(actor, recipient, turn)
+                outcome.apply_outcome(actor, recipient, turn)
+        track.add_relationship_score.assert_called_once_with(12, 2, track="friendship")
+        recipient.Buffs.add_buff_from_op.assert_called_once_with(moodlet, buff_reason=None, buff_source=None)
