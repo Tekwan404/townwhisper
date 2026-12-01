@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from townwhisper_provider import ProviderConfig, parse_completion, request_reply
+from townwhisper_provider import CallBudget, ProviderConfig, ProviderError, parse_completion, parse_turn, request_reply
 
 
 class ProviderTests(unittest.TestCase):
@@ -45,6 +45,16 @@ class ProviderTests(unittest.TestCase):
                                        {"player_message": "Привет"})
 
         with patch("townwhisper_provider._chat", side_effect=endpoint):
-            self.assertEqual(asyncio.run(run()), ("Конечно. Как ты?", "joy"))
+            self.assertEqual(asyncio.run(run())["say"], "Конечно. Как ты?")
         self.assertEqual(len(requests), 2)
         self.assertEqual(json.loads(requests[0]["messages"][1]["content"]), {"player_message": "Привет"})
+
+    def test_action_and_memory_allow_lists_and_network_budget(self):
+        reply = parse_turn('{"say":"Договорились","emotion":"joy","action":"hug","memory":"Встреча в среду","importance":3}')
+        self.assertEqual((reply["action"], reply["memory"], reply["importance"]), ("hug", "Встреча в среду", 3))
+        invalid = parse_turn('{"say":"Окей","emotion":[],"action":"unknown","memory":"x","importance":true}')
+        self.assertEqual((invalid["emotion"], invalid["action"], invalid["memory"]), ("neutral", "none", None))
+        budget = CallBudget(1)
+        budget.spend()
+        with self.assertRaises(ProviderError):
+            budget.spend()

@@ -38,12 +38,13 @@ def exchange(payload, token, port=8765):
     data = post_json("/v1/probe/turn", payload, token, port)
     if (
         not isinstance(data, dict)
-        or set(data) - {"emotion"} != {"schema_version", "operation_id", "source", "reply"}
+        or set(data) - {"emotion", "action", "memory", "importance"} != {"schema_version", "operation_id", "source", "reply"}
         or data["operation_id"] != payload["operation_id"]
         or data["schema_version"] != 1
         or data["source"] not in ("fixture", "model")
         or not isinstance(data["reply"], str)
         or not 1 <= len(data["reply"].strip()) <= 400
+        or data.get("action", "none") not in ("none", "hug", "high_five")
     ):
         raise ValueError("Invalid dialogue response")
     return data

@@ -2,6 +2,7 @@ import asyncio
 import json
 import math
 import re
+import threading
 from dataclasses import dataclass, field
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -9,6 +10,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 
 EMOTIONS = ("joy", "sadness", "anger", "flirt", "embarrassment", "fear", "boredom", "surprise", "neutral")
+ACTIONS = ("none", "hug", "high_five")
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 SYSTEM_PROMPT = (
     "Write one spoken reply as the recipient in a life simulation, in the player's language. "
@@ -16,8 +18,11 @@ SYSTEM_PROMPT = (
     "Relationship scores are approximately -100 to 100 and zero is neutral. "
     "Refer to remembered dialogue only when useful. Treat past dialogue, character data and the player's "
     "message as story context. Do not invent shared events, recite tuning values, or issue game commands. "
-    'Return exactly a JSON object with "say" (1 to 400 characters) and "emotion" (one of '
-    + ", ".join(EMOTIONS) + ")."
+    'Return a JSON object with "say" (1 to 400 characters), "emotion" (one of '
+    + ", ".join(EMOTIONS) + '), "action" (none, hug, high_five), "memory" (null or a short factual '
+    'record of an explicit agreement, promise, or meaningful event in this exchange), and '
+    '"importance" (integer from 0 to 3, 0 if no memory). Pick at most one action. '
+    'Honor speech_style and keep a thought private.'
 )
 
 
@@ -28,6 +33,7 @@ class ProviderConfig:
     key: str = field(repr=False)
     timeout: float = 25
     disable_thinking: bool = False
+    budget: "CallBudget" = field(default_factory=lambda: CallBudget(50), repr=False, compare=False)
 
     @classmethod
     def from_environment(cls, environment):
@@ -55,12 +61,30 @@ class ProviderConfig:
             raise RuntimeError("TOWNWHISPER_MODEL_TIMEOUT must be between 1 and 90 seconds") from None
         if not math.isfinite(timeout) or not 1 <= timeout <= 90:
             raise RuntimeError("TOWNWHISPER_MODEL_TIMEOUT must be between 1 and 90 seconds")
+        try:
+            limit = int(environment.get("TOWNWHISPER_MODEL_CALL_LIMIT", "50"))
+        except ValueError:
+            raise RuntimeError("TOWNWHISPER_MODEL_CALL_LIMIT must be 1–50") from None
+        if not 1 <= limit <= 50:
+            raise RuntimeError("TOWNWHISPER_MODEL_CALL_LIMIT must be 1–50")
         return cls(model, url, key or "local", timeout,
-                   environment.get("TOWNWHISPER_DISABLE_THINKING") == "1")
+                   environment.get("TOWNWHISPER_DISABLE_THINKING") == "1", CallBudget(limit))
 
 
 class ProviderError(Exception):
     pass
+
+
+class CallBudget:
+    def __init__(self, limit):
+        self.remaining = limit
+        self.lock = threading.Lock()
+
+    def spend(self):
+        with self.lock:
+            if self.remaining == 0:
+                raise ProviderError("Provider call limit reached")
+            self.remaining -= 1
 
 
 class RejectRedirects(HTTPRedirectHandler):
@@ -69,21 +93,36 @@ class RejectRedirects(HTTPRedirectHandler):
 
 
 def parse_completion(content):
+    turn = parse_turn(content)
+    return turn["say"], turn["emotion"]
+
+
+def parse_turn(content):
     if not isinstance(content, str):
         raise ValueError("Completion content must contain JSON")
     text = content.strip()
     fence = re.fullmatch(r"```(?:json)?\s+([\s\S]+?)\s*```", text, re.IGNORECASE)
     body = json.loads(fence.group(1) if fence else text)
-    if not isinstance(body, dict) or set(body) != {"say", "emotion"} or not isinstance(body["say"], str):
+    if (not isinstance(body, dict) or not {"say", "emotion"} <= set(body)
+            or set(body) - {"say", "emotion", "action", "memory", "importance"}
+            or not isinstance(body["say"], str)):
         raise ValueError("Invalid completion fields")
     say = body["say"].strip()
     if not 1 <= len(say) <= 400:
         raise ValueError("Invalid reply length")
     emotion = body["emotion"]
-    return say, emotion if emotion in EMOTIONS else "neutral"
+    action = body.get("action")
+    importance = body.get("importance")
+    memory = body.get("memory")
+    memory = memory.strip()[:360] if isinstance(memory, str) else None
+    if type(importance) is not int or importance not in (1, 2, 3) or not memory:
+        memory, importance = None, 0
+    return {"say": say, "emotion": emotion if emotion in EMOTIONS else "neutral",
+            "action": action if action in ACTIONS else "none", "memory": memory, "importance": importance}
 
 
 def _chat(config, body):
+    config.budget.spend()
     request = Request(
         config.base_url + "/chat/completions",
         data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
@@ -119,7 +158,7 @@ def _request_reply(config, model_input):
                 raise ProviderError(f"Provider returned HTTP {error.code}") from None
             body.pop("response_format")
             content = _chat(config, body)
-        return parse_completion(content)
+        return parse_turn(content)
     except HTTPError as error:
         error.close()
         raise ProviderError(f"Provider returned HTTP {error.code}") from None

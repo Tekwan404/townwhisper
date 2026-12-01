@@ -8,6 +8,7 @@ from time import monotonic
 
 
 CHAT_AFFORDANCE = 13998  # sim_Chat
+ACTION_AFFORDANCES = {"hug": 39825, "high_five": 228605}
 WAIT_SECONDS = 90
 TALK_DISTANCE_SQUARED = 3.2 ** 2
 
@@ -29,6 +30,21 @@ def nearby_speakers(actor, primary, candidates):
             available.append(((a.x - b.x) ** 2 + (a.z - b.z) ** 2, candidate.sim_info.sim_id, candidate.sim_info))
     available.sort(key=lambda item: item[:2])
     return [primary.sim_info] + [item[2] for item in available[:2]]
+
+
+def try_speech_action(action, speaker, listener):
+    tuning_id = ACTION_AFFORDANCES.get(action)
+    if tuning_id is None or speaker is None or listener is None or speaker is listener:
+        return False
+    try:
+        manager = services.get_instance_manager(Types.INTERACTION)
+        affordance = manager.get(tuning_id)
+        if affordance is None or not within_talking_distance(speaker, listener):
+            return False
+        context = InteractionContext(speaker, InteractionContext.SOURCE_SCRIPT, Priority.Low)
+        return bool(speaker.push_super_affordance(affordance, listener, context))
+    except (AttributeError, TypeError, ValueError, RuntimeError):
+        return False
 
 
 def start_conversation(actor_info, recipient_info, is_current, on_arrival, on_failure):

@@ -261,7 +261,8 @@ class ModelContextTests(unittest.TestCase):
                 "relationship": {"friendship": 68, "romance": -12},
             },
         })
-        provider = AsyncMock(return_value=("Привет. Давай поговорим чуть позже.", "neutral"))
+        provider = AsyncMock(return_value={"say":"Привет. Давай поговорим чуть позже.", "emotion":"neutral",
+                                           "action":"none", "memory":None, "importance":0})
         with patch("server.PROVIDER", "test-config"), patch("server.request_reply", provider):
             history = [{"player_message": "Доброе утро!", "recipient_reply": "Как спалось?"}]
             response = asyncio.run(generate(request, history))

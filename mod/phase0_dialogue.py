@@ -53,7 +53,8 @@ def request_async(exchange_request, payload, token):
     return result
 
 
-def enqueue(sim_id, token, prompt, actor_sim_id=None, game_context=None, previous_operation_id=None, branch_id=None):
+def enqueue(sim_id, token, prompt, actor_sim_id=None, game_context=None, previous_operation_id=None,
+            branch_id=None, style=None, scene_id=None, autonomous=False):
     payload = {
         "schema_version": 1,
         "operation_id": str(uuid.uuid4()),
@@ -68,6 +69,12 @@ def enqueue(sim_id, token, prompt, actor_sim_id=None, game_context=None, previou
         payload["previous_operation_id"] = previous_operation_id
     if branch_id is not None:
         payload["branch_id"] = branch_id
+    if style is not None:
+        payload["speech_style"] = style
+    if scene_id is not None:
+        payload["scene_id"] = scene_id
+    if autonomous:
+        payload["autonomous"] = True
     return request_async(exchange, payload, token)
 
 
@@ -157,6 +164,7 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
         if actor_sim is not None and target_sim is not None:
             listeners = nearby_speakers(actor_sim, target_sim, services.sim_info_manager().instanced_sims_gen())
     waiting = []
+    scene_id = str(uuid.uuid4())
     for listener in listeners:
         try:
             game_context = collect_context(
@@ -170,7 +178,7 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
         )
         result = enqueue(
             str(listener.sim_id), token, prompt, actor_sim_id=context[0], game_context=game_context,
-            previous_operation_id=earlier, branch_id=context[4],
+            previous_operation_id=earlier, branch_id=context[4], style=style, scene_id=scene_id,
         )
         waiting.append((listener_context, result))
     if not waiting:

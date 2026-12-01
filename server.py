@@ -63,6 +63,9 @@ class TurnRequest(BaseModel):
     branch_id: UUID | None = None
     previous_operation_id: UUID | None = None
     prompt: str = Field(min_length=1, max_length=500)
+    speech_style: Literal["normal", "whisper", "shout", "thought"] | None = None
+    scene_id: UUID | None = None
+    autonomous: Literal[True] | None = None
     game_context: CharacterContext | None = None
 
 
@@ -76,6 +79,9 @@ class TurnResponse(ModelReply):
     operation_id: UUID
     source: Literal["fixture", "model"]
     emotion: Literal["joy", "sadness", "anger", "flirt", "embarrassment", "fear", "boredom", "surprise", "neutral"] | None = None
+    action: Literal["none", "hug", "high_five"] | None = None
+    memory: str | None = Field(default=None, max_length=360)
+    importance: int | None = Field(default=None, ge=0, le=3)
 
 
 class MemoryRequest(BaseModel):
@@ -149,26 +155,45 @@ async def generate(
     if not PROVIDER:
         relationship = request.game_context.relationship if request.game_context else None
         friendship = relationship.friendship if relationship and relationship.friendship is not None else 0
+        descriptor = request.game_context.mood or "" if request.game_context else ""
+        emotion = {"happy": "joy", "sad": "sadness", "angry": "anger", "tense": "fear",
+                   "flirty": "flirt", "bored": "boredom", "embarrassed": "embarrassment"}.get(
+                       descriptor.casefold(), "neutral")
+        phrase = request.prompt.casefold()
+        memory = request.prompt[:360] if any(word in phrase for word in ("обещаю", "договорились", "i promise")) else None
+        action = "hug" if any(word in phrase for word in ("обним", "hug")) else (
+            "high_five" if any(word in phrase for word in ("дай пять", "high five")) else "none")
+        reply = local_reply(request.prompt, friendship, previous_turns)
+        if request.scene_id and request.game_context and not memories:
+            if emotion == "anger":
+                reply = "Сейчас я на взводе. Давай поговорим прямо." if any("а" <= c <= "я" for c in phrase) else "I'm on edge. Let's speak plainly."
+            elif emotion == "sadness":
+                reply = "Мне сейчас непросто. Но я слушаю." if any("а" <= c <= "я" for c in phrase) else "I'm having a rough time, but I'm listening."
+        if memories and request.prompt.lower().startswith(("помнишь", "remember")):
+            reply = ("Помню: " if request.prompt.lower().startswith("помнишь") else "I remember: ") + (
+                memories[0].get("memory") or memories[0]["player_message"]
+            )[:360]
         return TurnResponse(
             operation_id=request.operation_id,
             source="fixture",
-            reply=local_reply(request.prompt, friendship, previous_turns),
+            reply=reply, emotion=emotion, action=action, memory=memory, importance=2 if memory else 0,
         )
 
     context = request.game_context
     model_input = {
         "player_message": request.prompt,
+        "speech_style": request.speech_style or "normal",
         "previous_turns": previous_turns,
         "remembered_dialogue": memories or [],
         "character_context": context.model_dump(mode="json", exclude_none=True) if context else None,
     }
     try:
-        say, emotion = await request_reply(PROVIDER, model_input)
+        turn = await request_reply(PROVIDER, model_input)
         return TurnResponse(
             operation_id=request.operation_id,
             source="model",
-            reply=say,
-            emotion=emotion,
+            reply=turn["say"], emotion=turn["emotion"], action=turn["action"],
+            memory=turn["memory"], importance=turn["importance"],
         )
     except ProviderError as error:
         logger.warning("Dialogue provider failed: %s", error)

@@ -6,7 +6,7 @@
 |---|---|---|
 | A | Реализовано, нужен игровой прогон | `ui/scaleform/HudConversation.as` |
 | B | Реализовано, нужен игровой прогон | `mod/phase0_dialogue.py` |
-| C | В очереди | `townwhisper_provider.py`, `server.py` |
+| C | Контракт и провайдер готовы | `townwhisper_provider.py`, `server.py` |
 | D | В очереди | `mod/phase0_context.py`, `townwhisper_memory.py` |
 | E | В очереди | `mod/townwhisper_director.py` |
 | F | В очереди | `mod/townwhisper_settings.py` |
