@@ -8,6 +8,7 @@ from tools.build_widget_package import WIDGET, pack, read_resources, resource_ha
 
 
 PHONE_CLASS = "widgets.Gameplay.SimInfoHUD.SimInfoTray.PhonePanel"
+HUD_CLASS = "widgets.Gameplay.SimInfoHUD.SimInfoTray.SimInfoTrayMain"
 TRAY = (WIDGET[0], WIDGET[1], resource_hash("SimInfoTray"))
 DO_ABC = 82
 SYMBOL_CLASS = 76
@@ -126,7 +127,7 @@ def transplant_phone_code(stock, patched, original_screen):
     return b"GFX\x0f" + struct.pack("<I", len(body) + 8) + body
 
 
-def locate_method(xml):
+def locate_method(xml, class_name=PHONE_CLASS, method_name="SetScreen"):
     abc, = ET.parse(xml).getroot().findall("./tags/item[@type='DoABC2Tag']/abc")
     strings = [node.text for node in abc.findall("./constants/constant_string/item")]
     names = abc.findall("./constants/constant_multiname/item")
@@ -140,9 +141,9 @@ def locate_method(xml):
         return (scope + "." if scope else "") + member
 
     panel, = (entry for entry in abc.findall("./instance_info/item")
-              if qualified_name(entry.get("name_index")) == PHONE_CLASS)
+              if qualified_name(entry.get("name_index")) == class_name)
     trait, = (entry for entry in panel.findall("./instance_traits/traits/item")
-              if qualified_name(entry.get("name_index")).rsplit(".", 1)[-1] == "SetScreen")
+              if qualified_name(entry.get("name_index")).rsplit(".", 1)[-1] == method_name)
     index = trait.get("method_info")
     body, = (position for position, entry in enumerate(abc.findall("./bodies/item"))
              if entry.get("method_info") == index)
@@ -198,12 +199,32 @@ setproperty QName(PackageNamespace(""),"visible")
     return re.sub(r"maxstack \d+", "maxstack 12", code, count=1) + "\n"
 
 
+def make_hud_hook(source):
+    member = re.search(r'(?m)^\s*override public function Initialize\(\)[^\r\n]*', source)
+    if not member:
+        raise ValueError("SimInfoTrayMain.Initialize was not found")
+    body = re.search(r'(?ms)^\s*method\s*\n(.*?)^\s*end ; method', source[member.end():])
+    if not body:
+        raise ValueError("Unexpected FFDec method format")
+    code = body.group(1).strip()
+    initialize = 'callsupervoid QName(PackageNamespace(""),"Initialize"), 0'
+    if code.count(initialize) != 1:
+        raise ValueError("Unexpected SimInfoTrayMain.Initialize prologue")
+    return code.replace(initialize, initialize + '''
+getlex QName(PackageNamespace(""),"HudConversation")
+getlocal0
+getproperty QName(PackageNamespace(""),"stage")
+callpropvoid QName(PackageNamespace(""),"Enable"), 1
+''', 1) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build a local SimInfoTray phone override")
     sub = parser.add_subparsers(dest="step", required=True)
     for step, paths in (
         ("extract", ("game_ui", "stock")),
         ("hook", ("movie_xml", "phone_pcode", "method_pcode")),
+        ("hud-hook", ("movie_xml", "phone_pcode", "method_pcode")),
         ("icon-args", ("original_screen", "assets", "ffdec_args")),
         ("pack", ("stock", "patched", "original_screen", "output")),
     ):
@@ -217,6 +238,10 @@ def main():
     elif args.step == "hook":
         method = locate_method(args.movie_xml)
         args.method_pcode.write_text(make_hook(args.phone_pcode.read_text(encoding="utf-8-sig")), encoding="utf-8")
+        print(method)
+    elif args.step == "hud-hook":
+        method = locate_method(args.movie_xml, HUD_CLASS, "Initialize")
+        args.method_pcode.write_text(make_hud_hook(args.phone_pcode.read_text(encoding="utf-8-sig")), encoding="utf-8")
         print(method)
     elif args.step == "icon-args":
         args.ffdec_args.write_text(icon_conversion_args(args.original_screen.read_bytes(), args.assets), encoding="utf-8")

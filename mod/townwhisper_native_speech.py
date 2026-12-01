@@ -8,7 +8,7 @@ from distributor.system import Distributor
 from zone import Zone
 
 from townwhisper_branch import local_data_path
-from townwhisper_speech_wire import HUD_PHONE_PREFIX, PREFIX, encode_frame
+from townwhisper_speech_wire import EMOTIONS, HUD_DIALOGUE_PREFIX, HUD_PHONE_PREFIX, PREFIX, encode_frame, encode_hud
 
 
 _ready = set()
@@ -29,14 +29,16 @@ def _trace(state):
 
 @sims4.commands.Command("townwhisper.speech_status", command_type=sims4.commands.CommandType.Live)
 def widget_status(state: str = "", _connection=None):
-    if state in ("ready", "hud-phone-ready"):
-        prefix = PREFIX if state == "ready" else HUD_PHONE_PREFIX
+    channels = {"ready": PREFIX, "hud-phone-ready": HUD_PHONE_PREFIX, "hud-dialogue-ready": HUD_DIALOGUE_PREFIX}
+    if state in channels:
+        prefix = channels[state]
         if prefix in _ready:
             return
         _ready.add(prefix)
     elif state == "unloaded":
         _ready.discard(PREFIX)
-    elif state not in ("received", "rejected", "phone-received", "hud-phone-received"):
+    elif state not in ("received", "rejected", "phone-received", "hud-phone-received",
+                       "hud-composer-received", "hud-speech-bound", "hud-wire-rejected"):
         return
     _trace(state)
 
@@ -45,10 +47,19 @@ def show_anchored_speech(owner, target, speaker, text, emotion, is_current):
     if target is None:
         return False
     try:
+        if HUD_DIALOGUE_PREFIX in _ready:
+            frame = encode_hud(HUD_DIALOGUE_PREFIX, "speech", target.id, speaker[:80], text[:400],
+                               emotion if emotion in EMOTIONS else "neutral")
+            return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX)
         frame = encode_frame(target.id, speaker, text, emotion)
     except (UnicodeError, ValueError):
         return False
     return send_widget_frame(owner, frame, is_current)
+
+
+def show_game_composer(owner, session, speaker, is_current):
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "compose", session, speaker[:80])
+    return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX)
 
 
 def send_widget_frame(owner, frame, is_current, prefix=PREFIX):

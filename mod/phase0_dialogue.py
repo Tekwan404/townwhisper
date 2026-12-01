@@ -11,22 +11,23 @@ import services
 import sims4.commands
 from distributor.shared_messages import IconInfoData
 from relationships.relationship_track import RelationshipTrack
-from sims4.collections import AttributeDict
 from sims4.localization import LocalizationHelperTuning
 from ui.ui_dialog import UiDialogOk
-from ui.ui_dialog_generic import UiDialogTextInputOkCancel
-from ui.ui_text_input import UiTextInput, _TextInputLengthFixed
 
 from phase0_context import character_name, collect_context
 from phase0_wire import HTTP_TIMEOUT_SECONDS, MAX_PROMPT_LENGTH, exchange, normalize_prompt
 from townwhisper_branch import current_branch, local_data_path
-from townwhisper_native_speech import show_anchored_speech
+from townwhisper_in_person import start_conversation, within_talking_distance
+from townwhisper_native_speech import show_anchored_speech, show_game_composer
 
 
 _pending = None
 _chat_alarm = None
 _chat_context = None
 _last_native_turn = None
+_composer = None
+_route_alarm = None
+_route_context = None
 CHAT_TIMEOUT_SECONDS = HTTP_TIMEOUT_SECONDS + 3
 
 
@@ -79,7 +80,8 @@ def open_pie_chat(actor, recipient):
 
 
 def open_phone_chat(actor, recipient, description):
-    return open_player_chat(actor, recipient, requires_instance=False, description=description)
+    return open_player_chat(actor, recipient, requires_instance=recipient.get_sim_instance() is not None,
+                            description=description)
 
 
 def read_local_token():
@@ -190,10 +192,22 @@ def show_turn(sim_info, context, turn):
     _, zone, recipient, _, branch_id = context
     title = sim_name(recipient)
     _last_native_turn = ((sim_info.sim_id, recipient.sim_id, zone, branch_id), turn["operation_id"])
-    if show_anchored_speech(sim_info, recipient.get_sim_instance(), title, turn["reply"],
-                            turn.get("emotion"), lambda: is_current_context(context)):
+    target = recipient.get_sim_instance()
+    def can_present():
+        return is_current_context(context) and (not context[3] or within_talking_distance(actor, target))
+
+    actor = sim_info.get_sim_instance()
+    if context[3]:
+        if actor is None or target is None or not within_talking_distance(actor, target):
+            show_native_notice(sim_info, recipient, "Townwhisper", "Собеседник уже отошёл.")
+            return
+    if show_anchored_speech(sim_info, target, title, turn["reply"],
+                            turn.get("emotion"), can_present):
         return
-    show_native_notice(sim_info, recipient, title, turn["reply"])
+    if not context[3]:
+        show_native_notice(sim_info, recipient, title, turn["reply"])
+    else:
+        show_native_notice(sim_info, recipient, "Townwhisper", "Не удалось показать игровое облачко.")
 
 
 def show_native_notice(actor, recipient, title, text):
@@ -247,6 +261,13 @@ def show_chat(
     sim_info, recipient, zone, token, previous_operation_id=None,
     requires_instance=True, description=None, previous_branch=None
 ):
+    global _composer, _route_alarm, _route_context
+    if _route_alarm is not None:
+        if is_current_context(_route_context):
+            show_native_notice(sim_info, recipient, "Townwhisper", "Дождитесь, пока собеседник подойдёт.")
+            return False
+        alarms.cancel_alarm(_route_alarm)
+        _route_alarm = _route_context = None
     if _chat_alarm is not None:
         if is_current_context(_chat_context):
             show_reply(sim_info, "Townwhisper", "Дождитесь ответа на предыдущую реплику.")
@@ -257,40 +278,60 @@ def show_chat(
     if branch_id != previous_branch:
         previous_operation_id = None
     context = (str(sim_info.sim_id), zone, recipient, requires_instance, branch_id)
-    input_hint = "До {} символов.".format(MAX_PROMPT_LENGTH)
-    if description:
-        input_hint = "{}\n{}".format(description, input_hint)
-    # The stock text box otherwise truncates input to 20 characters.
-    length = _TextInputLengthFixed.TunableFactory(
-        locked_args={"max_length": MAX_PROMPT_LENGTH}
-    ).default
-    field = UiTextInput.TunableFactory(
-        locked_args={"sort_order": 0, "length_restriction": length}
-    ).default
-    dialog = UiDialogTextInputOkCancel.TunableFactory().default(
-        sim_info,
-        title=localized(sim_name(recipient)),
-        text=localized(input_hint),
-        text_ok=localized("Отправить"),
-        text_inputs=AttributeDict(message=field),
-    )
+    session = uuid.uuid4().hex
+    _composer = (session, sim_info, context, token, previous_operation_id, [])
+    if show_game_composer(sim_info, session, sim_name(recipient), lambda: is_current_context(context)):
+        return True
+    _composer = None
+    show_native_notice(sim_info, recipient, "Townwhisper", "Игровое поле ввода ещё не подключилось.")
+    return False
 
-    def on_submit(response):
-        if not response.accepted or _chat_alarm is not None or not is_current_context(context):
-            return
-        try:
-            prompt = normalize_prompt(response.text_input_responses.get("message", ""))
-        except ValueError:
-            show_reply(sim_info, "Проверьте реплику", "Введите от 1 до {} символов.".format(MAX_PROMPT_LENGTH))
-            return
-        active_branch = current_branch(services)
-        send_chat(
-            sim_info, (*context[:4], active_branch), token, prompt,
-            previous_operation_id if active_branch == branch_id else None,
-        )
 
-    dialog.show_dialog(on_response=on_submit, icon_override=IconInfoData(obj_instance=recipient))
-    return True
+@sims4.commands.Command("townwhisper.compose", command_type=sims4.commands.CommandType.Live)
+def compose_chunk(session: str = "", action: str = "", chunk: str = "", _connection=None):
+    global _composer, _route_alarm, _route_context
+    if _composer is None or session != _composer[0]:
+        return
+    _, actor, context, token, previous_operation_id, parts = _composer
+    if not is_current_context(context) or action == "cancel":
+        _composer = None
+        return
+    if action == str(len(parts)) and len(parts) < 10 and 0 < len(chunk) <= 96 and len(chunk) % 4 == 0:
+        if all(char in "0123456789abcdef" for char in chunk):
+            parts.append(chunk)
+        return
+    if action != "send":
+        return
+    _composer = None
+    if chunk != str(len(parts)):
+        return
+    try:
+        prompt = normalize_prompt(bytes.fromhex("".join(parts)).decode("utf-16-be"))
+    except ValueError:
+        show_native_notice(actor, context[2], "Townwhisper", "Не удалось прочитать реплику. Напиши её ещё раз.")
+        return
+    active_branch = current_branch(services)
+    previous_id = previous_operation_id if context[4] == active_branch else None
+    context = (*context[:4], active_branch)
+    recipient = context[2]
+    if not context[3]:
+        send_chat(actor, context, token, prompt, previous_id)
+        return
+
+    def arrive():
+        global _route_alarm, _route_context
+        _route_alarm = _route_context = None
+        send_chat(actor, context, token, prompt, previous_id)
+
+    def failed():
+        global _route_alarm, _route_context
+        _route_alarm = _route_context = None
+        show_native_notice(actor, recipient, "Townwhisper", "Собеседник не смог подойти.")
+
+    _route_context = context
+    _route_alarm = start_conversation(actor, recipient, lambda: is_current_context(context), arrive, failed)
+    if _route_alarm is None:
+        failed()
 
 
 @sims4.commands.Command("dialogueprobe.sims", command_type=sims4.commands.CommandType.Live)

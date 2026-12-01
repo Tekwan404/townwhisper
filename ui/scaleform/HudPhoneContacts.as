@@ -4,7 +4,6 @@ package
     import flash.events.Event;
     import flash.events.KeyboardEvent;
     import flash.ui.Keyboard;
-    import flash.utils.ByteArray;
     import olympus.io.CommunicationManager;
 
     internal final class HudPhoneContacts
@@ -12,7 +11,7 @@ package
         private static const PREFIX:String = "TownwhisperHudPhone";
         private static const WIDGET:String = "SimInfoTray";
         private static var viewport:Stage;
-        private static var incoming:ByteArray;
+        private static var frames:HudFrames;
         private static var phone:PhoneContacts;
 
         public static function enable(stage:Stage):void
@@ -20,14 +19,10 @@ package
             if (!stage) return;
             if (!viewport)
             {
-                listen(PREFIX + "Begin", begin);
-                listen(PREFIX + "End", finish);
-                listen(PREFIX + "Clear", clear);
+                frames = new HudFrames(PREFIX, finish, clear);
                 listen("GameStateChanged", clear);
                 listen("SimActivated", clear);
                 listen("UiPhoneRing", clear);
-                for (var code:int = 0; code < 256; code++)
-                    listen(PREFIX + "Byte" + ("0" + code.toString(16).toUpperCase()).substr(-2), byteListener(code));
             }
             viewport = stage;
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-phone-ready");
@@ -38,40 +33,21 @@ package
             CommunicationManager.AddMessageListenerByName(name, handler, WIDGET);
         }
 
-        private static function byteListener(value:int):Function
+        private static function finish(fields:Array):void
         {
-            return function(ignored:Object):void {
-                if (incoming && incoming.length < 2046) incoming.writeByte(value);
-            };
-        }
-
-        private static function begin(ignored:Object):void { incoming = new ByteArray(); }
-
-        private static function finish(ignored:Object):void
-        {
-            if (!incoming) return;
-            var packet:ByteArray = incoming;
-            incoming = null;
-            packet.position = 0;
-            try
-            {
-                var data:Object = JSON.parse(packet.readUTFBytes(packet.length));
-                if (!data || data.kind != "phone" || !(data.contacts is Array) || data.contacts.length > 6 ||
-                    !/^[0-9a-f]{32}$/.test(data.session))
-                    throw new Error("Invalid contacts");
-                clear();
-                phone = new PhoneContacts(data, clear);
-                viewport.addChild(phone);
-                viewport.addEventListener(Event.RESIZE, positionPhone);
-                viewport.addEventListener(KeyboardEvent.KEY_DOWN, onKey);
-                positionPhone();
-                CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-phone-received");
-            }
-            catch (error:Error)
-            {
-                clear();
-                CommunicationManager.PostServerCommand("townwhisper.speech_status", "rejected");
-            }
+            if (fields[0] != "contacts" || !/^[0-9a-f]{32}$/.test(fields[1]) || fields.length < 4 ||
+                fields.length > 28 || (fields.length - 4) % 4 != 0)
+                throw new Error("Invalid contacts");
+            var contacts:Array = [];
+            for (var i:int = 4; i < fields.length; i += 4)
+                contacts.push({id:fields[i], name:fields[i+1], friendship:fields[i+2], romance:fields[i+3]});
+            clear();
+            phone = new PhoneContacts({session:fields[1], page:int(fields[2]), pages:int(fields[3]), contacts:contacts}, clear);
+            viewport.addChild(phone);
+            viewport.addEventListener(Event.RESIZE, positionPhone);
+            viewport.addEventListener(KeyboardEvent.KEY_DOWN, onKey);
+            positionPhone();
+            CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-phone-received");
         }
 
         private static function positionPhone(event:Event = null):void
@@ -90,7 +66,6 @@ package
 
         private static function clear(ignored:Object = null):void
         {
-            incoming = null;
             if (!phone) return;
             viewport.removeEventListener(Event.RESIZE, positionPhone);
             viewport.removeEventListener(KeyboardEvent.KEY_DOWN, onKey);

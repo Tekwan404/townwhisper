@@ -52,7 +52,7 @@ package
                                      close:Function):DisplayObject
         {
             var container:DisplayObjectContainer = panel as DisplayObjectContainer;
-            HudPhoneContacts.enable(container.stage);
+            HudConversation.Enable(container.stage);
             var surface:TownwhisperPhoneScreen = current as TownwhisperPhoneScreen;
             if (!surface)
             {

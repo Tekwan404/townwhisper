@@ -3,7 +3,7 @@ import re
 import unittest
 from pathlib import Path
 
-from mod.townwhisper_speech_wire import encode_contacts, encode_frame
+from mod.townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, HUD_PHONE_PREFIX, encode_contacts, encode_frame, encode_hud
 
 
 class NativeSpeechTests(unittest.TestCase):
@@ -44,3 +44,15 @@ class NativeSpeechTests(unittest.TestCase):
         self.assertEqual(len(payload["contacts"][0]["name"]), 35)
         with self.assertRaises(ValueError):
             encode_contacts("a" * 32, 2, [(sim_id, "Мира", 0, 0) for sim_id in ids])
+
+    def test_hud_uses_escaped_fields_and_preserves_unicode(self):
+        frame = encode_hud(HUD_DIALOGUE_PREFIX, "speech", 18446744073709551615, "Мира",
+                           "50% | %7C 🙂", "joy")
+        self.assertEqual(frame[0], HUD_DIALOGUE_PREFIX + "Begin")
+        payload = bytes(int(event[-2:], 16) for event in frame[1:-1]).decode("utf-8")
+        self.assertEqual(payload, "speech|18446744073709551615|Мира|50%25 %7C %257C 🙂|joy")
+
+    def test_hud_contacts_use_the_same_field_transport(self):
+        frame = encode_contacts("a" * 32, 0, [(47, "Анна", 4.1, -2.6)], HUD_PHONE_PREFIX)
+        payload = bytes(int(event[-2:], 16) for event in frame[1:-1]).decode("utf-8")
+        self.assertEqual(payload.split("|"), ["contacts", "a" * 32, "0", "1", "47", "Анна", "4", "-3"])

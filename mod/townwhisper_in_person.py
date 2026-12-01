@@ -1,0 +1,50 @@
+import alarms
+import clock
+import services
+from interactions.context import InteractionContext
+from interactions.priority import Priority
+from sims4.resources import Types
+from time import monotonic
+
+
+CHAT_AFFORDANCE = 13998  # sim_Chat
+WAIT_SECONDS = 90
+TALK_DISTANCE_SQUARED = 3.2 ** 2
+
+
+def within_talking_distance(actor, recipient):
+    a = actor.position
+    b = recipient.position
+    return abs(a.y - b.y) < 1.5 and (a.x - b.x) ** 2 + (a.z - b.z) ** 2 <= TALK_DISTANCE_SQUARED
+
+
+def start_conversation(actor_info, recipient_info, is_current, on_arrival, on_failure):
+    actor = actor_info.get_sim_instance()
+    recipient = recipient_info.get_sim_instance()
+    chat = services.get_instance_manager(Types.INTERACTION).get(CHAT_AFFORDANCE)
+    if actor is None or recipient is None or chat is None:
+        return None
+
+    def active_chat():
+        return any(interaction.affordance is chat and interaction.social_group is not None
+                   for interaction in recipient.running_interactions_with_target_gen(actor))
+
+    if not active_chat():
+        context = InteractionContext(recipient, InteractionContext.SOURCE_SCRIPT, Priority.High)
+        if not recipient.push_super_affordance(chat, actor, context):
+            return None
+    deadline = monotonic() + WAIT_SECONDS
+
+    def check(alarm):
+        if not is_current():
+            alarms.cancel_alarm(alarm)
+        elif active_chat() and within_talking_distance(actor, recipient):
+            alarms.cancel_alarm(alarm)
+            on_arrival()
+        elif monotonic() >= deadline:
+            alarms.cancel_alarm(alarm)
+            on_failure()
+
+    return alarms.add_alarm_real_time(
+        actor_info, clock.interval_in_real_seconds(.5), check, repeating=True, cross_zone=False,
+    )

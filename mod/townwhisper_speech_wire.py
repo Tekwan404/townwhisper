@@ -4,6 +4,7 @@ import json
 EMOTIONS = {"joy", "sadness", "anger", "flirt", "embarrassment", "fear", "boredom", "surprise", "neutral"}
 PREFIX = "TownwhisperSpeech"
 HUD_PHONE_PREFIX = "TownwhisperHudPhone"
+HUD_DIALOGUE_PREFIX = "TownwhisperHudDialogue"
 CONTACTS_PER_PAGE = 6
 
 
@@ -21,17 +22,33 @@ def encode_contacts(session, page, contacts, prefix=PREFIX):
     if not 0 <= page < pages:
         raise ValueError("Contact page is out of range")
     start = page * CONTACTS_PER_PAGE
+    displayed = contacts[start:start + CONTACTS_PER_PAGE]
+    if prefix == HUD_PHONE_PREFIX:
+        fields = [session, str(page), str(pages)]
+        for sim_id, name, friendship, romance in displayed:
+            fields.extend((str(sim_id), name[:35], str(round(friendship)), str(round(romance))))
+        return encode_hud(prefix, "contacts", *fields)
     return encode_payload({
         "kind": "phone", "session": session, "page": page, "pages": pages,
         "contacts": [
             {"id": str(sim_id), "name": name[:35], "friendship": round(friendship), "romance": round(romance)}
-            for sim_id, name, friendship, romance in contacts[start:start + CONTACTS_PER_PAGE]
+            for sim_id, name, friendship, romance in displayed
         ],
     }, prefix)
 
 
 def encode_payload(data, prefix=PREFIX):
     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return frame_bytes(prefix, payload)
+
+
+def encode_hud(prefix, kind, *fields):
+    escaped = (str(field).replace("%", "%25").replace("|", "%7C").replace("\0", "\ufffd") for field in fields)
+    payload = "|".join((kind, *escaped)).encode("utf-8")
+    return frame_bytes(prefix, payload)
+
+
+def frame_bytes(prefix, payload):
     if len(payload) > 2046:
         raise ValueError("Speech frame exceeds the display channel limit")
     return (prefix + "Begin",) + tuple(prefix + "Byte%02X" % byte for byte in payload) + (prefix + "End",)
