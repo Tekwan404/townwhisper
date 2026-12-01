@@ -1,0 +1,40 @@
+.speech-layer { position: absolute; z-index: 3; inset: auto 17px 151px; pointer-events: none; }
+.speech-window {
+  margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 14px 14px 24px;
+  box-sizing: border-box; background: radial-gradient(ellipse at 75% 0, #4e2945, #1d142a 75%);
+}
+.speech-bubble {
+  --accent: #855dc3; --paper: #f3e7ff; width: min(100%, 410px); box-sizing: border-box;
+  position: relative; margin-inline: auto; padding: 14px 17px 16px; border-radius: 22px;
+  border: 1px solid #fff9; color: #281c37; font: 15px/1.45 system-ui, sans-serif;
+  background: linear-gradient(155deg,#fffbf6 10%,var(--paper)); box-shadow: 0 12px 26px #0e061644;
+  animation: speech-enter 180ms ease-out both; transform-origin: 28% 100%;
+}
+.speech-bubble::after {
+  content: ''; width: 15px; height: 15px; position: absolute; left: 34px; bottom: -7px; transform: skewY(-13deg) rotate(45deg);
+  border-radius: 0 0 4px; background: var(--paper); border-right: 1px solid #fff9; border-bottom: 1px solid #fff9;
+}
+.speech-bubble[data-emotion=joy] { --accent: #98521e; --paper: #ffead0; }
+.speech-bubble[data-emotion=sadness] { --accent: #385e9f; --paper: #dceaff; }
+.speech-bubble[data-emotion=anger] { --accent: #aa343f; --paper: #ffdbe0; }
+.speech-bubble[data-emotion=flirt] { --accent: #ad3b73; --paper: #ffe0ee; }
+.speech-bubble[data-emotion=embarrassment] { --accent: #a74d48; --paper: #ffdfd3; }
+.speech-bubble[data-emotion=fear] { --accent: #56518e; --paper: #e4e0ff; }
+.speech-bubble[data-emotion=boredom] { --accent: #50766d; --paper: #e3f1e7; }
+.speech-bubble[data-emotion=surprise] { --accent: #8e541e; --paper: #fff0bc; }
+.speech-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; color: var(--accent); }
+.speech-heading svg {
+  width: 26px; height: 26px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65;
+  stroke-linecap: round; stroke-linejoin: round; animation: speech-emotion 250ms ease-out both;
+}
+.speech-text { margin: 0; max-height: 11em; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.speech-typing { display: flex; align-items: center; gap: 5px; min-height: 23px; }
+.speech-typing span {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: speech-dot 850ms ease-in-out infinite;
+}
+.speech-typing span:nth-child(2) { animation-delay: 105ms; }
+.speech-typing span:nth-child(3) { animation-delay: 210ms; }
+@keyframes speech-enter { from { opacity: 0; transform: scale(.93) translateY(5px); } }
+@keyframes speech-emotion { from { transform: scale(.8); } 65% { transform: scale(1.13); } }
+@keyframes speech-dot { 0%, 65%, 100% { opacity: .46; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .speech-bubble, .speech-heading svg, .speech-typing span { animation: none; } }

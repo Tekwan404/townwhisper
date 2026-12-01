@@ -1,8 +1,11 @@
+import {createSpeechPresenter} from './speech.js';
+
 const view = document.querySelector('#view');
 const dock = document.querySelector('#dock');
 const token = document.querySelector('meta[name=townwhisper-token]').content;
 const clock = document.querySelector('#clock');
 const signal = document.querySelector('#signal');
+const speech = createSpeechPresenter(document.querySelector('#speech-layer'));
 const threads = new Map();
 const recordedThreads = new Map();
 const historyLoading = new Set();
@@ -219,6 +222,9 @@ async function loadHistory(id) {
 async function sendMessage(id, text) {
   if (!session || pending || historyLoading.has(id) || !text) return;
   const current = session.session_id;
+  const contact = session.contacts.find(candidate => candidate.sim_id === id);
+  if (!contact) return;
+  const bubble = speech.begin(contact.name);
   const saved = operations.get(id);
   const operation = saved?.prompt === text
     ? saved : {session_id: current, sim_id: id, operation_id: crypto.randomUUID(), prompt: text};
@@ -229,12 +235,14 @@ async function sendMessage(id, text) {
   try {
     const answer = await request('/v1/phone/message', operation);
     if (session?.session_id !== current) return;
+    speech.show(bubble, answer.reply, answer.emotion);
     const messages = threads.get(id) || [];
     messages.push({me: true, text}, {me: false, text: answer.reply});
     threads.set(id, messages);
     operations.delete(id);
     if (drafts.get(id)?.trim() === text) drafts.delete(id);
   } catch (error) {
+    if (session?.session_id === current) speech.clear();
     if (session?.session_id === current) notice = error.message === '409'
       ? 'Разговор прервался. Открой Townwhisper в игре заново.'
       : 'Ответ не пришёл. Текст сообщения сохранён в поле.';
@@ -250,6 +258,7 @@ async function update() {
     const result = await request('/v1/phone/state');
     modelEnabled = result.model_enabled;
     if (result.session?.session_id !== session?.session_id) {
+      speech.clear();
       session = result.session;
       threads.clear();
       recordedThreads.clear();
