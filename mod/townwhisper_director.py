@@ -2,15 +2,13 @@ import time
 from functools import wraps
 
 import services
-from distributor.shared_messages import IconInfoData
 from event_testing.test_events import TestEvent
 from relationships.relationship_track import RelationshipTrack
 from sims.sim import Sim
-from ui.ui_dialog import ButtonType, UiDialogOkCancel, UiDialogResponse
-from ui.ui_dialog_notification import UiDialogNotification
+from ui.ui_dialog import UiDialogOkCancel
 from zone import Zone
 
-from phase0_dialogue import localized, open_pie_chat, show_reply, sim_name
+from phase0_dialogue import localized, show_reply, sim_name
 from townwhisper_branch import local_data_path
 from townwhisper_director_rules import InitiativeBudget, greeting
 
@@ -80,17 +78,8 @@ class ConversationDirector:
             self.notify(active, contact, text)
 
     def notify(self, actor, contact, text):
-        zone = services.current_zone()
-        reply = UiDialogResponse(dialog_response_id=ButtonType.DIALOG_RESPONSE_OK, text=localized("Ответить"))
-        dialog = UiDialogNotification.TunableFactory().default(
-            actor, title=localized(sim_name(contact) + " · Townwhisper"), text=localized(text), ui_responses=(reply,)
-        )
-
-        def continue_chat(response):
-            if response.accepted and enabled() and services.current_zone() is zone:
-                open_pie_chat(actor, contact)
-
-        dialog.show_dialog(on_response=continue_chat, icon_override=IconInfoData(obj_instance=contact))
+        from phase0_dialogue import start_autonomous_chat
+        return start_autonomous_chat(actor, contact, text)
 
 
 director = ConversationDirector()

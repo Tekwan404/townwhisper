@@ -22,7 +22,8 @@ SYSTEM_PROMPT = (
     + ", ".join(EMOTIONS) + '), "action" (none, hug, high_five), "memory" (null or a short factual '
     'record of an explicit agreement, promise, or meaningful event in this exchange), and '
     '"importance" (integer from 0 to 3, 0 if no memory). Pick at most one action. '
-    'Honor speech_style and keep a thought private.'
+    'Honor speech_style and keep a thought private. With autonomous_opening, treat player_message '
+    'as a topic seed and start the conversation instead of answering it.'
 )
 
 

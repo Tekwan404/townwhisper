@@ -1,16 +1,18 @@
 class InitiativeBudget:
-    def __init__(self, cooldown=120, limit=3):
+    def __init__(self, cooldown=120, limit=3, window=3600):
         self.cooldown = cooldown
         self.limit = limit
-        self.contacts = set()
+        self.window = window
+        self.contacts = {}
         self.last = None
 
     def allow(self, now, contact):
+        self.contacts = {pair: when for pair, when in self.contacts.items() if now - when < self.window}
         if len(self.contacts) >= self.limit or contact in self.contacts:
             return False
         if self.last is not None and now - self.last < self.cooldown:
             return False
-        self.contacts.add(contact)
+        self.contacts[contact] = now
         self.last = now
         return True
 

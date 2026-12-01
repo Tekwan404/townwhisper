@@ -152,11 +152,11 @@ def clear_chat_alarm():
     _chat_context = None
 
 
-def send_chat(sim_info, context, token, prompt, previous_operation_id, style="normal"):
+def send_chat(sim_info, context, token, prompt, previous_operation_id, style="normal", autonomous=False):
     global _chat_alarm, _chat_context
     recipient = context[2]
     listeners = [recipient]
-    if context[3] and style in ("normal", "shout") and sim_info is not recipient:
+    if not autonomous and context[3] and style in ("normal", "shout") and sim_info is not recipient:
         actor_sim, target_sim = sim_info.get_sim_instance(), recipient.get_sim_instance()
         if actor_sim is not None and target_sim is not None:
             listeners = nearby_speakers(actor_sim, target_sim, services.sim_info_manager().instanced_sims_gen())
@@ -177,7 +177,7 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
         earlier = previous_operation_id if listener is recipient else None
         result = enqueue(
             str(listener.sim_id), token, prompt, actor_sim_id=context[0], game_context=game_context,
-            previous_operation_id=earlier, branch_id=context[4], style=style, scene_id=scene_id,
+            previous_operation_id=earlier, branch_id=context[4], style=style, scene_id=scene_id, autonomous=autonomous,
         )
         waiting.append((listener_context, result))
     if not waiting:
@@ -200,18 +200,34 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
                 continue
             waiting.remove(item)
             if isinstance(response, str):
-                show_native_notice(sim_info, listener_context[2], "Townwhisper", "Ответ недоступен.")
+                if not autonomous:
+                    show_native_notice(sim_info, listener_context[2], "Townwhisper", "Ответ недоступен.")
             else:
                 show_turn(sim_info, listener_context, response, style)
         if not waiting or time.monotonic() >= deadline:
             clear_chat_alarm()
-            if waiting:
+            if waiting and not autonomous:
                 show_native_notice(sim_info, recipient, "Townwhisper", "Часть ответов задержалась.")
 
     _chat_alarm = alarms.add_alarm_real_time(
         sim_info, clock.interval_in_real_seconds(1), check_reply, repeating=True, cross_zone=False
     )
     _chat_context = context
+
+
+def start_autonomous_chat(actor, recipient, opening):
+    if _chat_alarm is not None or _route_alarm is not None or _composer is not None:
+        return False
+    zone = services.current_zone()
+    actor_sim, target_sim = actor.get_sim_instance(), recipient.get_sim_instance()
+    if zone is None or actor_sim is None or target_sim is None or not within_talking_distance(actor_sim, target_sim):
+        return False
+    token = read_local_token()
+    if not valid_token(token):
+        return False
+    send_chat(actor, (str(actor.sim_id), zone, recipient, True, current_branch(services)),
+              token, opening, None, autonomous=True)
+    return True
 
 
 def show_turn(sim_info, context, turn, style="normal"):

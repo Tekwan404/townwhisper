@@ -34,6 +34,7 @@ GameLabel = Annotated[str, Field(min_length=1, max_length=128)]
 SimId = Annotated[str, Field(pattern=r"^[0-9]{1,20}$")]
 RelationshipScore = Annotated[float, Field(allow_inf_nan=False, ge=-10000, le=10000)]
 MAX_PREVIOUS_TURNS = 4
+AUTONOMOUS_CALLS_PER_HOUR = 3
 
 
 class RelationshipContext(BaseModel):
@@ -189,8 +190,8 @@ async def generate(
         memory = request.prompt[:360] if any(word in phrase for word in ("обещаю", "договорились", "i promise")) else None
         action = "hug" if any(word in phrase for word in ("обним", "hug")) else (
             "high_five" if any(word in phrase for word in ("дай пять", "high five")) else "none")
-        reply = local_reply(request.prompt, friendship, previous_turns)
-        if request.scene_id and request.game_context and not memories:
+        reply = request.prompt[:400] if request.autonomous else local_reply(request.prompt, friendship, previous_turns)
+        if request.scene_id and request.game_context and not memories and not request.autonomous:
             if emotion == "anger":
                 reply = "Сейчас я на взводе. Давай поговорим прямо." if any("а" <= c <= "я" for c in phrase) else "I'm on edge. Let's speak plainly."
             elif emotion == "sadness":
@@ -209,6 +210,7 @@ async def generate(
     model_input = {
         "player_message": request.prompt,
         "speech_style": request.speech_style or "normal",
+        "autonomous_opening": bool(request.autonomous),
         "previous_turns": previous_turns,
         "remembered_dialogue": memories or [],
         "character_context": context.model_dump(mode="json", exclude_none=True) if context else None,
@@ -224,6 +226,19 @@ async def generate(
     except ProviderError as error:
         logger.warning("Dialogue provider failed: %s", error)
         raise HTTPException(status_code=502, detail="Dialogue provider failed") from None
+
+
+async def claim_autonomous_call(conn, operation_id):
+    async with conn.transaction():
+        await conn.execute("SELECT pg_advisory_xact_lock(31459, 31457)")
+        await conn.execute("DELETE FROM townwhisper_autonomy_call WHERE started_at <= now() - interval '1 hour'")
+        cursor = await conn.execute(
+            """INSERT INTO townwhisper_autonomy_call (operation_id)
+               SELECT %s WHERE (SELECT count(*) FROM townwhisper_autonomy_call) < %s
+               ON CONFLICT DO NOTHING RETURNING operation_id""",
+            (operation_id, AUTONOMOUS_CALLS_PER_HOUR),
+        )
+        return await cursor.fetchone() is not None
 
 
 @app.post("/v1/probe/turn", response_model=TurnResponse, response_model_exclude_none=True)
@@ -275,6 +290,8 @@ async def create_turn(
             if await cursor.fetchone() is None:
                 raise HTTPException(status_code=409, detail="Operation ID already used")
             try:
+                if request.autonomous and not await claim_autonomous_call(conn, request.operation_id):
+                    raise HTTPException(status_code=429, detail="Autonomous dialogue limit reached")
                 response = await generate(request, previous_turns, memories)
             except HTTPException:
                 await conn.execute(
