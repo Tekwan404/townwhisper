@@ -17,7 +17,7 @@ from ui.ui_dialog import UiDialogOk, UiDialogOkCancel
 from ui.ui_dialog_generic import UiDialogTextInputOkCancel
 from ui.ui_text_input import UiTextInput, _TextInputLengthFixed
 
-from phase0_context import collect_context
+from phase0_context import character_name, collect_context
 from phase0_wire import HTTP_TIMEOUT_SECONDS, MAX_PROMPT_LENGTH, exchange, normalize_prompt
 from townwhisper_branch import current_branch, local_data_path
 
@@ -73,6 +73,11 @@ def valid_token(token):
 
 
 def open_pie_chat(actor, recipient):
+    from townwhisper_companion import open_companion
+
+    if actor.sim_id != recipient.sim_id and recipient.get_sim_instance() is not None:
+        if open_companion(actor, recipient):
+            return True
     return open_player_chat(actor, recipient, requires_instance=True)
 
 
@@ -116,7 +121,7 @@ def is_current_context(context):
 
 
 def sim_name(sim_info):
-    return sim_info.full_name.strip() or str(sim_info.sim_id)
+    return character_name(sim_info) or "Собеседник"
 
 
 def localized(value):
@@ -182,8 +187,6 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id):
 def show_turn(sim_info, context, token, turn):
     _, zone, recipient, requires_instance, branch_id = context
     title = sim_name(recipient)
-    if turn["source"] == "fixture":
-        title = "Тест · " + title
     dialog = UiDialogOkCancel.TunableFactory().default(
         sim_info, title=localized(title), text=localized(turn["reply"]),
         text_ok=localized("Ответить"), text_cancel=localized("Закрыть")
@@ -248,7 +251,7 @@ def show_chat(
     ).default
     dialog = UiDialogTextInputOkCancel.TunableFactory().default(
         sim_info,
-        title=localized("Townwhisper · " + sim_name(recipient)),
+        title=localized(sim_name(recipient)),
         text=localized(input_hint),
         text_ok=localized("Отправить"),
         text_inputs=AttributeDict(message=field),

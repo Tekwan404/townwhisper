@@ -13,8 +13,11 @@ from fastapi import FastAPI, Header, HTTPException
 from openai import APIError, AsyncOpenAI
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from townwhisper_memory import memory_terms, read_memory, read_profile
+from townwhisper_local_reply import local_reply
+from townwhisper_phone_api import install_phone
 
 
 DSN = os.environ["PHASE0_DSN"]
@@ -26,6 +29,7 @@ if MODEL and not os.environ.get("OPENAI_API_KEY"):
     raise RuntimeError("Set OPENAI_API_KEY to enable the model probe")
 
 app = FastAPI(title="Dialogue feasibility probe", docs_url=None, redoc_url=None)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 logger = logging.getLogger("uvicorn.error")
 
 
@@ -145,23 +149,12 @@ async def generate(
     request: TurnRequest, previous_turns: list[dict[str, str]], memories: list[dict[str, str]] | None = None
 ) -> TurnResponse:
     if not MODEL:
-        message = "Local test reply. Dialogue persistence is active."
-        if request.game_context is not None:
-            profile = request.game_context
-            traits = ", ".join(profile.personality_traits or [])[:110] or "нет данных"
-            relationship = profile.relationship
-            friendship = relationship.friendship if relationship and relationship.friendship is not None else "нет данных"
-            romance = relationship.romance if relationship and relationship.romance is not None else "нет данных"
-            message = (
-                f"Тестовый контекст: {profile.recipient_name[:60]}. Черты: {traits}. "
-                f"Дружба: {friendship}. Романтика: {romance}."
-            )
-        if previous_turns:
-            message += f" Предыдущих обменов: {len(previous_turns)}."
+        relationship = request.game_context.relationship if request.game_context else None
+        friendship = relationship.friendship if relationship and relationship.friendship is not None else 0
         return TurnResponse(
             operation_id=request.operation_id,
             source="fixture",
-            reply=message,
+            reply=local_reply(request.prompt, friendship, previous_turns),
         )
 
     context = request.game_context
@@ -241,6 +234,9 @@ async def create_turn(
     except psycopg.Error as error:
         logger.warning("Dialogue storage failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
         raise HTTPException(status_code=503, detail="Dialogue storage unavailable") from None
+
+
+install_phone(app, TOKEN, TurnRequest, create_turn, get_memory, MemoryRequest, bool(MODEL))
 
 
 def run(server, **kwargs):

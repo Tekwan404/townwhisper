@@ -21,7 +21,10 @@ class TalkToSim(ImmediateSuperInteraction):
 
 class OpenPhoneContacts(ImmediateSuperInteraction):
     def _run_interaction_gen(self, timeline):
-        return open_contacts(self.sim.sim_info)
+        from townwhisper_companion import open_companion
+
+        actor = self.sim.sim_info
+        return open_companion(actor) or open_contacts(actor)
 
 
 class OpenSimProfile(ImmediateSuperInteraction):

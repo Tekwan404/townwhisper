@@ -84,6 +84,7 @@ class PieMenuTests(unittest.TestCase):
             "townwhisper_phone": SimpleNamespace(open_contacts=open_contacts),
             "townwhisper_profile": SimpleNamespace(open_profile=Mock()),
             "townwhisper_director": SimpleNamespace(show_initiative_settings=Mock()),
+            "townwhisper_companion": SimpleNamespace(open_companion=Mock(return_value=False)),
         }
         spec = importlib.util.spec_from_file_location("townwhisper_menu", ROOT / "mod" / "townwhisper_menu.py")
         module = importlib.util.module_from_spec(spec)

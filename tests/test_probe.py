@@ -2,6 +2,7 @@ import concurrent.futures
 import asyncio
 import json
 import os
+import re
 import socket
 import threading
 import unittest
@@ -22,6 +23,7 @@ if os.environ.get("PHASE0_OPENAI_MODEL"):
     raise RuntimeError("Unset PHASE0_OPENAI_MODEL to run fixture tests")
 
 from server import DSN, ModelReply, TurnRequest, app, generate, run
+from townwhisper_local_reply import local_reply
 
 KEY = os.environ["PHASE0_TOKEN"]
 
@@ -110,6 +112,54 @@ class ProbeTests(unittest.TestCase):
                            previous_operation_id=first["operation_id"]))
         self.assertEqual(error.exception.code, 409)
 
+    def test_phone_sends_only_to_active_contact_and_invalidates_closed_session(self):
+        base = f"http://127.0.0.1:{self.port}"
+        with urlopen(base + "/phone", timeout=5) as response:
+            html = response.read().decode("utf-8")
+        phone_key = re.search(r'name="townwhisper-token" content="([^"]+)"', html)[1]
+        game_auth = {"Authorization": "Bearer " + KEY}
+        phone_auth = {"X-Townwhisper-Token": phone_key}
+
+        def call(path, body=None, headers=None):
+            headers = dict(headers or {})
+            if body is not None:
+                body = json.dumps(body).encode("utf-8")
+                headers["Content-Type"] = "application/json"
+            req = Request(base + path, data=body, headers=headers)
+            try:
+                with urlopen(req, timeout=5) as response:
+                    return json.load(response)
+            except HTTPError as error:
+                error.close()
+                raise
+
+        sid = str(uuid.uuid4())
+        self.addCleanup(call, "/v1/phone/lease", {"session_id": sid, "active": False}, game_auth)
+        operation = self.payload()["operation_id"]
+        contact = {"sim_id": "20", "name": "Мира", "friendship": 68, "romance": 0,
+                   "game_context": {"recipient_name": "Мира", "relationship": {"friendship": 68}}}
+        call("/v1/phone/session", {"session_id": sid, "actor_sim_id": "10", "actor_name": "Алекс",
+                                  "selected": "20", "contacts": [contact]}, game_auth)
+        with self.assertRaises(HTTPError) as error:
+            call("/v1/phone/state")
+        self.assertEqual(error.exception.code, 401)
+        entry = call("/v1/phone/state", headers=phone_auth)["session"]["contacts"][0]
+        self.assertNotIn("game_context", entry)
+        message = {"session_id": sid, "sim_id": "20", "operation_id": operation, "prompt": "Привет!"}
+        reply = call("/v1/phone/message", message, phone_auth)
+        self.assertEqual(reply["reply"], "Привет! Как здорово тебя видеть. Как у тебя дела?")
+        self.assertEqual(reply, call("/v1/phone/message", message, phone_auth))
+        with self.assertRaises(HTTPError) as error:
+            call("/v1/phone/message", dict(message, prompt="Другой текст"), phone_auth)
+        self.assertEqual(error.exception.code, 409)
+        with self.assertRaises(HTTPError) as error:
+            call("/v1/phone/message", dict(message, sim_id="99"), phone_auth)
+        self.assertEqual(error.exception.code, 404)
+        call("/v1/phone/lease", {"session_id": sid, "active": False}, game_auth)
+        with self.assertRaises(HTTPError) as error:
+            call("/v1/phone/message", message, phone_auth)
+        self.assertEqual(error.exception.code, 409)
+
     def test_follow_up_only_reads_its_own_participants_and_chain(self):
         first = dict(self.payload(), actor_sim_id="11", prompt="Первый разговор")
         independent = dict(self.payload(), actor_sim_id="11", prompt="Другая цепочка")
@@ -117,15 +167,18 @@ class ProbeTests(unittest.TestCase):
             self.send(request)
 
         follow_up = dict(self.payload(), actor_sim_id="11", previous_operation_id=first["operation_id"])
-        self.assertIn("Предыдущих обменов: 1.", self.send(follow_up)["reply"])
         next_turn = dict(self.payload(), actor_sim_id="11", previous_operation_id=follow_up["operation_id"])
-        result = self.send(next_turn)
-        self.assertIn("Предыдущих обменов: 2.", result["reply"])
-        self.assertEqual(result, self.send(next_turn))
-        latest = next_turn
-        for expected in (3, 4, 4):
-            latest = dict(self.payload(), actor_sim_id="11", previous_operation_id=latest["operation_id"])
-            self.assertIn(f"Предыдущих обменов: {expected}.", self.send(latest)["reply"])
+        with patch("server.local_reply", wraps=local_reply) as scripted:
+            self.send(follow_up)
+            self.assertEqual(len(scripted.call_args.args[2]), 1)
+            result = self.send(next_turn)
+            self.assertEqual(len(scripted.call_args.args[2]), 2)
+            self.assertEqual(result, self.send(next_turn))
+            latest = next_turn
+            for expected in (3, 4, 4):
+                latest = dict(self.payload(), actor_sim_id="11", previous_operation_id=latest["operation_id"])
+                self.send(latest)
+                self.assertEqual(len(scripted.call_args.args[2]), expected)
 
         for actor, predecessor in (("11", str(uuid.uuid4())), ("12", first["operation_id"])):
             with self.assertRaises(HTTPError) as error:
@@ -167,7 +220,7 @@ class ProbeTests(unittest.TestCase):
             "relationship": {"friendship": 68, "romance": -12, "bits": ["GoodFriends"]},
         }
         payload = dict(self.payload(), game_context=context)
-        self.assertIn("Creative", self.send(payload)["reply"])
+        self.assertIn("Привет", self.send(payload)["reply"])
         with psycopg.connect(DSN) as conn:
             row = conn.execute(
                 "SELECT request->'game_context' FROM phase0_turn WHERE operation_id = %s",
