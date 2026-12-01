@@ -8,7 +8,7 @@ from ui.ui_dialog_picker import SimPickerRow, UiSimPicker
 from phase0_dialogue import localized, open_phone_chat, show_reply, sim_name
 from townwhisper_contacts import describe_relationship, read_contacts
 from townwhisper_native_speech import send_widget_frame
-from townwhisper_speech_wire import CONTACTS_PER_PAGE, encode_contacts
+from townwhisper_speech_wire import CONTACTS_PER_PAGE, HUD_PHONE_PREFIX, PREFIX, encode_contacts
 
 
 _phone = None
@@ -21,6 +21,7 @@ class ContactSession:
         self.contacts = contacts
         self.token = uuid4().hex
         self.page = 0
+        self.prefix = None
 
     def is_current(self):
         active = services.active_sim_info()
@@ -28,14 +29,16 @@ class ContactSession:
                 and active is not None and active.sim_id == self.actor.sim_id)
 
     def show(self, page):
-        try:
-            frame = encode_contacts(self.token, page, self.contacts)
-        except ValueError:
-            return False
-        if not send_widget_frame(self.actor, frame, self.is_current):
-            return False
-        self.page = page
-        return True
+        for prefix in (self.prefix,) if self.prefix else (HUD_PHONE_PREFIX, PREFIX):
+            try:
+                frame = encode_contacts(self.token, page, self.contacts, prefix)
+            except ValueError:
+                return False
+            if send_widget_frame(self.actor, frame, self.is_current, prefix):
+                self.prefix = prefix
+                self.page = page
+                return True
+        return False
 
 
 @sims4.commands.Command("townwhisper.phone_page", command_type=sims4.commands.CommandType.Live)

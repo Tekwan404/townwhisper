@@ -8,10 +8,10 @@ from distributor.system import Distributor
 from zone import Zone
 
 from townwhisper_branch import local_data_path
-from townwhisper_speech_wire import PREFIX, encode_frame
+from townwhisper_speech_wire import HUD_PHONE_PREFIX, PREFIX, encode_frame
 
 
-_ready = False
+_ready = set()
 _sending = None
 BATCH_SIZE = 96
 
@@ -29,14 +29,14 @@ def _trace(state):
 
 @sims4.commands.Command("townwhisper.speech_status", command_type=sims4.commands.CommandType.Live)
 def widget_status(state: str = "", _connection=None):
-    global _ready
-    if state == "ready":
-        if _ready:
+    if state in ("ready", "hud-phone-ready"):
+        prefix = PREFIX if state == "ready" else HUD_PHONE_PREFIX
+        if prefix in _ready:
             return
-        _ready = True
+        _ready.add(prefix)
     elif state == "unloaded":
-        _ready = False
-    elif state not in ("received", "rejected", "phone-received"):
+        _ready.discard(PREFIX)
+    elif state not in ("received", "rejected", "phone-received", "hud-phone-received"):
         return
     _trace(state)
 
@@ -51,11 +51,11 @@ def show_anchored_speech(owner, target, speaker, text, emotion, is_current):
     return send_widget_frame(owner, frame, is_current)
 
 
-def send_widget_frame(owner, frame, is_current):
+def send_widget_frame(owner, frame, is_current, prefix=PREFIX):
     global _sending
     if not is_current():
         return False
-    if not _ready:
+    if prefix not in _ready:
         _trace("frame-widget-not-ready")
         return False
     if _sending is not None:
@@ -66,8 +66,8 @@ def send_widget_frame(owner, frame, is_current):
         nonlocal cursor
         global _sending
         distributor = Distributor.instance()
-        if not _ready or not is_current():
-            distributor.add_op_with_no_owner(SendUIMessage(PREFIX + "Clear"))
+        if prefix not in _ready or not is_current():
+            distributor.add_op_with_no_owner(SendUIMessage(prefix + "Clear"))
             alarms.cancel_alarm(alarm)
             _sending = None
             return
@@ -93,8 +93,9 @@ def _clear_at_zone_end(original):
         if _sending is not None:
             alarms.cancel_alarm(_sending)
             _sending = None
+        for prefix in _ready:
+            Distributor.instance().add_op_with_no_owner(SendUIMessage(prefix + "Clear"))
         if _ready:
-            Distributor.instance().add_op_with_no_owner(SendUIMessage(PREFIX + "Clear"))
             _trace("cleared")
         return original(zone, client)
     return on_teardown

@@ -1,0 +1,285 @@
+package
+{
+    import flash.display.DisplayObject;
+    import flash.display.DisplayObjectContainer;
+    import flash.display.GradientType;
+    import flash.display.Graphics;
+    import flash.display.Sprite;
+    import flash.events.MouseEvent;
+    import flash.filters.DropShadowFilter;
+    import flash.geom.Matrix;
+    import flash.geom.Point;
+    import flash.geom.Rectangle;
+    import gamedata.Gameplay.InteractionMenu.InteractionCategory;
+    import olympus.io.CommunicationManager;
+    import widgets.Gameplay.SimInfoHUD.SimInfoTray.IPhoneScreen;
+
+    [SWF(width="1024", height="768", frameRate="30")]
+    public final class TownwhisperPhoneScreen extends Sprite implements IPhoneScreen
+    {
+        private static const WIDTH:int = 328;
+        private static const HEIGHT:int = 462;
+        private static const GOLD:uint = 0xFFD19A;
+        private static const INK:uint = 0xFBF4E9;
+        private static const MUTED:uint = 0xB6CFD6;
+        private static const CONTACTS_ID:String = "13694543232286540471";
+        private static const CONTACTS_HEX:String = "0xbe0cca8351ab42b7";
+        private static const PALETTES:Array = [[0x273953, 0x1B424C, 0x10232F], [0x493C61, 0x544364, 0x242337]];
+        private static const TILE_COLORS:Array = [0x3B635E, 0x535481, 0x82584F, 0x43647D, 0x6E554C, 0x69577F];
+        private static var theme:int = 0;
+        private var categories:Array;
+        private var tools:Array;
+        private var selectAction:Function;
+        private var closePhone:Function;
+        private var screens:Array = [];
+        private var page:int = 0;
+        private var quiet:Boolean;
+        private var selectedAffordance:String;
+
+        public static function Mount(panel:Object, current:DisplayObject, categories:Array, tools:Array,
+                                     select:Function, selected:String, screenType:int, categoryIndex:int,
+                                     close:Function):DisplayObject
+        {
+            var container:DisplayObjectContainer = panel as DisplayObjectContainer;
+            HudPhoneContacts.enable(container.stage);
+            var surface:TownwhisperPhoneScreen = current as TownwhisperPhoneScreen;
+            if (!surface)
+            {
+                var stockBackground:DisplayObject = panel.mcPhoneColorBg;
+                var bounds:Rectangle = stockBackground.getBounds(container);
+                var factor:Number = bounds.height > 100 ? Math.min(1, bounds.height / HEIGHT) : 1;
+                surface = new TownwhisperPhoneScreen();
+                surface.scaleX = surface.scaleY = factor;
+                surface.x = bounds.right - WIDTH * factor;
+                surface.y = bounds.bottom - HEIGHT * factor;
+                if (current && current.parent == container) container.removeChild(current);
+                container.addChild(surface);
+                panel.mcBg.visible = false;
+                stockBackground.visible = false;
+            }
+            surface.selectAction = select;
+            surface.closePhone = close;
+            surface.quiet = Boolean(CommunicationManager.CallGameService("GetPhoneSilence"));
+            surface.selectedAffordance = selected;
+            surface.SetData(categories, tools, screenType == 1 ? categoryIndex : -1);
+            return surface;
+        }
+
+        public function SetData(menuCategories:Array, menuTools:Array, index:int,
+                                transition:Boolean = false):InteractionCategory
+        {
+            categories = menuCategories;
+            tools = menuTools;
+            screens = [];
+            page = 0;
+            if (index >= 0 && index < categories.length)
+            {
+                var category:InteractionCategory = categories[index] as InteractionCategory;
+                screens.push(category);
+                for (var itemIndex:int = 0; itemIndex < category.items.length; itemIndex++)
+                    if (category.items[itemIndex].affordance_id == selectedAffordance) page = int(itemIndex / 6);
+                draw();
+                return category;
+            }
+            draw();
+            return null;
+        }
+
+        public function RefreshUIForCategories(changes:Array):void { draw(); }
+        public function RetrieveCategoryPosition(index:int):Point { return null; }
+        public function OnScreenSwitchComplete(index:int):void {}
+        public function TryRemoveScreenFocus():void {}
+
+        private function draw():void
+        {
+            if (numChildren) removeChildren();
+            graphics.clear();
+            var gradient:Matrix = new Matrix();
+            gradient.createGradientBox(WIDTH, HEIGHT, 1.15);
+            graphics.lineStyle(2, 0x88A2BE);
+            graphics.beginGradientFill(GradientType.LINEAR, PALETTES[theme], [1, 1, 1], [0, 130, 255], gradient);
+            graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 52);
+            graphics.endFill();
+            graphics.lineStyle();
+            filters = [new DropShadowFilter(10, 90, 0x101626, .65, 20, 20)];
+            capsule(graphics, 130, 13, 68, 4, 0x9FB3C5);
+            capsule(graphics, 119, 448, 90, 3, 0x789BA8);
+            label(graphics, "TOWNWHISPER", 21, 33, 1.4, GOLD);
+            pill(274, 27, 33, 29, "X", closePhone);
+
+            var home:Boolean = !screens.length;
+            var section:InteractionCategory = home ? null : screens[screens.length - 1] as InteractionCategory;
+            var navTitle:String = home ? "Телефон" : section ? String(section.displayText) : "Действия";
+            label(graphics, shortText(navTitle, home ? 18 : 24), 21, 63, home ? 2.8 : 1.9, INK);
+            if (home) drawHome();
+            else drawActions(section);
+        }
+
+        private function drawHome():void
+        {
+            var contacts:Object = findContacts(categories.concat(tools));
+            if (contacts && !contacts.bDisabled)
+                actionChip(20, 102, 138, "Контакты", function():void { selectAction(contacts); });
+            pill(contacts && !contacts.bDisabled ? 166 : 20, 102, 65, 31, quiet ? "ТИХО" : "ЗВУК", toggleSilence);
+            pill(237, 102, 70, 31, "ЦВЕТ", changeTheme);
+            var apps:Array = categories.slice();
+            if (tools.length) apps.push(null);
+            drawPager(apps.length);
+            for (var index:int = page * 6; index < Math.min(apps.length, page * 6 + 6); index++)
+                addApp(apps[index] as InteractionCategory, index);
+        }
+
+        private function addApp(category:InteractionCategory, index:int):void
+        {
+            var slot:int = index % 6;
+            var tile:Sprite = widget(20 + (slot % 3) * 98, 151 + int(slot / 3) * 117, 91, 107,
+                                     TILE_COLORS[index % TILE_COLORS.length],
+                                     function():void { openSection(category); });
+            drawAppIcon(tile.graphics, index % 4);
+            var title:String = category ? String(category.displayText) : "Действия";
+            var lines:Array = SpeechLettering.wrap(title, 13);
+            for (var line:int = 0; line < Math.min(3, lines.length); line++)
+                label(tile.graphics, lines[line], 7, 62 + line * 12, 1.0, INK);
+            if (category && category.ShouldDisplayNotification()) capsule(tile.graphics, 71, 10, 8, 8, GOLD);
+        }
+
+        private function drawActions(section:InteractionCategory):void
+        {
+            actionChip(20, 100, 89, "Назад", goBack);
+            var entries:Array = section ? section.items : tools;
+            drawPager(entries.length);
+            for (var index:int = page * 6; index < Math.min(entries.length, page * 6 + 6); index++)
+                addAction(entries[index], 139 + index % 6 * 42);
+        }
+
+        private function addAction(entry:Object, top:Number):void
+        {
+            var child:InteractionCategory = entry as InteractionCategory;
+            var disabled:Boolean = !child && entry.bDisabled;
+            var callback:Function = disabled ? null : child ?
+                function():void { openSection(child); } : function():void { selectAction(entry); };
+            var title:String = child ? String(child.displayText) : String(entry.loc_string);
+            var detail:String = disabled ? String(entry.disabled_text) : "";
+            var highlighted:Boolean = !child && selectedAffordance && entry.affordance_id == selectedAffordance;
+            var row:Sprite = widget(20, top, 288, 37, highlighted ? 0x6E554C : 0x294959, callback);
+            var lines:Array = SpeechLettering.wrap(title, 38);
+            var y:int = detail || lines.length > 1 ? 7 : 14;
+            label(row.graphics, lines[0], 10, y, 1.1, disabled ? MUTED : INK);
+            if (detail) label(row.graphics, shortText(detail, 42), 10, 21, 1, MUTED);
+            else if (lines.length > 1) label(row.graphics, shortText(lines.slice(1).join(" "), 38), 10, 21, 1.1, INK);
+            if (child) label(row.graphics, ">", 274, 13, 1.2, GOLD);
+            else if (entry.display_notification) capsule(row.graphics, 273, 12, 6, 6, GOLD);
+        }
+
+        private function drawPager(total:int):void
+        {
+            var pages:int = Math.max(1, Math.ceil(total / 6));
+            if (page > 0) pill(20, 407, 39, 27, "<", function():void { page--; draw(); });
+            if (page + 1 < pages) pill(269, 407, 39, 27, ">", function():void { page++; draw(); });
+            if (pages > 1)
+            {
+                var count:String = (page + 1) + " / " + pages;
+                label(graphics, count, 164 - 4.2 * count.length, 414, 1.4, MUTED);
+            }
+        }
+
+        private function findContacts(entries:Array):Object
+        {
+            for each (var entry:Object in entries)
+            {
+                var category:InteractionCategory = entry as InteractionCategory;
+                if (category)
+                {
+                    var match:Object = category.LoopCategory ? null : findContacts(category.items);
+                    if (match) return match;
+                }
+                else if (entry.affordance_id == CONTACTS_ID || entry.affordance_id == CONTACTS_HEX) return entry;
+            }
+            return null;
+        }
+
+        private function openSection(category:InteractionCategory):void { screens.push(category); page = 0; draw(); }
+        private function goBack():void { screens.pop(); page = 0; draw(); }
+        private function changeTheme():void { theme = (theme + 1) % PALETTES.length; draw(); }
+
+        private function toggleSilence():void
+        {
+            CommunicationManager.PostServerCommand("ui.toggle_silence_phone");
+            quiet = !quiet;
+            draw();
+        }
+
+        private function actionChip(x:Number, y:Number, width:Number, title:String, click:Function):void
+        {
+            var item:Sprite = widget(x, y, width, 31, 0x42665C, click);
+            label(item.graphics, title, 12, 10, 1.4, INK);
+        }
+
+        private function pill(x:Number, y:Number, width:Number, height:Number, title:String, click:Function):void
+        {
+            var item:Sprite = widget(x, y, width, height, 0x314F60, click);
+            label(item.graphics, title, (width - title.length * 8) / 2, (height - 10) / 2, 1.35, INK);
+        }
+
+        private function widget(x:Number, y:Number, width:Number, height:Number, tint:uint, click:Function):Sprite
+        {
+            var item:Sprite = new Sprite();
+            item.x = x;
+            item.y = y;
+            capsule(item.graphics, 0, 0, width, height, tint);
+            if (click)
+            {
+                item.buttonMode = true;
+                item.addEventListener(MouseEvent.ROLL_OVER, function(event:MouseEvent):void { item.alpha = .84; });
+                item.addEventListener(MouseEvent.ROLL_OUT, function(event:MouseEvent):void { item.alpha = 1; });
+                item.addEventListener(MouseEvent.CLICK, function(event:MouseEvent):void { click(); });
+            }
+            addChild(item);
+            return item;
+        }
+
+        private function drawAppIcon(target:Graphics, style:int):void
+        {
+            capsule(target, 27, 13, 37, 37, 0x283D54);
+            target.lineStyle(1.7, GOLD);
+            switch (style)
+            {
+                case 0:
+                    target.drawRoundRect(35, 23, 21, 15, 5);
+                    target.moveTo(37, 25); target.lineTo(45, 31); target.lineTo(54, 25);
+                    break;
+                case 1:
+                    target.moveTo(35, 39); target.lineTo(43, 23); target.lineTo(48, 34);
+                    target.lineTo(52, 29); target.lineTo(58, 39); target.lineTo(35, 39);
+                    break;
+                case 2:
+                    target.drawCircle(45, 31, 10);
+                    target.moveTo(45, 24); target.lineTo(45, 31); target.lineTo(50, 34);
+                    break;
+                case 3:
+                    target.drawRoundRect(36, 24, 19, 15, 4);
+                    target.moveTo(39, 27); target.lineTo(52, 27);
+                    target.moveTo(39, 32); target.lineTo(49, 32);
+                    break;
+            }
+            target.lineStyle();
+        }
+
+        private function capsule(target:Graphics, x:Number, y:Number, width:Number, height:Number, tint:uint):void
+        {
+            target.beginFill(tint);
+            target.drawRoundRect(x, y, width, height, 13);
+            target.endFill();
+        }
+
+        private function label(target:Graphics, value:String, x:Number, y:Number, size:Number, color:uint):void
+        {
+            SpeechLettering.draw(target, value, x, y, size, color);
+        }
+
+        private function shortText(value:String, limit:int):String
+        {
+            return value.length > limit ? value.substr(0, limit - 3) + "..." : value;
+        }
+    }
+}
