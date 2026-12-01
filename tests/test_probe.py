@@ -6,7 +6,7 @@ import re
 import socket
 import threading
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 import uuid
 from pathlib import Path
 import sys
@@ -19,10 +19,10 @@ import uvicorn
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mod"))
 from phase0_wire import exchange
 
-if os.environ.get("PHASE0_OPENAI_MODEL"):
-    raise RuntimeError("Unset PHASE0_OPENAI_MODEL to run fixture tests")
+if os.environ.get("PHASE0_OPENAI_MODEL") or os.environ.get("TOWNWHISPER_MODEL"):
+    raise RuntimeError("Unset TOWNWHISPER_MODEL and PHASE0_OPENAI_MODEL to run fixture tests")
 
-from server import DSN, ModelReply, TurnRequest, app, generate, run
+from server import DSN, TurnRequest, app, generate, run
 from townwhisper_local_reply import local_reply
 
 KEY = os.environ["PHASE0_TOKEN"]
@@ -63,6 +63,7 @@ class ProbeTests(unittest.TestCase):
     def drop_turn(self, operation_id):
         with psycopg.connect(DSN) as conn:
             conn.execute("DELETE FROM phase0_turn WHERE operation_id = %s", (operation_id,))
+            conn.execute("DELETE FROM townwhisper_turn_job WHERE operation_id = %s", (operation_id,))
 
     def send(self, payload, key=KEY):
         try:
@@ -82,7 +83,10 @@ class ProbeTests(unittest.TestCase):
                 "SELECT response FROM phase0_turn WHERE operation_id = %s",
                 (payload["operation_id"],),
             ).fetchall()
+            status = conn.execute("SELECT status FROM townwhisper_turn_job WHERE operation_id = %s",
+                                  (payload["operation_id"],)).fetchone()
         self.assertEqual(rows, [(first,)])
+        self.assertEqual(status, ("done",))
 
     def test_idempotency_key_conflict(self):
         payload = self.payload()
@@ -257,23 +261,19 @@ class ModelContextTests(unittest.TestCase):
                 "relationship": {"friendship": 68, "romance": -12},
             },
         })
-        client = MagicMock()
-        client.__aenter__.return_value.responses.parse = AsyncMock(return_value=MagicMock(
-            output_parsed=ModelReply(reply="Привет. Давай поговорим чуть позже.")
-        ))
-        with patch("server.MODEL", "test-model"), patch("server.AsyncOpenAI", return_value=client):
+        provider = AsyncMock(return_value=("Привет. Давай поговорим чуть позже.", "neutral"))
+        with patch("server.PROVIDER", "test-config"), patch("server.request_reply", provider):
             history = [{"player_message": "Доброе утро!", "recipient_reply": "Как спалось?"}]
             response = asyncio.run(generate(request, history))
-        params = client.__aenter__.return_value.responses.parse.call_args.kwargs
-        data = json.loads(params["input"])
+        data = provider.call_args.args[1]
         self.assertEqual(data["player_message"], request.prompt)
         self.assertEqual(data["previous_turns"], history)
         self.assertEqual(data["character_context"]["personality_traits"], ["Creative", "HotHeaded"])
         self.assertEqual(data["character_context"]["relationship"]["romance"], -12)
-        self.assertNotIn("4002", params["input"])
-        self.assertNotIn("4001", params["input"])
-        self.assertFalse(params["store"])
+        self.assertNotIn("4002", json.dumps(data))
+        self.assertNotIn("4001", json.dumps(data))
         self.assertEqual(response.source, "model")
+        self.assertEqual(response.emotion, "neutral")
 
 if __name__ == "__main__":
     unittest.main()

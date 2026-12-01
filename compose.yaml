@@ -11,6 +11,7 @@ services:
       - phase0-data:/var/lib/postgresql/data
       - ./db/001_phase0.sql:/docker-entrypoint-initdb.d/001_phase0.sql:ro
       - ./db/002_branch_memory.sql:/docker-entrypoint-initdb.d/002_branch_memory.sql:ro
+      - ./db/003_turn_job.sql:/docker-entrypoint-initdb.d/003_turn_job.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U phase0 -d phase0"]
       interval: 2s
