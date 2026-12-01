@@ -47,3 +47,56 @@ def collect_context(actor, recipient, friendship_track, romance_track):
             "bits": tuning_labels(relationship.get_all_bits(actor.sim_id), 80),
         }
     return profile
+NEED_TUNINGS = {"fun": 16655, "hygiene": 16657, "energy": 16654,
+                "bladder": 16652, "social": 16658, "hunger": 16656}
+
+
+
+
+def collect_scene(profile, recipient, witnesses):
+    import services
+    from sims4.resources import Types
+
+    profile["nearby"] = [name for name in (character_name(sim) for sim in witnesses if sim is not recipient) if name][:6]
+    lot = services.active_lot()
+    if lot is not None:
+        lot_name = lot.get_lot_name()
+        if isinstance(lot_name, str) and lot_name.strip():
+            profile["location"] = lot_name.strip()[:128]
+    game_clock = services.game_clock_service()
+    if game_clock is not None:
+        now = game_clock.now()
+        profile["game_time"] = "{:02}:{:02}".format(now.hour(), now.minute())
+
+    careers = getattr(getattr(recipient, "career_tracker", None), "careers", {})
+    titles = []
+    for career in careers.values():
+        tuning = tuning_label(type(career), "career_")
+        level = tuning_label(type(career.current_level_tuning), "careerLevel_")
+        if tuning:
+            titles.append("{} {} {}".format(tuning, career.user_level, level).strip()[:128])
+    if titles:
+        profile["careers"] = titles[:4]
+
+    buffs = getattr(recipient, "Buffs", None)
+    if buffs is not None and profile.get("mood"):
+        mood = buffs.get_mood()
+        best_reason = (0, "")
+        for buff in buffs:
+            weights = buff.effect_modification.get_mood_category_weight_mapping()
+            name = tuning_label(buff.buff_type, "buff_")
+            best_reason = max(best_reason, (weights.get(mood, 0), name))
+        if best_reason[0] > 0 and best_reason[1]:
+            profile["mood_reason"] = best_reason[1]
+
+    if recipient.get_sim_instance() is not None:
+        manager = services.get_instance_manager(Types.STATISTIC)
+        values = {}
+        for label, tuning_id in NEED_TUNINGS.items():
+            tuning = manager.get(tuning_id)
+            stat = recipient.get_statistic(tuning, add=False) if tuning is not None else None
+            if stat is not None:
+                values[label] = round(float(stat.get_value()), 1)
+        if values:
+            profile["needs"] = values
+    return profile

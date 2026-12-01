@@ -4,7 +4,7 @@ import struct
 
 from mod.townwhisper_ids import (
     INITIATIVES_INTERACTION_ID, INTERACTION_ID, PHONE_INTERACTION_ID, PROFILE_INTERACTION_ID,
-    SPEECH_TEST_INTERACTION_ID,
+    SPEECH_TEST_INTERACTION_ID, UNDO_INTERACTION_ID, ERASE_INTERACTION_ID,
 )
 from tools.build_widget_package import pack
 
@@ -24,6 +24,10 @@ MENU_ITEMS = (
      "Initiatives · Townwhisper", "Инициативы · Townwhisper"),
     (SPEECH_TEST_INTERACTION_ID, "TestSpeechBubble", 0x7C7092AD, 0,
      "Test speech bubble · Townwhisper", "Проверить облачко · Townwhisper"),
+    (UNDO_INTERACTION_ID, "UndoConversation", 0x62CD7D22, 0,
+     "Undo last exchange · Townwhisper", "Отменить последний обмен · Townwhisper"),
+    (ERASE_INTERACTION_ID, "ErasePairMemory", 0xC910EF61, 0,
+     "Reset pair memory · Townwhisper", "Сбросить память пары · Townwhisper"),
 )
 
 

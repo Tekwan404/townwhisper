@@ -14,7 +14,7 @@ from relationships.relationship_track import RelationshipTrack
 from sims4.localization import LocalizationHelperTuning
 from ui.ui_dialog import UiDialogOk
 
-from phase0_context import character_name, collect_context
+from phase0_context import character_name, collect_context, collect_scene
 from phase0_wire import HTTP_TIMEOUT_SECONDS, MAX_PROMPT_LENGTH, exchange, normalize_prompt
 from townwhisper_branch import current_branch, local_data_path
 from townwhisper_in_person import nearby_speakers, start_conversation, within_talking_distance
@@ -24,7 +24,6 @@ from townwhisper_native_speech import show_anchored_speech, show_game_composer
 _pending = None
 _chat_alarm = None
 _chat_context = None
-_last_native_turn = {}
 _composer = None
 _route_alarm = None
 _route_context = None
@@ -111,9 +110,7 @@ def open_player_chat(actor, recipient, requires_instance, description=None):
         show_reply(actor, "Townwhisper", "Настройте подключение к локальному сервису и попробуйте снова.")
         return False
     branch = current_branch(services)
-    scope = (actor.sim_id, recipient.sim_id, zone, branch)
-    previous_id = _last_native_turn.get(scope)
-    return show_chat(actor, recipient, zone, token, previous_operation_id=previous_id, previous_branch=branch,
+    return show_chat(actor, recipient, zone, token, previous_branch=branch,
                      requires_instance=requires_instance, description=description)
 
 
@@ -172,10 +169,12 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
             )
         except (AttributeError, TypeError, ValueError):
             continue
+        try:
+            collect_scene(game_context, listener, [sim_info, *listeners])
+        except (AttributeError, TypeError, ValueError):
+            pass
         listener_context = (context[0], context[1], listener, context[3], context[4])
-        earlier = previous_operation_id if listener is recipient else _last_native_turn.get(
-            (sim_info.sim_id, listener.sim_id, context[1], context[4])
-        )
+        earlier = previous_operation_id if listener is recipient else None
         result = enqueue(
             str(listener.sim_id), token, prompt, actor_sim_id=context[0], game_context=game_context,
             previous_operation_id=earlier, branch_id=context[4], style=style, scene_id=scene_id,
@@ -218,9 +217,6 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
 def show_turn(sim_info, context, turn, style="normal"):
     _, zone, recipient, _, branch_id = context
     title = sim_name(recipient)
-    if len(_last_native_turn) >= 24:
-        _last_native_turn.pop(next(iter(_last_native_turn)))
-    _last_native_turn[(sim_info.sim_id, recipient.sim_id, zone, branch_id)] = turn["operation_id"]
     target = recipient.get_sim_instance()
     def can_present():
         return is_current_context(context) and (not context[3] or within_talking_distance(actor, target))

@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from townwhisper_memory import memory_terms, read_memory, read_profile
+from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_memory, read_profile, recall_events
 from townwhisper_local_reply import local_reply
 from townwhisper_phone_api import install_phone
 from townwhisper_provider import ProviderConfig, ProviderError, request_reply
@@ -52,6 +52,12 @@ class CharacterContext(BaseModel):
     personality_traits: list[GameLabel] | None = Field(default=None, max_length=32)
     equipped_traits: list[GameLabel] | None = Field(default=None, max_length=128)
     relationship: RelationshipContext | None = None
+    mood_reason: GameLabel | None = None
+    careers: list[GameLabel] | None = Field(default=None, max_length=4)
+    location: GameLabel | None = None
+    nearby: list[GameLabel] | None = Field(default=None, max_length=6)
+    game_time: GameLabel | None = None
+    needs: dict[Literal["hunger", "energy", "bladder", "fun", "social", "hygiene"], RelationshipScore] | None = None
 
 
 class TurnRequest(BaseModel):
@@ -102,6 +108,10 @@ class MemoryResponse(BaseModel):
     turns: list[RememberedTurn]
 
 
+class EraseRequest(MemoryRequest):
+    mode: Literal["last", "pair"]
+
+
 def require_local_token(authorization: str) -> None:
     if not secrets.compare_digest(authorization.encode(), ("Bearer " + TOKEN).encode()):
         raise HTTPException(status_code=401, detail="Authentication required")
@@ -121,10 +131,26 @@ async def get_memory(request: MemoryRequest, authorization: str = Header(default
         raise HTTPException(status_code=503, detail="Dialogue storage unavailable") from None
 
 
+@app.post("/v1/memory/erase")
+async def forget_memory(request: EraseRequest, authorization: str = Header(default="")):
+    require_local_token(authorization)
+    try:
+        async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3, autocommit=True) as conn:
+            await conn.execute("SET lock_timeout = '4s'")
+            await lock_pair(conn, request.branch_id, request.actor_sim_id, request.sim_id)
+            return {"erased": await erase_pair(conn, request.branch_id, request.actor_sim_id, request.sim_id, request.mode)}
+    except psycopg.Error as error:
+        logger.warning("Memory erase failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
+        raise HTTPException(status_code=503, detail="Dialogue storage unavailable") from None
+
+
 async def load_previous_turns(conn: psycopg.AsyncConnection, request: TurnRequest) -> list[dict[str, str]]:
     previous_id = request.previous_operation_id
     turns = []
     seen = {request.operation_id}
+    if previous_id is None and request.scene_id and request.actor_sim_id and request.branch_id:
+        latest = await read_memory(conn, request.branch_id, request.actor_sim_id, request.sim_id, [], MAX_PREVIOUS_TURNS)
+        return list(reversed(latest))
     for _ in range(MAX_PREVIOUS_TURNS):
         if previous_id is None:
             break
@@ -212,6 +238,8 @@ async def create_turn(
             await conn.execute("SELECT set_config('lock_timeout', %s, false)", (
                 f"{(PROVIDER.timeout if PROVIDER else 3) + 3}s",
             ))
+            if request.branch_id and request.actor_sim_id:
+                await lock_pair(conn, request.branch_id, request.actor_sim_id, request.sim_id)
             await conn.execute("SELECT pg_advisory_lock(%s)", (
                 int.from_bytes(request.operation_id.bytes[:8], "big", signed=True),
             ))
@@ -224,14 +252,20 @@ async def create_turn(
                 if row[0] != payload:
                     raise HTTPException(status_code=409, detail="Operation ID already used")
                 return TurnResponse.model_validate(row[1])
+            cursor = await conn.execute("SELECT 1 FROM townwhisper_forgotten_operation WHERE operation_id = %s",
+                                        (request.operation_id,))
+            if await cursor.fetchone() is not None:
+                raise HTTPException(status_code=409, detail="Operation was erased")
 
             previous_turns = await load_previous_turns(conn, request)
             memories = []
-            if PROVIDER and request.branch_id and request.actor_sim_id:
+            if request.branch_id and request.actor_sim_id:
+                memories = await recall_events(conn, request.branch_id, request.actor_sim_id, request.sim_id)
                 words = memory_terms(request.prompt)
-                if words:
+                if PROVIDER and words and len(memories) < 3:
                     hits = await read_memory(conn, request.branch_id, request.actor_sim_id, request.sim_id, words, 7)
-                    memories = [turn for turn in hits if turn not in previous_turns][:3]
+                    memories.extend(turn for turn in hits if turn not in previous_turns)
+                    memories = memories[:3]
             cursor = await conn.execute(
                 """INSERT INTO townwhisper_turn_job (operation_id, request, status) VALUES (%s, %s, 'pending')
                    ON CONFLICT (operation_id) DO UPDATE SET status = 'pending', updated_at = clock_timestamp()

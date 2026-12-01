@@ -9,7 +9,7 @@ from phase0_dialogue import open_pie_chat, test_native_speech
 from townwhisper_director import show_initiative_settings
 from townwhisper_ids import (
     INITIATIVES_INTERACTION_ID, INTERACTION_ID, PHONE_INTERACTION_ID, PROFILE_INTERACTION_ID,
-    SPEECH_TEST_INTERACTION_ID,
+    SPEECH_TEST_INTERACTION_ID, UNDO_INTERACTION_ID, ERASE_INTERACTION_ID,
 )
 from townwhisper_phone import open_contacts
 from townwhisper_profile import open_profile
@@ -46,13 +46,26 @@ class ConfigureInitiatives(ImmediateSuperInteraction):
         return show_initiative_settings(self.sim.sim_info)
 
 
+class UndoConversation(ImmediateSuperInteraction):
+    def _run_interaction_gen(self, timeline):
+        from townwhisper_profile import erase_memory
+        return isinstance(self.target, Sim) and erase_memory(self.sim.sim_info, self.target.sim_info, "last")
+
+
+class ErasePairMemory(ImmediateSuperInteraction):
+    def _run_interaction_gen(self, timeline):
+        from townwhisper_profile import erase_memory
+        return isinstance(self.target, Sim) and erase_memory(self.sim.sim_info, self.target.sim_info, "pair")
+
+
 def register_sim_affordance(original):
     @wraps(original)
     def on_add(sim, *args, **kwargs):
         result = original(sim, *args, **kwargs)
         manager = services.get_instance_manager(Types.INTERACTION)
         for field, tuning_ids in (
-            ("_super_affordances", (INTERACTION_ID, PROFILE_INTERACTION_ID, SPEECH_TEST_INTERACTION_ID)),
+            ("_super_affordances", (INTERACTION_ID, PROFILE_INTERACTION_ID, SPEECH_TEST_INTERACTION_ID,
+                                   UNDO_INTERACTION_ID, ERASE_INTERACTION_ID)),
             ("_phone_affordances", (PHONE_INTERACTION_ID, INITIATIVES_INTERACTION_ID)),
         ):
             affordances = getattr(sim, field)

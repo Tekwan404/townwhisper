@@ -7,6 +7,45 @@ import psycopg
 PAIR_SCOPE = "request->>'branch_id' = %s AND request->>'actor_sim_id' = %s AND request->>'sim_id' = %s"
 
 
+async def lock_pair(conn, branch, actor, recipient):
+    pair = ":".join((str(branch), *sorted((actor, recipient))))
+    await conn.execute("SELECT pg_advisory_lock(hashtext(%s), 31459)", (pair,))
+
+
+async def erase_pair(conn, branch, actor, recipient, mode):
+    key = str(branch), actor, recipient, str(branch), recipient, actor
+    pair_scope = f"({PAIR_SCOPE}) OR ({PAIR_SCOPE})"
+    if mode == "last":
+        scope = f"operation_id = (SELECT operation_id FROM phase0_turn WHERE {pair_scope} ORDER BY created_at DESC, operation_id DESC LIMIT 1)"
+    else:
+        scope = pair_scope
+    async with conn.transaction():
+        cursor = await conn.execute(f"DELETE FROM phase0_turn WHERE {scope} RETURNING operation_id", key)
+        ids = [row[0] for row in await cursor.fetchall()]
+        if mode == "pair":
+            cursor = await conn.execute(f"DELETE FROM townwhisper_turn_job WHERE {pair_scope} RETURNING operation_id", key)
+            ids = list(set(ids) | {row[0] for row in await cursor.fetchall()})
+        elif ids:
+            await conn.execute("DELETE FROM townwhisper_turn_job WHERE operation_id = ANY(%s)", (ids,))
+        if ids:
+            await conn.execute(
+                "INSERT INTO townwhisper_forgotten_operation(operation_id) SELECT unnest(%s::uuid[]) ON CONFLICT DO NOTHING",
+                (ids,),
+            )
+    return len(ids)
+
+
+async def recall_events(conn, branch, actor, recipient):
+    cursor = await conn.execute(
+        f"""SELECT request->>'prompt', response->>'reply', response->>'memory'
+            FROM phase0_turn WHERE {PAIR_SCOPE} AND response->>'memory' IS NOT NULL
+            ORDER BY (response->>'importance')::int DESC NULLS LAST, created_at DESC LIMIT 3""",
+        (str(branch), actor, recipient),
+    )
+    return [{"player_message": prompt, "recipient_reply": reply, "memory": summary}
+            for prompt, reply, summary in await cursor.fetchall()]
+
+
 async def read_memory(
     conn: psycopg.AsyncConnection, branch: UUID, actor: str, recipient: str,
     words: list[str], limit: int,
@@ -18,6 +57,7 @@ async def read_memory(
                     SELECT 1 FROM unnest(%s::text[]) AS words(word)
                     WHERE strpos(lower(request->>'prompt'), lower(words.word)) > 0
                        OR strpos(lower(response->>'reply'), lower(words.word)) > 0
+                       OR strpos(lower(response->>'memory'), lower(words.word)) > 0
                 )
             ) ORDER BY created_at DESC, operation_id DESC LIMIT %s""",
         (str(branch), actor, recipient, words, words, limit),

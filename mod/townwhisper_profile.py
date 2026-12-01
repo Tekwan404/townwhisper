@@ -12,9 +12,58 @@ from ui.ui_text_input import UiTextInput, _TextInputLengthFixed
 
 from phase0_context import collect_context
 from phase0_dialogue import CHAT_TIMEOUT_SECONDS, localized, read_local_token, request_async, show_reply, sim_name, valid_token
-from phase0_wire import exchange_memory
+from phase0_wire import exchange_memory, post_json
 from townwhisper_branch import current_branch
 from townwhisper_contacts import describe_relationship
+
+
+def erase_memory(actor, recipient, mode):
+    from ui.ui_dialog import UiDialogOkCancel
+
+    zone = services.current_zone()
+    branch = current_branch(services)
+    token = read_local_token()
+    if branch is None or not valid_token(token):
+        show_reply(actor, "Память · Townwhisper", "Для удаления нужна сохранённая игра и локальный сервис.")
+        return False
+    title = "Отменить последний обмен" if mode == "last" else "Сбросить память пары"
+    dialog = UiDialogOkCancel.TunableFactory().default(
+        actor, title=localized(title), text=localized("Удалить историю для этой пары в текущей ветке?"),
+        text_ok=localized("Удалить"), text_cancel=localized("Отмена"),
+    )
+
+    def is_current():
+        active = services.active_sim_info()
+        return services.current_zone() is zone and active is actor and current_branch(services) == branch
+
+    def on_confirm(response):
+        if not response.accepted or not is_current():
+            return
+        pending = request_async(lambda payload, auth: post_json("/v1/memory/erase", payload, auth), {
+            "branch_id": branch, "actor_sim_id": str(actor.sim_id), "sim_id": str(recipient.sim_id), "mode": mode,
+        }, token)
+        deadline = time.monotonic() + 10
+
+        def finish(alarm):
+            if not is_current():
+                alarms.cancel_alarm(alarm)
+                return
+            try:
+                result = pending.get_nowait()
+            except queue.Empty:
+                if time.monotonic() < deadline:
+                    return
+                result = None
+            alarms.cancel_alarm(alarm)
+            message = "Не удалось удалить записи." if not isinstance(result, dict) else (
+                "Удалено записей: {}.".format(result.get("erased", 0))
+            )
+            show_reply(actor, title, message, portrait=recipient)
+
+        alarms.add_alarm_real_time(actor, clock.interval_in_real_seconds(.5), finish, repeating=True, cross_zone=False)
+
+    dialog.show_dialog(on_response=on_confirm, icon_override=IconInfoData(obj_instance=recipient))
+    return True
 
 
 def open_profile(actor, recipient):
