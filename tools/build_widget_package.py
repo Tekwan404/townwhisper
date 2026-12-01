@@ -47,19 +47,19 @@ def read_resources(stream, keys):
     return resources
 
 
-def register(payload):
+def register(payload, name=NAME):
     root = ET.fromstring(payload)
     widgets = root.find("./widgets")
     play = root.find("./gameStates/gameState[@stateName='play']")
     if widgets is None or play is None:
         raise ValueError("Widget registry lacks a widget list or play state")
-    if widgets.find("./widget[@name='%s']" % NAME) is not None:
+    if widgets.find("./widget[@name='%s']" % name) is not None:
         raise ValueError("Townwhisper workshop is already registered")
-    widget = ET.SubElement(widgets, "widget", name=NAME, telemetryName="TWSP")
+    widget = ET.SubElement(widgets, "widget", name=name, telemetryName="TWSP")
     ET.SubElement(widget, "layerProps", layer="WIDGETS")
     ET.SubElement(widget, "position", vPerc="0.24", hPerc="0.28")
     ET.SubElement(widget, "origin", vPerc="0", hPerc="0")
-    play.insert(0, ET.Element("widget", name=NAME))
+    play.insert(0, ET.Element("widget", name=name))
     return ET.tostring(root, encoding="utf-8")
 
 
@@ -103,12 +103,14 @@ def main():
     parser.add_argument("game_ui", type=Path, help="The installed game's Data/Client/UI.package")
     parser.add_argument("movie", type=Path, help="Original ActionScript compiled as uncompressed SWF 15")
     parser.add_argument("output", type=Path, help="Local workshop package to create")
+    parser.add_argument("--name", default=NAME, choices=(NAME, "TownwhisperGfxProbe"))
     args = parser.parse_args()
     if args.game_ui.resolve() == args.output.resolve():
         parser.error("Choose a separate output file")
     with args.game_ui.open("rb") as stream:
         registry = read_resources(stream, {REGISTRY})[REGISTRY]
-    resources = {REGISTRY: register(registry), WIDGET: convert_swf(args.movie.read_bytes())}
+    widget_key = (WIDGET[0], WIDGET[1], resource_hash(args.name))
+    resources = {REGISTRY: register(registry, args.name), widget_key: convert_swf(args.movie.read_bytes())}
     with args.output.open("xb") as stream:
         stream.write(pack(resources))
 

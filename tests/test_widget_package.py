@@ -12,6 +12,13 @@ SPEC.loader.exec_module(widget)
 
 
 class WidgetPackageTests(unittest.TestCase):
+    def test_isolated_probe_registers_by_its_own_name(self):
+        source = b'<widgetList><widgets/><gameStates><gameState stateName="play"/></gameStates></widgetList>'
+        manifest = ET.fromstring(widget.register(source, "TownwhisperGfxProbe"))
+        self.assertIsNotNone(manifest.find("./widgets/widget[@name='TownwhisperGfxProbe']"))
+        self.assertIsNotNone(manifest.find("./gameStates/gameState/widget[@name='TownwhisperGfxProbe']"))
+        self.assertIsNone(manifest.find("./widgets/widget[@name='SpeechWorkshop']"))
+
     def test_hash_matches_existing_game_widget(self):
         self.assertEqual(widget.resource_hash("ObjectBoundElements"), 0x499F6A94F677B6C7)
 
