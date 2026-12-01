@@ -63,7 +63,10 @@ def register(payload, name=NAME):
     else:
         ET.SubElement(widget, "position", vPerc="0.24", hPerc="0.28")
     ET.SubElement(widget, "origin", vPerc="0", hPerc="0")
-    play.insert(0, ET.Element("widget", name=name))
+    if name == LIVE_WIDGET:
+        ET.SubElement(play, "widget", name=name)
+    else:
+        play.insert(0, ET.Element("widget", name=name))
     return ET.tostring(root, encoding="utf-8")
 
 

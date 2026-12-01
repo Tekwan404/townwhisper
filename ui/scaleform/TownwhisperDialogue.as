@@ -4,6 +4,7 @@ package
     import flash.events.Event;
     import flash.events.TimerEvent;
     import flash.filters.DropShadowFilter;
+    import flash.geom.Point;
     import flash.utils.ByteArray;
     import flash.utils.Timer;
     import olympus.core.widget.WidgetBase;
@@ -23,12 +24,13 @@ package
         private var incoming:ByteArray;
         private var anchor:Sprite;
         private var lifetime:Timer;
+        private var phone:PhoneContacts;
+        private var announceTimer:Timer;
 
         override public function Initialize():void
         {
             super.Initialize();
             mouseEnabled = false;
-            mouseChildren = false;
             listen("TownwhisperSpeechBegin", beginFrame);
             listen("TownwhisperSpeechEnd", endFrame);
             listen("TownwhisperSpeechClear", onClear);
@@ -39,6 +41,14 @@ package
                 listen("TownwhisperSpeechByte" + byteName, byteListener(code));
             }
             addEventListener(Event.REMOVED_FROM_STAGE, onDetach);
+            announce();
+            announceTimer = new Timer(1800, 3);
+            announceTimer.addEventListener(TimerEvent.TIMER, announce);
+            announceTimer.start();
+        }
+
+        private function announce(event:TimerEvent = null):void
+        {
             CommunicationManager.PostServerCommand(STATUS, "ready");
         }
 
@@ -65,6 +75,15 @@ package
             try
             {
                 var data:Object = JSON.parse(packet.readUTFBytes(packet.length));
+                if (data && data.kind == "phone")
+                {
+                    if (!(data.contacts is Array) || data.contacts.length > 6 ||
+                        !/^[0-9a-f]{32}$/.test(data.session))
+                        throw new Error("Invalid contacts");
+                    showPhone(data);
+                    CommunicationManager.PostServerCommand(STATUS, "phone-received");
+                    return;
+                }
                 if (!data || !/^[1-9][0-9]{0,19}$/.test(data.object_id) || !(data.text is String) ||
                     !(data.speaker is String) || data.text.length < 1 || data.text.length > 800)
                     throw new Error("Invalid speech");
@@ -126,15 +145,22 @@ package
                 adjustScreenPositionForMargin:true
             });
             lifetime = new Timer(Math.min(26000, Math.max(10000, 6400 + text.length * 59)), 1);
-            lifetime.addEventListener(TimerEvent.TIMER_COMPLETE, onClear);
+            lifetime.addEventListener(TimerEvent.TIMER_COMPLETE, onSpeechExpired);
             lifetime.start();
         }
 
         private function onGameState(state:Object):void { if (uint(state) != PLAY) onClear(); }
-        private function onClear(ignored:Object = null):void { incoming = null; dismiss(); }
+        private function onClear(ignored:Object = null):void { incoming = null; dismiss(); hidePhone(); }
+        private function onSpeechExpired(event:TimerEvent):void { dismiss(); }
         private function onDetach(event:Event):void
         {
             onClear();
+            if (announceTimer)
+            {
+                announceTimer.stop();
+                announceTimer.removeEventListener(TimerEvent.TIMER, announce);
+                announceTimer = null;
+            }
             CommunicationManager.PostServerCommand(STATUS, "unloaded");
         }
 
@@ -143,13 +169,40 @@ package
             if (lifetime)
             {
                 lifetime.stop();
-                lifetime.removeEventListener(TimerEvent.TIMER_COMPLETE, onClear);
+                lifetime.removeEventListener(TimerEvent.TIMER_COMPLETE, onSpeechExpired);
                 lifetime = null;
             }
             if (!anchor) return;
             CommunicationManager.CallGameService("UnbindDisplayObject", {displayObject:anchor});
             removeChild(anchor);
             anchor = null;
+        }
+
+        private function showPhone(data:Object):void
+        {
+            hidePhone();
+            phone = new PhoneContacts(data, hidePhone);
+            addChild(phone);
+            stage.addEventListener(Event.RESIZE, positionPhone);
+            positionPhone();
+        }
+
+        private function positionPhone(event:Event = null):void
+        {
+            var scale:Number = Math.min(1, (stage.stageHeight - 80) / PhoneContacts.HEIGHT,
+                                        (stage.stageWidth - 36) / PhoneContacts.WIDTH);
+            phone.scaleX = phone.scaleY = Math.max(.25, scale);
+            var corner:Point = globalToLocal(new Point(stage.stageWidth - 28, stage.stageHeight - 66));
+            phone.x = corner.x - phone.width;
+            phone.y = corner.y - phone.height;
+        }
+
+        private function hidePhone():void
+        {
+            if (!phone) return;
+            if (stage) stage.removeEventListener(Event.RESIZE, positionPhone);
+            removeChild(phone);
+            phone = null;
         }
     }
 }

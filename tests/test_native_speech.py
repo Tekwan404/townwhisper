@@ -3,7 +3,7 @@ import re
 import unittest
 from pathlib import Path
 
-from mod.townwhisper_speech_wire import encode_frame
+from mod.townwhisper_speech_wire import encode_contacts, encode_frame
 
 
 class NativeSpeechTests(unittest.TestCase):
@@ -30,3 +30,17 @@ class NativeSpeechTests(unittest.TestCase):
         for marker in ("TownwhisperSpeechBegin", "TownwhisperSpeechByte", "TownwhisperSpeechEnd",
                        "BindDisplayObject", "UnbindDisplayObject", "BALLOON"):
             self.assertIn(marker, source)
+
+    def test_phone_page_keeps_ids_as_strings_and_limits_contacts(self):
+        ids = range(18446744073709551600, 18446744073709551610)
+        frame = encode_contacts("a" * 32, 1, [(sim_id, "Мира" * 50, 23.8, -9.1) for sim_id in ids])
+        payload = json.loads(bytes(int(event[-2:], 16) for event in frame[1:-1]))
+        self.assertEqual(payload["kind"], "phone")
+        self.assertEqual(payload["session"], "a" * 32)
+        self.assertEqual(payload["page"], 1)
+        self.assertEqual(payload["pages"], 2)
+        self.assertEqual([contact["id"] for contact in payload["contacts"]], list(map(str, list(ids)[6:])))
+        self.assertEqual(payload["contacts"][0]["friendship"], 24)
+        self.assertEqual(len(payload["contacts"][0]["name"]), 35)
+        with self.assertRaises(ValueError):
+            encode_contacts("a" * 32, 2, [(sim_id, "Мира", 0, 0) for sim_id in ids])
