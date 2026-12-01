@@ -3,7 +3,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 
 MAX_PROMPT_LENGTH = 240
-HTTP_TIMEOUT_SECONDS = 15
+HTTP_TIMEOUT_SECONDS = 45
 
 
 def normalize_prompt(value):

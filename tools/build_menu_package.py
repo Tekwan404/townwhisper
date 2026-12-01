@@ -2,7 +2,10 @@ import argparse
 from pathlib import Path
 import struct
 
-from mod.townwhisper_ids import INITIATIVES_INTERACTION_ID, INTERACTION_ID, PHONE_INTERACTION_ID, PROFILE_INTERACTION_ID
+from mod.townwhisper_ids import (
+    INITIATIVES_INTERACTION_ID, INTERACTION_ID, PHONE_INTERACTION_ID, PROFILE_INTERACTION_ID,
+    SPEECH_TEST_INTERACTION_ID,
+)
 from tools.build_widget_package import pack
 
 
@@ -19,6 +22,8 @@ MENU_ITEMS = (
      "Profile · Townwhisper", "Профиль · Townwhisper"),
     (INITIATIVES_INTERACTION_ID, "ConfigureInitiatives", 0x6B52F37A, PHONE_SOCIAL_CATEGORY,
      "Initiatives · Townwhisper", "Инициативы · Townwhisper"),
+    (SPEECH_TEST_INTERACTION_ID, "TestSpeechBubble", 0x7C7092AD, 0,
+     "Test speech bubble · Townwhisper", "Проверить облачко · Townwhisper"),
 )
 
 

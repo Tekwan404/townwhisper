@@ -13,18 +13,20 @@ from distributor.shared_messages import IconInfoData
 from relationships.relationship_track import RelationshipTrack
 from sims4.collections import AttributeDict
 from sims4.localization import LocalizationHelperTuning
-from ui.ui_dialog import UiDialogOk, UiDialogOkCancel
+from ui.ui_dialog import UiDialogOk
 from ui.ui_dialog_generic import UiDialogTextInputOkCancel
 from ui.ui_text_input import UiTextInput, _TextInputLengthFixed
 
 from phase0_context import character_name, collect_context
 from phase0_wire import HTTP_TIMEOUT_SECONDS, MAX_PROMPT_LENGTH, exchange, normalize_prompt
 from townwhisper_branch import current_branch, local_data_path
+from townwhisper_native_speech import show_anchored_speech
 
 
 _pending = None
 _chat_alarm = None
 _chat_context = None
+_last_native_turn = None
 CHAT_TIMEOUT_SECONDS = HTTP_TIMEOUT_SECONDS + 3
 
 
@@ -73,11 +75,6 @@ def valid_token(token):
 
 
 def open_pie_chat(actor, recipient):
-    from townwhisper_companion import open_companion
-
-    if actor.sim_id != recipient.sim_id and recipient.get_sim_instance() is not None:
-        if open_companion(actor, recipient):
-            return True
     return open_player_chat(actor, recipient, requires_instance=True)
 
 
@@ -104,7 +101,11 @@ def open_player_chat(actor, recipient, requires_instance, description=None):
     if not valid_token(token):
         show_reply(actor, "Townwhisper", "Настройте подключение к локальному сервису и попробуйте снова.")
         return False
-    return show_chat(actor, recipient, zone, token, requires_instance=requires_instance, description=description)
+    branch = current_branch(services)
+    scope = (actor.sim_id, recipient.sim_id, zone, branch)
+    previous_id = _last_native_turn[1] if _last_native_turn and _last_native_turn[0] == scope else None
+    return show_chat(actor, recipient, zone, token, previous_operation_id=previous_id, previous_branch=branch,
+                     requires_instance=requires_instance, description=description)
 
 
 def is_current_context(context):
@@ -176,7 +177,7 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id):
         if isinstance(response, str):
             show_reply(sim_info, "Ответ недоступен", "Проверьте локальный сервер и повторите попытку.")
             return
-        show_turn(sim_info, context, token, response)
+        show_turn(sim_info, context, response)
 
     _chat_alarm = alarms.add_alarm_real_time(
         sim_info, clock.interval_in_real_seconds(1), check_reply, repeating=True, cross_zone=False
@@ -184,20 +185,37 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id):
     _chat_context = context
 
 
-def show_turn(sim_info, context, token, turn):
-    _, zone, recipient, requires_instance, branch_id = context
+def show_turn(sim_info, context, turn):
+    global _last_native_turn
+    _, zone, recipient, _, branch_id = context
     title = sim_name(recipient)
-    dialog = UiDialogOkCancel.TunableFactory().default(
-        sim_info, title=localized(title), text=localized(turn["reply"]),
-        text_ok=localized("Ответить"), text_cancel=localized("Закрыть")
+    _last_native_turn = ((sim_info.sim_id, recipient.sim_id, zone, branch_id), turn["operation_id"])
+    if show_anchored_speech(sim_info, recipient.get_sim_instance(), title, turn["reply"],
+                            turn.get("emotion"), lambda: is_current_context(context)):
+        return
+    show_native_notice(sim_info, recipient, title, turn["reply"])
+
+
+def show_native_notice(actor, recipient, title, text):
+    from ui.ui_dialog_notification import UiDialogNotification
+
+    notification = UiDialogNotification.TunableFactory().default(
+        actor, title=localized(title), text=localized(text),
+        auto_delete_reason=UiDialogNotification.UiDialogNotificationAutoDeleteReason.LEAVE_LIVE_MODE,
     )
+    notification.show_dialog(icon_override=IconInfoData(obj_instance=recipient))
 
-    def on_continue(response):
-        if response.accepted and is_current_context(context):
-            show_chat(sim_info, recipient, zone, token, previous_operation_id=turn["operation_id"],
-                      requires_instance=requires_instance, previous_branch=branch_id)
 
-    dialog.show_dialog(on_response=on_continue, icon_override=IconInfoData(obj_instance=recipient))
+def test_native_speech(actor, recipient):
+    zone = services.current_zone()
+    sim = recipient.get_sim_instance()
+    context = (str(actor.sim_id), zone, recipient, True, None)
+    text = ("Привет! Это облачко Townwhisper. Поверни камеру и проверь, что реплика остаётся над симом. "
+            "Эта длинная строка должна переноситься.")
+    if show_anchored_speech(actor, sim, sim_name(recipient), text, "joy", lambda: is_current_context(context)):
+        return True
+    show_native_notice(actor, recipient, "Проверка Townwhisper", "Игровой виджет ещё не подтвердил загрузку.")
+    return False
 
 
 @sims4.commands.Command("dialogueprobe.chat", command_type=sims4.commands.CommandType.Live)
