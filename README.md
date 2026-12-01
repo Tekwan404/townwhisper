@@ -1,70 +1,39 @@
-# Townwhisper 0.3 · тестовая сборка
+# Townwhisper · играбельный прототип
 
-Townwhisper добавляет диалоги в The Sims 4. Щёлкните по другому симу на участке и выберите «Поговорить · Townwhisper». Ввод открывается в игре, а ответ передаётся игровому виджету GFx. Через **Телефон → Общение → Контакты · Townwhisper** открывается игровой список знакомых. В режиме по умолчанию собеседник отвечает локальными репликами. [Дорожная карта](docs/roadmap.md) · [Исследование](docs/research.md) · [Архитектура](docs/architecture.md) · [Контракт](docs/api.md) · [Backlog](docs/backlog.md) · [Сборка и проверка GFx](docs/scaleform-workshop.md).
+Townwhisper добавляет в The Sims 4 разговоры из кругового меню, собственный телефон, облачка и память в пределах ветки сохранения. Рабочий режим по умолчанию — локальный fixture. [Игровая проверка](docs/playtest.md) · [Состояние этапов](PROGRESS.md) · [Сборка интерфейса](docs/scaleform-workshop.md).
 
-## Локальный запуск
+## Запуск
 
-FastAPI и PostgreSQL запускаются на том же ПК, что и игра. Нужны Docker Desktop и отдельный CPython 3.13. На Windows также проверен CPython 3.14. Если установлен только он, замените `py -3.13` на `py -3.14`. Выполните в PowerShell из папки проекта.
-
-```powershell
-py -3.13 -m venv .venv
-& .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-
-if (-not (Test-Path .env)) {
-    "PHASE0_DB_PASSWORD=$([guid]::NewGuid().ToString('N'))" | Set-Content .env
-}
-$env:PHASE0_DB_PASSWORD = (Get-Content .env | ConvertFrom-StringData).PHASE0_DB_PASSWORD
-$env:PHASE0_TOKEN = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
-$env:PHASE0_DSN = "postgresql://phase0:$($env:PHASE0_DB_PASSWORD)@127.0.0.1:55432/phase0"
-docker compose up -d --wait
-Get-Content -Raw db/002_branch_memory.sql | docker compose exec -T db psql -v ON_ERROR_STOP=1 -U phase0 -d phase0
-Get-Content -Raw db/003_turn_job.sql | docker compose exec -T db psql -v ON_ERROR_STOP=1 -U phase0 -d phase0
-& .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-$townwhisperConfig = Join-Path $env:LOCALAPPDATA 'Townwhisper'
-New-Item -ItemType Directory -Force $townwhisperConfig | Out-Null
-Set-Content -LiteralPath (Join-Path $townwhisperConfig 'local-token.txt') -Value $env:PHASE0_TOKEN -Encoding Ascii
-& .\.venv\Scripts\python.exe server.py
-```
-
-Файл `.env` хранит пароль одного локального Compose-тома. Порт PostgreSQL меняется одновременно в `PHASE0_DB_PORT` и DSN. Тесты выполняются в режиме `fixture`. Уберите `TOWNWHISPER_MODEL` и `PHASE0_OPENAI_MODEL` из окружения перед запуском тестов.
-
-## Прогон внутри игры
-
-1. При закрытой игре скопируйте `DialogueProbe.ts4script`, `Townwhisper.package`, `TownwhisperNativeUI.package` и `TownwhisperPhoneHUD.package` в папку `Mods`. Оба UI-пакета собираются из установленной версии игры. [Команды сборки GFx](docs/scaleform-workshop.md).
-2. Включите пользовательские материалы и сценарные моды в настройках, затем перезапустите игру. Загрузите копию сохранения либо создайте временную игру и перейдите в режим жизни.
-3. Щёлкните по другому симу. Выберите «Проверить облачко · Townwhisper». Эта проверка использует готовую кириллическую реплику и работает без сервера.
-4. Выберите «Поговорить · Townwhisper» в круговом меню другого сима. В панели Townwhisper введите текст и нажмите «Отправить». Собеседник получит игровое действие общения. Модель получит запрос после начала общения рядом. Ответ должен появиться над собеседником. Повторный выбор действия продолжает разговор с тем же симом.
-5. Для полного отката выйдите из временной игры и уберите из `Mods` четыре файла сборки. Чтобы вернуть только штатный телефон, уберите `TownwhisperPhoneHUD.package`.
-
-Для проверки нового телефона нажмите **штатную кнопку телефона в нижней панели**. Проверьте разделы, переход «Назад», настройки звука и быстрый переход **«Контакты»**. Выбор знакомого открывает ввод реплики. Если собеседника нет на текущем участке, его ответ приходит игровым уведомлением.
-
-## Память и инициативы
-
-1. В сохранённой игре напишите другому симу реплику с легко узнаваемым словом. Откройте **«Профиль · Townwhisper»** в круговом меню этого сима. Там показаны черты, отношения и последние реплики. Введите слово и нажмите «Найти».
-2. Сохраните игру после разговора и снова загрузите тот же слот. Проверьте профиль. В новом слоте через «Сохранить как» история начинается отдельно. При обнаружении более раннего игрового времени для прежнего слота Townwhisper создаёт новую ветку без переноса реплик. В несохранённой игре диалоги доступны, а поиск по ветке появится после сохранения и загрузки.
-3. Откройте **Телефон → Общение → «Инициативы · Townwhisper» → «Включить»**. Выполните обычное дружеское взаимодействие с симом, у которого дружба 20 или выше со стороны собеседника. Ожидается уведомление с предложением поговорить и кнопкой «Ответить». Повтор с тем же знакомым не создаёт второе уведомление в этой сессии.
-
-Инициативы выключены по умолчанию. В одной сессии игры действуют общий двухминутный интервал и лимит из трёх уведомлений. Текст инициативы выбирается локально по дружбе и романтике. Обращение к модели происходит при отправке введённой игроком реплики.
-
-Для пересборки выполните `& $python37 tools/build_mod.py DialogueProbe.ts4script` и `& .\.venv\Scripts\python.exe -m tools.build_menu_package Townwhisper.package`. Первый скрипт использует CPython 3.7. Второй запускается из папки проекта.
-
-Чтобы проверить весь снимок в PostgreSQL, остановите FastAPI и выполните в том же окне PowerShell.
+На Windows с запущенным Docker Desktop выполни в каталоге проекта одну команду.
 
 ```powershell
-docker compose exec db psql -U phase0 -d phase0 -c "SELECT request->'game_context' AS context, request->>'prompt' AS prompt, response->>'source' AS source, response->>'reply' AS reply FROM phase0_turn ORDER BY created_at DESC LIMIT 5;"
+.\start-prototype.ps1
 ```
 
-## Проверка настоящей модели
-
-Для запуска модели остановите FastAPI через `Ctrl+C`. Пример ниже подключает DeepSeek V4 Pro через Tooken Club. Допустим и другой совместимый сервер Chat Completions. Ключ вводится в PowerShell 7 и остаётся в окружении процесса.
+Скрипт подготовит локальные параметры, поднимет PostgreSQL и API через Compose, выполнит миграции и запишет локальный токен для игрового мода. Если `.env` уже существует, используются его настройки и существующий том PostgreSQL. API и PostgreSQL доступны только на локальном интерфейсе. После первичной настройки сервер также запускается командой `docker compose up -d --build --wait`.
 
 ```powershell
-$env:TOWNWHISPER_BASE_URL = 'https://tooken.club/v1'
-$env:TOWNWHISPER_MODEL = 'deepseek-v4-pro'
-$env:TOWNWHISPER_API_KEY = Read-Host "Ключ Tooken Club" -MaskInput
-$env:TOWNWHISPER_ALLOW_PAID = '1'
-$env:TOWNWHISPER_MODEL_TIMEOUT = '40'
-& .\.venv\Scripts\python.exe server.py
+Invoke-RestMethod http://127.0.0.1:8765/health
 ```
 
-Напишите симу через круговое меню. Сервер передаст имя говорящего, реплику и эмоцию игровому адаптеру. Провайдер получает введённую реплику, имена персонажей, доступные черты, состояние отношений, до четырёх предыдущих обменов и до трёх релевантных записей той же ветки. Sim ID и локальный токен остаются на ПК.
+Для игрового прогона скопируй `DialogueProbe.ts4script`, `Townwhisper.package` и локально собранный `TownwhisperPhoneHUD.package` в папку `Mods`. Включи пользовательский контент и сценарные моды, затем перезапусти игру. Открой временную игру или копию сохранения и выбери **«Поговорить · Townwhisper»**. Пакет `TownwhisperNativeUI.package` нужен только для старого отдельного виджета. Его можно убрать, если он остался от предыдущей сборки.
+
+## Сборка и тесты
+
+```powershell
+& $python37 tools/build_mod.py DialogueProbe.ts4script
+python -m tools.build_menu_package Townwhisper.package
+```
+
+Для `.ts4script` нужен CPython 3.7 с игровым форматом байткода. Сервер использует CPython 3.13. Сборка GFx идёт из установленного `Data/Client/UI.package` и опубликованных исходников интерфейса. [Инструкция для GFx](docs/scaleform-workshop.md)
+
+Для тестов используй отдельную тестовую базу или локальный Compose. Перед запуском тестов укажи `PHASE0_DSN` для базы с миграциями и локальный `PHASE0_TOKEN`. Убери `TOWNWHISPER_MODEL` и `PHASE0_OPENAI_MODEL` из окружения тестов.
+
+```powershell
+python -m unittest discover -s tests -q
+ruff check --select E9,F63,F7,F82 .
+```
+
+## Подключение модели
+
+Провайдер и ключ задаются только в окружении Compose или локальном `.env`, который исключён из Git. Для Tooken Club заданы `TOWNWHISPER_BASE_URL=https://tooken.club/v1`, `TOWNWHISPER_MODEL=deepseek-v4-pro` и `TOWNWHISPER_ALLOW_PAID=1`. Значение `TOWNWHISPER_API_KEY` задаёт владелец. `TOWNWHISPER_MODEL_TIMEOUT` задаёт таймаут в секундах. `TOWNWHISPER_MODEL_CALL_LIMIT` задаёт максимум 50 HTTP-вызовов за один запуск процесса, включая повтор без JSON-режима. Пустое `TOWNWHISPER_MODEL` включает fixture. [Контракт](docs/api.md).
