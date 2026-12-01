@@ -4,12 +4,17 @@ package
     import flash.display.DisplayObjectContainer;
     import flash.display.GradientType;
     import flash.display.Graphics;
+    import flash.display.Shape;
     import flash.display.Sprite;
+    import flash.display.Stage;
+    import flash.events.Event;
     import flash.events.MouseEvent;
+    import flash.events.TimerEvent;
     import flash.filters.DropShadowFilter;
     import flash.geom.Matrix;
     import flash.geom.Point;
     import flash.geom.Rectangle;
+    import flash.utils.Timer;
     import gamedata.Gameplay.InteractionMenu.InteractionCategory;
     import olympus.io.CommunicationManager;
     import widgets.Gameplay.SimInfoHUD.SimInfoTray.IPhoneScreen;
@@ -19,6 +24,8 @@ package
     {
         private static const WIDTH:int = 328;
         private static const HEIGHT:int = 462;
+        private static const SCREEN_MARGIN:int = 18;
+        private static const HUD_MARGIN:int = 66;
         private static const GOLD:uint = 0xFFD19A;
         private static const INK:uint = 0xFBF4E9;
         private static const MUTED:uint = 0xB6CFD6;
@@ -35,6 +42,9 @@ package
         private var page:int = 0;
         private var quiet:Boolean;
         private var selectedAffordance:String;
+        private var stockBounds:Rectangle;
+        private var layoutStage:Stage;
+        private var opening:Timer;
 
         public static function Mount(panel:Object, current:DisplayObject, categories:Array, tools:Array,
                                      select:Function, selected:String, screenType:int, categoryIndex:int,
@@ -46,14 +56,17 @@ package
             if (!surface)
             {
                 var stockBackground:DisplayObject = panel.mcPhoneColorBg;
-                var bounds:Rectangle = stockBackground.getBounds(container);
-                var factor:Number = bounds.height > 100 ? Math.min(1, bounds.height / HEIGHT) : 1;
                 surface = new TownwhisperPhoneScreen();
-                surface.scaleX = surface.scaleY = factor;
-                surface.x = bounds.right - WIDTH * factor;
-                surface.y = bounds.bottom - HEIGHT * factor;
+                surface.stockBounds = stockBackground.getBounds(container);
                 if (current && current.parent == container) container.removeChild(current);
                 container.addChild(surface);
+                surface.layoutStage = surface.stage;
+                surface.fitViewport();
+                if (surface.layoutStage) surface.layoutStage.addEventListener(Event.RESIZE, surface.fitViewport);
+                surface.addEventListener(Event.REMOVED_FROM_STAGE, surface.onDetach);
+                surface.opening = new Timer(230, 1);
+                surface.opening.addEventListener(TimerEvent.TIMER_COMPLETE, surface.fitViewport);
+                surface.opening.start();
                 panel.mcBg.visible = false;
                 stockBackground.visible = false;
             }
@@ -63,6 +76,47 @@ package
             surface.selectedAffordance = selected;
             surface.SetData(categories, tools, screenType == 1 ? categoryIndex : -1);
             return surface;
+        }
+
+        private function fitViewport(event:Event = null):void
+        {
+            if (!stage || !parent) return;
+            var origin:Point = parent.localToGlobal(new Point());
+            var unit:Point = parent.localToGlobal(new Point(1, 1));
+            var horizontalScale:Number = Math.abs(unit.x - origin.x);
+            var verticalScale:Number = Math.abs(unit.y - origin.y);
+            if (horizontalScale < .001 || verticalScale < .001) return;
+
+            var right:Number = stage.stageWidth - SCREEN_MARGIN;
+            var bottom:Number = stage.stageHeight - HUD_MARGIN;
+            var stockScale:Number = stockBounds.height > 100 ? Math.min(1, stockBounds.height / HEIGHT) : 1;
+            var fit:Number = Math.min(stockScale, (right - SCREEN_MARGIN) / (WIDTH * horizontalScale),
+                                     (bottom - SCREEN_MARGIN) / (HEIGHT * verticalScale));
+            if (fit <= 0) return;
+            scaleX = scaleY = fit;
+            var widthInStage:Number = WIDTH * fit * horizontalScale;
+            var heightInStage:Number = HEIGHT * fit * verticalScale;
+            var stockCorner:Point = parent.localToGlobal(stockBounds.bottomRight);
+            var left:Number = Math.max(SCREEN_MARGIN, Math.min(stockCorner.x - widthInStage, right - widthInStage));
+            var top:Number = Math.max(SCREEN_MARGIN, Math.min(stockCorner.y - heightInStage, bottom - heightInStage));
+            var placement:Point = parent.globalToLocal(new Point(left, top));
+            x = placement.x;
+            y = placement.y;
+        }
+
+        private function onDetach(event:Event):void
+        {
+            if (layoutStage)
+            {
+                layoutStage.removeEventListener(Event.RESIZE, fitViewport);
+                layoutStage = null;
+            }
+            if (opening)
+            {
+                opening.stop();
+                opening.removeEventListener(TimerEvent.TIMER_COMPLETE, fitViewport);
+                opening = null;
+            }
         }
 
         public function SetData(menuCategories:Array, menuTools:Array, index:int,
@@ -93,24 +147,26 @@ package
         private function draw():void
         {
             if (numChildren) removeChildren();
-            graphics.clear();
+            var frame:Shape = new Shape();
+            addChild(frame);
             var gradient:Matrix = new Matrix();
             gradient.createGradientBox(WIDTH, HEIGHT, 1.15);
-            graphics.lineStyle(2, 0x88A2BE);
-            graphics.beginGradientFill(GradientType.LINEAR, PALETTES[theme], [1, 1, 1], [0, 130, 255], gradient);
-            graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 52);
-            graphics.endFill();
-            graphics.lineStyle();
+            frame.graphics.lineStyle(2, 0x88A2BE);
+            frame.graphics.beginGradientFill(GradientType.LINEAR, PALETTES[theme], [1, 1, 1], [0, 130, 255], gradient);
+            frame.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 52);
+            frame.graphics.endFill();
             filters = [new DropShadowFilter(10, 90, 0x101626, .65, 20, 20)];
-            capsule(graphics, 130, 13, 68, 4, 0x9FB3C5);
-            capsule(graphics, 119, 448, 90, 3, 0x789BA8);
-            label(graphics, "TOWNWHISPER", 21, 33, 1.4, GOLD);
+            var details:Shape = new Shape();
+            addChild(details);
+            capsule(details.graphics, 130, 13, 68, 4, 0x9FB3C5);
+            capsule(details.graphics, 119, 448, 90, 3, 0x789BA8);
+            label(this, "TOWNWHISPER", 21, 33, 1.4, GOLD);
             pill(274, 27, 33, 29, "X", closePhone);
 
             var home:Boolean = !screens.length;
             var section:InteractionCategory = home ? null : screens[screens.length - 1] as InteractionCategory;
             var navTitle:String = home ? "Телефон" : section ? String(section.displayText) : "Действия";
-            label(graphics, shortText(navTitle, home ? 18 : 24), 21, 63, home ? 2.8 : 1.9, INK);
+            label(this, shortText(navTitle, home ? 18 : 24), 21, 63, home ? 2.8 : 1.9, INK);
             if (home) drawHome();
             else drawActions(section);
         }
@@ -135,11 +191,13 @@ package
             var tile:Sprite = widget(20 + (slot % 3) * 98, 151 + int(slot / 3) * 117, 91, 107,
                                      TILE_COLORS[index % TILE_COLORS.length],
                                      function():void { openSection(category); });
-            drawAppIcon(tile.graphics, index % 4);
+            var icon:Shape = new Shape();
+            tile.addChild(icon);
+            drawAppIcon(icon.graphics, index % 4);
             var title:String = category ? String(category.displayText) : "Действия";
             var lines:Array = SpeechLettering.wrap(title, 13);
             for (var line:int = 0; line < Math.min(3, lines.length); line++)
-                label(tile.graphics, lines[line], 7, 62 + line * 12, 1.0, INK);
+                label(tile, lines[line], 7, 62 + line * 12, 1.0, INK);
             if (category && category.ShouldDisplayNotification()) capsule(tile.graphics, 71, 10, 8, 8, GOLD);
         }
 
@@ -164,10 +222,10 @@ package
             var row:Sprite = widget(20, top, 288, 37, highlighted ? 0x6E554C : 0x294959, callback);
             var lines:Array = SpeechLettering.wrap(title, 38);
             var y:int = detail || lines.length > 1 ? 7 : 14;
-            label(row.graphics, lines[0], 10, y, 1.1, disabled ? MUTED : INK);
-            if (detail) label(row.graphics, shortText(detail, 42), 10, 21, 1, MUTED);
-            else if (lines.length > 1) label(row.graphics, shortText(lines.slice(1).join(" "), 38), 10, 21, 1.1, INK);
-            if (child) label(row.graphics, ">", 274, 13, 1.2, GOLD);
+            label(row, lines[0], 10, y, 1.1, disabled ? MUTED : INK);
+            if (detail) label(row, shortText(detail, 42), 10, 21, 1, MUTED);
+            else if (lines.length > 1) label(row, shortText(lines.slice(1).join(" "), 38), 10, 21, 1.1, INK);
+            if (child) label(row, ">", 274, 13, 1.2, GOLD);
             else if (entry.display_notification) capsule(row.graphics, 273, 12, 6, 6, GOLD);
         }
 
@@ -179,7 +237,7 @@ package
             if (pages > 1)
             {
                 var count:String = (page + 1) + " / " + pages;
-                label(graphics, count, 164 - 4.2 * count.length, 414, 1.4, MUTED);
+                label(this, count, 164 - 4.2 * count.length, 414, 1.4, MUTED);
             }
         }
 
@@ -212,18 +270,19 @@ package
         private function actionChip(x:Number, y:Number, width:Number, title:String, click:Function):void
         {
             var item:Sprite = widget(x, y, width, 31, 0x42665C, click);
-            label(item.graphics, title, 12, 10, 1.4, INK);
+            label(item, title, 12, 10, 1.4, INK);
         }
 
         private function pill(x:Number, y:Number, width:Number, height:Number, title:String, click:Function):void
         {
             var item:Sprite = widget(x, y, width, height, 0x314F60, click);
-            label(item.graphics, title, (width - title.length * 8) / 2, (height - 10) / 2, 1.35, INK);
+            label(item, title, (width - title.length * 8) / 2, (height - 10) / 2, 1.35, INK);
         }
 
         private function widget(x:Number, y:Number, width:Number, height:Number, tint:uint, click:Function):Sprite
         {
             var item:Sprite = new Sprite();
+            item.mouseChildren = false;
             item.x = x;
             item.y = y;
             capsule(item.graphics, 0, 0, width, height, tint);
@@ -262,7 +321,6 @@ package
                     target.moveTo(39, 32); target.lineTo(49, 32);
                     break;
             }
-            target.lineStyle();
         }
 
         private function capsule(target:Graphics, x:Number, y:Number, width:Number, height:Number, tint:uint):void
@@ -272,9 +330,11 @@ package
             target.endFill();
         }
 
-        private function label(target:Graphics, value:String, x:Number, y:Number, size:Number, color:uint):void
+        private function label(target:Sprite, value:String, x:Number, y:Number, size:Number, color:uint):void
         {
-            SpeechLettering.draw(target, value, x, y, size, color);
+            var glyphs:Shape = new Shape();
+            SpeechLettering.draw(glyphs.graphics, value, x, y, size, color);
+            target.addChild(glyphs);
         }
 
         private function shortText(value:String, limit:int):String
