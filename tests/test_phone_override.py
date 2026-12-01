@@ -1,7 +1,7 @@
 import struct
 import unittest
 
-from tools.build_phone_override import make_hook, transplant_phone_code
+from tools.build_phone_override import make_hook, read_movie, read_symbols, tag_payload, transplant_phone_code
 
 
 def tag(kind, payload):
@@ -30,6 +30,18 @@ class PhoneOverrideTests(unittest.TestCase):
         abc = tag(82, b"abc")
         with self.assertRaises(ValueError):
             transplant_phone_code(movie(abc, abc), movie(abc), movie(abc, magic=b"FWS"))
+
+    def test_phone_bitmap_symbol_is_remapped_and_stock_root_is_preserved(self):
+        abc = tag(82, b"abc")
+        bitmap = b"\x05\x01\x00\x01\x00"
+        stock = movie(tag(2, b"\xfe\x7f"), abc, tag(76, b"\x01\x00\x00\x00StockRoot\0"), tag(1, b""))
+        addition = movie(abc, tag(36, b"\x01\x00" + bitmap),
+                         tag(76, b"\x02\x00\x01\x00NewBitmap\0\x00\x00NewRoot\0"), magic=b"FWS")
+        _, tags = read_movie(transplant_phone_code(stock, stock, addition), b"GFX")
+        assets = [tag_payload(part) for kind, part in tags if kind == 36]
+        self.assertEqual(assets, [b"\xfd\x7f" + bitmap])
+        symbols = [symbol for kind, part in tags if kind == 76 for symbol in read_symbols(part)]
+        self.assertEqual(symbols, [(0, b"StockRoot"), (0x7FFD, b"NewBitmap")])
 
     def test_hook_preserves_parameters_and_inserts_desktop_branch(self):
         source = '''

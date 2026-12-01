@@ -1,5 +1,6 @@
 package
 {
+    import flash.display.Bitmap;
     import flash.display.DisplayObject;
     import flash.display.DisplayObjectContainer;
     import flash.display.GradientType;
@@ -191,10 +192,12 @@ package
             var tile:Sprite = widget(20 + (slot % 3) * 98, 151 + int(slot / 3) * 117, 91, 107,
                                      TILE_COLORS[index % TILE_COLORS.length],
                                      function():void { openSection(category); });
-            var icon:Shape = new Shape();
-            tile.addChild(icon);
-            drawAppIcon(icon.graphics, index % 4);
             var title:String = category ? String(category.displayText) : "Действия";
+            var icon:Bitmap = PhoneIconAtlas.forCategory(title, category == null);
+            icon.width = icon.height = 53;
+            icon.x = 19;
+            icon.y = 5;
+            tile.addChild(icon);
             var lines:Array = SpeechLettering.wrap(title, 13);
             for (var line:int = 0; line < Math.min(3, lines.length); line++)
                 label(tile, lines[line], 7, 62 + line * 12, 1.0, INK);
@@ -295,32 +298,6 @@ package
             }
             addChild(item);
             return item;
-        }
-
-        private function drawAppIcon(target:Graphics, style:int):void
-        {
-            capsule(target, 27, 13, 37, 37, 0x283D54);
-            target.lineStyle(1.7, GOLD);
-            switch (style)
-            {
-                case 0:
-                    target.drawRoundRect(35, 23, 21, 15, 5);
-                    target.moveTo(37, 25); target.lineTo(45, 31); target.lineTo(54, 25);
-                    break;
-                case 1:
-                    target.moveTo(35, 39); target.lineTo(43, 23); target.lineTo(48, 34);
-                    target.lineTo(52, 29); target.lineTo(58, 39); target.lineTo(35, 39);
-                    break;
-                case 2:
-                    target.drawCircle(45, 31, 10);
-                    target.moveTo(45, 24); target.lineTo(45, 31); target.lineTo(50, 34);
-                    break;
-                case 3:
-                    target.drawRoundRect(36, 24, 19, 15, 4);
-                    target.moveTo(39, 27); target.lineTo(52, 27);
-                    target.moveTo(39, 32); target.lineTo(49, 32);
-                    break;
-            }
         }
 
         private function capsule(target:Graphics, x:Number, y:Number, width:Number, height:Number, tint:uint):void

@@ -59,7 +59,9 @@ python tools/build_widget_package.py "<игра>/Data/Client/UI.package" Townwhi
 
 Текущий экран рассчитан на Windows с мышью. Для управления геймпадом используется штатное представление. Входящие звонки отображаются через игровой контроллер. «Цвет» меняет тему Townwhisper на время игровой сессии, а стандартные настройки чехла и обоев в новой панели пока отсутствуют.
 
-Сборка из корня проекта с Apache Royale 0.9.12, JRE 17 и JPEXS 26.6.0. Поместите `TownwhisperPhoneScreen.as`, `SpeechLettering.as`, `PhoneContacts.as` и `HudPhoneContacts.as` во временную папку `phone-as`. Используйте ту же конфигурацию компилятора, что в сборке диалога.
+Сборка из корня проекта с Apache Royale 0.9.12, JRE 17 и JPEXS 26.6.0. Поместите `TownwhisperPhoneScreen.as`, `SpeechLettering.as`, `PhoneContacts.as`, `HudPhoneContacts.as`, `PhoneIconAtlas.as` и папки `phone-icons` и `mx` во временную папку `phone-as`. Используйте ту же конфигурацию компилятора, что в сборке диалога.
+
+Иконки сгенерированы через встроенный ImageGen как оригинальный атлас 3 × 3. Запрос описывал отдельные эмалевые пиктограммы в бирюзовых, латунных и коралловых тонах с прозрачным фоном, читаемые при размере 46 пикселей. Темы включают общение, дом, поездки, работу, развлечения, камеру, покупки, настройки и прочие разделы. Исходники для сборки в `ui/scaleform/phone-icons`. При сборке PNG переводятся в `DefineBitsLossless2` с сохранением альфа-канала. Упаковщик выдаёт иконкам отдельные идентификаторы и добавляет привязку к классам. [Теги SWF в Scaleform](https://help.autodesk.com/cloudhelp/ENU/Scaleform-Help/scaleform_help/flash_support/controltags.html)
 
 ```text
 python -m tools.build_phone_override extract "<игра>/Data/Client/UI.package" SimInfoTray.gfx
@@ -69,5 +71,7 @@ python -m tools.build_phone_override hook SimInfoTray.xml phone-pcode/scripts/wi
 java -jar ffdec.jar -replace SimInfoTray.gfx SimInfoTray-patched.gfx widgets.Gameplay.SimInfoHUD.SimInfoTray.PhonePanel SetScreen.pcode <индекс из предыдущей команды>
 java -jar compc.jar -load-config=compiler.xml -external-library-path=playerglobal.swc -source-path=ui/scaleform/externs -include-classes=widgets.Gameplay.SimInfoHUD.SimInfoTray.IPhoneScreen,gamedata.Gameplay.InteractionMenu.InteractionCategory,olympus.io.CommunicationManager -output=phone-externs.swc
 java -jar mxmlc.jar -load-config=compiler.xml -external-library-path=playerglobal.swc,phone-externs.swc -source-path=phone-as -swf-version=15 -compress=false -output=TownwhisperPhoneScreen.swf phone-as/TownwhisperPhoneScreen.as
-python -m tools.build_phone_override pack SimInfoTray.gfx SimInfoTray-patched.gfx TownwhisperPhoneScreen.swf TownwhisperPhoneHUD.package
+python -m tools.build_phone_override icon-args TownwhisperPhoneScreen.swf phone-as/phone-icons phone-icon-args.txt
+java -jar ffdec.jar -replace TownwhisperPhoneScreen.swf TownwhisperPhoneScreen-linked.swf phone-icon-args.txt
+python -m tools.build_phone_override pack SimInfoTray.gfx SimInfoTray-patched.gfx TownwhisperPhoneScreen-linked.swf TownwhisperPhoneHUD.package
 ```

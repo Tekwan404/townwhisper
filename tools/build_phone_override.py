@@ -10,6 +10,8 @@ from tools.build_widget_package import WIDGET, pack, read_resources, resource_ha
 PHONE_CLASS = "widgets.Gameplay.SimInfoHUD.SimInfoTray.PhonePanel"
 TRAY = (WIDGET[0], WIDGET[1], resource_hash("SimInfoTray"))
 DO_ABC = 82
+SYMBOL_CLASS = 76
+BITMAP = 36
 
 
 def read_movie(data, magic):
@@ -40,6 +42,74 @@ def bytecode(tags):
     return matches[0]
 
 
+def tag_payload(tag):
+    header, = struct.unpack_from("<H", tag)
+    return tag[6 if header & 63 == 63 else 2:]
+
+
+def write_tag(kind, data):
+    return struct.pack("<HI", (kind << 6) | 63, len(data)) + data
+
+
+def read_symbols(tag):
+    data = tag_payload(tag)
+    count, = struct.unpack_from("<H", data)
+    offset = 2
+    for _ in range(count):
+        symbol_id, = struct.unpack_from("<H", data, offset)
+        end = data.index(b"\0", offset + 2)
+        yield symbol_id, data[offset + 2:end]
+        offset = end + 1
+    if offset != len(data):
+        raise ValueError("Unexpected trailing symbol data")
+
+
+def transplant_icons(stock_tags, screen_tags):
+    images = {struct.unpack_from("<H", tag_payload(tag))[0]: tag_payload(tag)[2:]
+              for kind, tag in screen_tags if kind == BITMAP}
+    screen_symbol = next((tag for kind, tag in screen_tags if kind == SYMBOL_CLASS), None)
+    linked = [(symbol_id, name) for symbol_id, name in read_symbols(screen_symbol) if symbol_id] if screen_symbol else []
+    if not linked:
+        return {}, b""
+    if not images:
+        raise ValueError("Convert the linked artwork to lossless bitmaps before packing")
+    stock_symbol, = (tag for kind, tag in stock_tags if kind == SYMBOL_CLASS)
+    symbols = list(read_symbols(stock_symbol))
+    reserved = {symbol_id for symbol_id, _ in symbols}
+    reserved.update(struct.unpack_from("<H", tag_payload(tag))[0]
+                    for kind, tag in stock_tags if kind != DO_ABC and len(tag_payload(tag)) >= 2)
+    free_ids = (value for value in range(0x7FFE, 0x7000, -1) if value not in reserved)
+    image_tags = []
+    for old_id, name in linked:
+        image = images.get(old_id)
+        if not image or image[0] != 5:
+            raise ValueError("Expected a 32-bit lossless bitmap for each phone icon")
+        symbol_id = next(free_ids)
+        image_tags.append(write_tag(BITMAP, struct.pack("<H", symbol_id) + image))
+        symbols.append((symbol_id, name))
+    symbol_payload = struct.pack("<H", len(symbols)) + b"".join(
+        struct.pack("<H", symbol_id) + name + b"\0" for symbol_id, name in symbols
+    )
+    return {SYMBOL_CLASS: write_tag(SYMBOL_CLASS, symbol_payload)}, b"".join(image_tags)
+
+
+def icon_conversion_args(movie, assets):
+    _, tags = read_movie(movie, b"FWS")
+    symbols, = (tag for kind, tag in tags if kind == SYMBOL_CLASS)
+    args = []
+    for symbol_id, name in read_symbols(symbols):
+        if not symbol_id:
+            continue
+        match = re.match(rb"([a-z]+)_png\$", name)
+        if not match:
+            raise ValueError("Unexpected embedded icon linkage")
+        source = assets / (match[1].decode("ascii") + ".png")
+        args.extend((str(symbol_id), source.as_posix(), "lossless2"))
+    if not args:
+        raise ValueError("No phone icons to convert")
+    return "\n".join(args) + "\n"
+
+
 def transplant_phone_code(stock, patched, original_screen):
     header, stock_tags = read_movie(stock, b"GFX")
     patched_magic = patched[:3]
@@ -50,7 +120,9 @@ def transplant_phone_code(stock, patched, original_screen):
     bytecode(stock_tags)
     patched_abc = bytecode(patched_tags)
     original_abc = bytecode(screen_tags)
-    body = header + b"".join(patched_abc + original_abc if kind == DO_ABC else tag for kind, tag in stock_tags)
+    replacements, images = transplant_icons(stock_tags, screen_tags)
+    replacements[DO_ABC] = images + patched_abc + original_abc
+    body = header + b"".join(replacements.get(kind, tag) for kind, tag in stock_tags)
     return b"GFX\x0f" + struct.pack("<I", len(body) + 8) + body
 
 
@@ -132,6 +204,7 @@ def main():
     for step, paths in (
         ("extract", ("game_ui", "stock")),
         ("hook", ("movie_xml", "phone_pcode", "method_pcode")),
+        ("icon-args", ("original_screen", "assets", "ffdec_args")),
         ("pack", ("stock", "patched", "original_screen", "output")),
     ):
         command = sub.add_parser(step)
@@ -145,6 +218,8 @@ def main():
         method = locate_method(args.movie_xml)
         args.method_pcode.write_text(make_hook(args.phone_pcode.read_text(encoding="utf-8-sig")), encoding="utf-8")
         print(method)
+    elif args.step == "icon-args":
+        args.ffdec_args.write_text(icon_conversion_args(args.original_screen.read_bytes(), args.assets), encoding="utf-8")
     else:
         movie = transplant_phone_code(args.stock.read_bytes(), args.patched.read_bytes(), args.original_screen.read_bytes())
         with args.output.open("xb") as output:
