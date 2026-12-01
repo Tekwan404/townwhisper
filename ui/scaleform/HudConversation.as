@@ -38,6 +38,12 @@ package
         private static var card:Sprite;
         private static var fade:Timer;
         private static var expires:Timer;
+        private static var pending:Array = [];
+        private static var body:Shape;
+        private static var lines:Array;
+        private static var revealTimer:Timer;
+        private static var characterCount:int;
+        private static var bodyLength:int;
 
         public static function Enable(stage:Stage):void
         {
@@ -74,9 +80,12 @@ package
                 compose(fields[1], fields[2]);
                 return;
             }
-            if (fields[0] == "speech" && fields.length == 5 && /^[1-9][0-9]{0,19}$/.test(fields[1]))
+            if (fields[0] == "speech" && (fields.length == 5 || fields.length == 6) &&
+                /^[1-9][0-9]{0,19}$/.test(fields[1]))
             {
-                speech(fields[1], fields[2], fields[3], fields[4]);
+                if (pending.length < 6)
+                    pending.push(fields);
+                if (!anchor) nextSpeech();
                 return;
             }
             throw new Error("Invalid dialogue frame");
@@ -175,40 +184,53 @@ package
             CommunicationManager.PostServerCommand("townwhisper.compose", key, "send", String(count));
         }
 
-        private static function speech(objectId:String, speaker:String, text:String, emotion:String):void
+        private static function nextSpeech():void
         {
-            dismissSpeech();
+            if (!pending.length) return;
+            var fields:Array = pending.shift();
+            speech(fields[1], fields[2], fields[3], fields[4], fields.length == 6 ? fields[5] : "normal");
+        }
+
+        private static function speech(objectId:String, speaker:String, text:String, emotion:String, style:String):void
+        {
             if (!EMOTIONS.hasOwnProperty(emotion)) emotion = "neutral";
             var palette:Array = EMOTIONS[emotion];
-            var lines:Array = SpeechLettering.wrap(text, 33);
+            lines = SpeechLettering.wrap(text, 33);
+            bodyLength = lines.join("").length;
+            characterCount = 0;
             var height:int = 51 + lines.length * 15;
             anchor = new Sprite();
             anchor.mouseEnabled = anchor.mouseChildren = false;
             card = new Sprite();
             card.x = -175;
             card.y = -height - 13;
-            card.graphics.beginFill(palette[1]);
-            card.graphics.drawRoundRect(0, 0, 350, height, 30);
+            card.graphics.beginFill(palette[1], style == "whisper" ? .88 : 1);
+            card.graphics.drawRoundRect(0, 0, 350, height, style == "shout" ? 9 : style == "thought" ? 48 : 30);
             card.graphics.endFill();
             var tail:Shape = new Shape();
             tail.graphics.beginFill(palette[1]);
-            tail.graphics.moveTo(163, height - 2);
-            tail.graphics.lineTo(175, height + 12);
-            tail.graphics.lineTo(187, height - 2);
-            tail.graphics.lineTo(163, height - 2);
+            if (style == "thought")
+            {
+                tail.graphics.drawCircle(175, height + 3, 5);
+                tail.graphics.drawCircle(175, height + 13, 3);
+            }
+            else
+            {
+                tail.graphics.moveTo(163, height - 2);
+                tail.graphics.lineTo(style == "shout" ? 183 : 175, height + 12);
+                tail.graphics.lineTo(187, height - 2);
+                tail.graphics.lineTo(163, height - 2);
+            }
             tail.graphics.endFill();
             card.addChild(tail);
             var face:Shape = new Shape();
             face.graphics.lineStyle(2, palette[0]);
             face.graphics.drawCircle(23, 23, 10);
-            face.graphics.moveTo(19, 22); face.graphics.lineTo(20, 22);
-            face.graphics.moveTo(26, 22); face.graphics.lineTo(27, 22);
-            face.graphics.moveTo(19, 26);
-            face.graphics.curveTo(23, /sadness|anger|fear/.test(emotion) ? 22 : 32, 27, 26);
+            drawMood(face, emotion);
             card.addChild(face);
             lettering(card, speaker.substr(0, 28), 41, 16, 1.65, palette[0]);
-            for (var i:int = 0; i < lines.length; i++)
-                lettering(card, lines[i], 18, 42 + i * 15, 1.48, 0x272132);
+            body = new Shape();
+            card.addChild(body);
             card.filters = [new DropShadowFilter(3, 90, 0x251A2C, .43, 12, 12)];
             card.alpha = 0;
             anchor.addChild(card);
@@ -223,25 +245,79 @@ package
             fade = new Timer(30, 6);
             fade.addEventListener(TimerEvent.TIMER, reveal);
             fade.start();
+            revealTimer = new Timer(25);
+            revealTimer.addEventListener(TimerEvent.TIMER, typeNext);
+            revealTimer.start();
             expires = new Timer(Math.min(26000, Math.max(9500, 5000 + text.length * 65)), 1);
-            expires.addEventListener(TimerEvent.TIMER_COMPLETE, dismissSpeech);
+            expires.addEventListener(TimerEvent.TIMER_COMPLETE, beginExit);
             expires.start();
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-speech-bound");
         }
 
-        private static function reveal(event:TimerEvent):void { if (card) card.alpha = fade.currentCount / 6; }
+        private static function drawMood(face:Shape, emotion:String):void
+        {
+            var g:* = face.graphics;
+            g.moveTo(19, 21); g.lineTo(emotion == "anger" ? 21 : 20, emotion == "anger" ? 23 : 21);
+            g.moveTo(26, 21); g.lineTo(27, emotion == "embarrassment" ? 23 : 21);
+            if (emotion == "surprise" || emotion == "fear")
+                g.drawEllipse(21, 25, 4, emotion == "fear" ? 3 : 5);
+            else
+            {
+                g.moveTo(19, 26);
+                g.curveTo(23, emotion == "sadness" || emotion == "anger" ? 21 :
+                              emotion == "neutral" || emotion == "boredom" ? 26 : 32, 27, 26);
+            }
+            if (emotion == "sadness") { g.moveTo(19, 23); g.lineTo(18, 25); }
+            if (emotion == "flirt") { g.moveTo(25, 22); g.lineTo(28, 20); }
+            if (emotion == "boredom") { g.moveTo(18, 19); g.lineTo(21, 19); }
+            if (emotion == "embarrassment") { g.moveTo(17, 25); g.lineTo(18, 24); }
+        }
+
+        private static function reveal(event:TimerEvent):void
+        {
+            if (card) card.alpha = fade.currentCount / 6;
+        }
+
+        private static function typeNext(event:TimerEvent):void
+        {
+            characterCount += 2;
+            var count:int = characterCount;
+            body.graphics.clear();
+            for (var i:int = 0; i < lines.length && count > 0; i++)
+            {
+                var line:String = lines[i];
+                SpeechLettering.draw(body.graphics, line.substr(0, count), 18, 42 + i * 15, 1.48, 0x272132);
+                count -= line.length;
+            }
+            if (characterCount >= bodyLength) revealTimer.stop();
+        }
+
+        private static function beginExit(event:TimerEvent):void
+        {
+            fade.removeEventListener(TimerEvent.TIMER, reveal);
+            fade = new Timer(35, 6);
+            fade.addEventListener(TimerEvent.TIMER, fadeOut);
+            fade.start();
+        }
+
+        private static function fadeOut(event:TimerEvent):void
+        {
+            card.alpha = 1 - fade.currentCount / 6;
+            if (fade.currentCount == 6) { dismissSpeech(); nextSpeech(); }
+        }
 
         private static function dismissSpeech(event:TimerEvent = null):void
         {
             if (!anchor) return;
-            if (fade) { fade.stop(); fade.removeEventListener(TimerEvent.TIMER, reveal); fade = null; }
-            if (expires) { expires.stop(); expires.removeEventListener(TimerEvent.TIMER_COMPLETE, dismissSpeech); expires = null; }
+            if (fade) { fade.stop(); fade.removeEventListener(TimerEvent.TIMER, reveal); fade.removeEventListener(TimerEvent.TIMER, fadeOut); fade = null; }
+            if (expires) { expires.stop(); expires.removeEventListener(TimerEvent.TIMER_COMPLETE, beginExit); expires = null; }
+            if (revealTimer) { revealTimer.stop(); revealTimer.removeEventListener(TimerEvent.TIMER, typeNext); revealTimer = null; }
             CommunicationManager.CallGameService("UnbindDisplayObject", {displayObject:anchor});
             if (anchor.parent) anchor.parent.removeChild(anchor);
             anchor = card = null;
         }
 
-        private static function clear(ignored:Object = null):void { closeComposer(); dismissSpeech(); }
+        private static function clear(ignored:Object = null):void { pending.length = 0; closeComposer(); dismissSpeech(); }
 
         private static function lettering(owner:Sprite, text:String, x:Number, y:Number, size:Number, color:uint):void
         {
