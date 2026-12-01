@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="townwhisper-token" content="__PHONE_TOKEN__">
+  <title>Townwhisper</title>
+  <link rel="icon" href="/phone/assets/townwhisper.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/phone/assets/phone.css">
+  <script type="module" src="/phone/assets/phone.js"></script>
+</head>
+<body>
+  <main class="phone" aria-label="Телефон Townwhisper">
+    <header class="status">
+      <span id="clock">--:--</span><span class="camera" aria-hidden="true"></span>
+      <span class="signal" id="signal" title="Ожидание игры"></span>
+    </header>
+    <section class="view" id="view"></section>
+    <nav class="dock" aria-label="Приложения" id="dock"></nav>
+  </main>
+  <template id="icons">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path data-icon="home" d="m3 11 9-7 9 7M6 10v10h12V10m-8 10v-6h4v6"/><path data-icon="chat" d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm2 5h10m-10 3h7"/><path data-icon="contacts" d="M5 4h13a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5zm0 4H3m2 4H3m2 4H3m7-3a4 4 0 0 1 7 0m-1-4a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z"/><path data-icon="settings" d="M4 7h16M4 12h16M4 17h16M8 5v4m8 1v4m-5 1v4"/><path data-icon="arrow" d="M10 5 3 12l7 7M3 12h17"/><path data-icon="send" d="m3 4 18 8-18 8 4-8zm4 8h14"/><path data-icon="leaf" d="M5 21c3-8 8-13 15-17-1 7-3 13-9 13M5 15C3 10 5 6 8 4c3 2 4 5 2 8"/></svg>
+  </template>
+</body>
+</html>

@@ -1,0 +1,72 @@
+:root {
+  color-scheme: dark;
+  --night: #15111e;
+  --ink: #f9edef;
+  --muted: #baaabf;
+  --warm: #ffcbaf;
+  --line: #ffffff19;
+  font-family: system-ui, sans-serif;
+}
+* { box-sizing: border-box }
+body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 18px; color: var(--ink);
+  background: radial-gradient(ellipse at 75% 20%, #482b45 0, transparent 40%), radial-gradient(ellipse at 20% 85%, #282940 0, transparent 46%), #171320 }
+button, input, textarea { font: inherit }
+button { cursor: pointer; color: inherit; border: 0; background: none }
+button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid #ffcbb2; outline-offset: 3px }
+button:disabled { opacity: .48; cursor: default }
+.phone { position: relative; width: min(100%, 418px); height: min(750px, calc(100dvh - 36px)); min-height: 460px; overflow: hidden;
+  border: 1px solid #9a6d86; border-radius: 39px; display: grid; grid-template-rows: 52px minmax(0, 1fr) 68px;
+  background: linear-gradient(168deg, #281e32, #1d1828 62%, #201727);
+  box-shadow: inset 0 0 0 5px #160f1b, 0 20px 70px #080510a8 }
+.status { position: relative; display: flex; justify-content: space-between; align-items: center; padding: 0 26px; font-size: 13px; font-weight: 650 }
+.camera { position: absolute; left: 50%; transform: translateX(-50%); top: 17px; width: 63px; height: 14px; border-radius: 12px; background: #100a13 }
+.signal { width: 8px; height: 8px; margin-right: 4px; background: #a38e9e; border-radius: 50%; box-shadow: 0 0 0 3px #ffffff18 }
+.signal.online { background: #a9deb3; box-shadow: 0 0 0 3px #a9deb324 }
+.view { min-height: 0; overflow: auto; padding: 5px 19px 13px; scrollbar-color: #67536b transparent; scrollbar-width: thin }
+.hero { position: relative; isolation: isolate; overflow: hidden; min-height: 200px; padding: 26px 23px; border-radius: 26px; border: 1px solid #ffd1b737;
+  background: radial-gradient(circle at 85% 22%, #f9b88770 0, transparent 35%), linear-gradient(144deg,#8b5e76,#503655 75%); }
+.hero::after { content: ''; pointer-events: none; position: absolute; z-index: -1; width: 210px; height: 210px; right: -15px; bottom: -123px;
+  border-radius: 50%; border: 1px solid #ffd9bf45; box-shadow: 0 0 0 20px #ffd9bf10, 0 0 0 42px #ffd9bf0e, 0 0 0 66px #ffd9bf08 }
+.hero .icon { width: 38px; height: 38px; color: var(--warm); margin-bottom: 12px }
+h1,h2,p { margin: 0 }
+h1 { font-family: Georgia, serif; font-weight: 500; font-size: 33px; letter-spacing: -.045em; overflow-wrap: anywhere }
+.hero p { color: #ffede2; font-size: 13px; margin-top: 11px }
+h2 { font-size: 14px; margin: 18px 0 10px; font-weight: 650; color: #decde0 }
+.apps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px }
+.app-tile { display: grid; justify-items: center; gap: 9px; font-size: 12px; padding: 0 2px 6px }
+.app-tile .icon { position: relative; display: grid; place-items: center; width: 72px; aspect-ratio: 1; border-radius: 22px; color: #281b2d;
+  background: linear-gradient(145deg,#fbd7ce,#dba3b7); box-shadow: inset 0 1px 1px #fff9, 0 6px 12px #100a1440; border: 1px solid #ffe6de42 }
+.app-tile:nth-child(2) .icon { background: linear-gradient(145deg,#dfd3f8,#a193c6) }
+.app-tile:nth-child(3) .icon { background: linear-gradient(145deg,#ffdfb4,#e8aa84) }
+.app-tile .icon::after { content: ''; position: absolute; inset: 0; border-radius: inherit;
+  background-image: url('/phone/assets/apps-atlas.png'); background-repeat: no-repeat;
+  background-size: 300% auto; background-position: left center }
+.app-tile:nth-child(2) .icon::after { background-position: center center }
+.app-tile:nth-child(3) .icon::after { background-position: right center }
+.icon { display: inline-flex; align-items: center; justify-content: center; flex: none }
+.icon svg { width: 25px; height: 25px }
+.dock { display: flex; align-items: center; justify-content: space-around; border-top: 1px solid var(--line); padding: 7px 16px 13px; background: #1b1424 }
+.dock button { border-radius: 14px; color: var(--muted); width: 48px; height: 39px; display: grid; place-items: center }
+.dock button.active { background: #442d43; color: #ffd2be }
+.heading { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; min-height: 52px }
+.heading button { display: grid; place-items: center; padding: 6px; border-radius: 12px; background: #ffffff0c }
+.heading h1 { font-family: inherit; font-size: 19px; font-weight: 640; letter-spacing: -.025em }
+.heading p { color: var(--muted); font-size: 12px; margin-top: 2px }
+.contact { width: 100%; padding: 9px; display: flex; gap: 11px; align-items: center; text-align: left; border-radius: 15px; border: 1px solid var(--line);
+  background: #ffffff07; margin-bottom: 7px }
+.contact:hover, .heading button:hover { background: #ffffff14 }
+.avatar { width: 39px; height: 39px; flex: none; display: grid; place-items: center; border-radius: 14px; font-size: 13px;
+  font-weight: 720; color: #3a203b; background: linear-gradient(140deg,#ffd3b9,#bd91cd) }
+.contact strong { font-size: 14px }
+.contact small { display: block; color: var(--muted); font-size: 11px; margin-top: 3px }
+.empty { padding: 16px; border: 1px solid var(--line); border-radius: 18px; color: var(--muted); background: #ffffff06; line-height: 1.5; font-size: 13px }
+.chat { height: 100%; display: grid; grid-template-rows: auto minmax(0,1fr) auto; gap: 3px }
+.thread { display: flex; flex-direction: column; gap: 9px; overflow: auto; padding: 7px 4px 10px; scrollbar-width: thin }
+.bubble { max-width: 87%; align-self: flex-start; background: #3b2d45; border: 1px solid #bc9bd43d; border-radius: 18px 18px 18px 4px;
+  padding: 10px 12px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere }
+.bubble.me { align-self: flex-end; color: #351e2c; background: #f6bea7; border-radius: 18px 18px 4px 18px }
+.composer { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 7px; background: #17111e; border: 1px solid #786177; border-radius: 19px; align-items: end }
+.composer textarea { border: 0; color: var(--ink); background: transparent; padding: 8px; resize: none; width: 100%; min-height: 42px; outline: 0; }
+.composer button { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 13px; background: var(--warm); color: #322031 }
+.notice { min-height: 17px; padding: 3px 4px 0; color: var(--muted); font-size: 11px }
+@media (max-width: 460px) { body { padding: 0 } .phone { width: 100%; height: 100dvh; border: 0; border-radius: 0; box-shadow: none } }
