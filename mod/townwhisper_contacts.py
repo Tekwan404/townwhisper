@@ -1,0 +1,17 @@
+def read_contacts(actor, find_sim, friendship_track, romance_track):
+    tracker = actor.relationship_tracker
+    contacts = []
+    for sim_id in set(tracker.target_sim_gen()):
+        if sim_id == actor.sim_id:
+            continue
+        sim = find_sim(sim_id)
+        if sim is None or not getattr(sim, "is_human", True):
+            continue
+        friendship = float(tracker.get_relationship_score(sim_id, track=friendship_track))
+        romance = float(tracker.get_relationship_score(sim_id, track=romance_track))
+        contacts.append((sim, friendship, romance))
+    return sorted(contacts, key=lambda contact: (contact[0].full_name.casefold(), contact[0].sim_id))
+
+
+def describe_relationship(friendship, romance):
+    return "Дружба {:+.0f} · Романтика {:+.0f}".format(friendship, romance)

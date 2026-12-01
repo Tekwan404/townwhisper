@@ -71,9 +71,12 @@ def convert_swf(movie):
     first_tag = struct.unpack_from("<H", movie, position)[0]
     if first_tag >> 6 != 69 or first_tag & 63 != 4:
         raise ValueError("Expected SWF FileAttributes first")
-    position += 6
-    library = b"ComponentLibrary.swf\x00\x01\x00\x00\x00"
-    payload = movie[8:position] + struct.pack("<H", (71 << 6) | len(library)) + library + movie[position:]
+    attributes = struct.unpack_from("<I", movie, position + 2)[0] & ~1  # UseNetwork
+    imports = bytearray()
+    for name in (b"gfxfontlib.swf", b"ComponentLibrary.swf"):
+        library = name + b"\x00\x01\x00\x00\x00"
+        imports += struct.pack("<H", (71 << 6) | len(library)) + library
+    payload = movie[8:position + 2] + struct.pack("<I", attributes) + imports + movie[position + 6:]
     return b"GFX\x0f" + struct.pack("<I", len(payload) + 8) + payload
 
 

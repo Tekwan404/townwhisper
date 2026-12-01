@@ -1,0 +1,73 @@
+import argparse
+from pathlib import Path
+import struct
+
+from mod.townwhisper_ids import INITIATIVES_INTERACTION_ID, INTERACTION_ID, PHONE_INTERACTION_ID, PROFILE_INTERACTION_ID
+from tools.build_widget_package import pack
+
+
+INTERACTION_TYPE = 0xE882D22F
+STRING_TABLE_TYPE = 0x220557DA
+STRING_TABLE_ID = 0x5D691A87EEC346
+PHONE_SOCIAL_CATEGORY = 105919
+RUSSIAN = 0x12
+MENU_ITEMS = (
+    (INTERACTION_ID, "TalkToSim", 0xAC9160B2, 0, "Talk · Townwhisper", "Поговорить · Townwhisper"),
+    (PHONE_INTERACTION_ID, "OpenPhoneContacts", 0xD11ACF3E, PHONE_SOCIAL_CATEGORY,
+     "Contacts · Townwhisper", "Контакты · Townwhisper"),
+    (PROFILE_INTERACTION_ID, "OpenSimProfile", 0x9BD25D8C, 0,
+     "Profile · Townwhisper", "Профиль · Townwhisper"),
+    (INITIATIVES_INTERACTION_ID, "ConfigureInitiatives", 0x6B52F37A, PHONE_SOCIAL_CATEGORY,
+     "Initiatives · Townwhisper", "Инициативы · Townwhisper"),
+)
+
+
+def string_table(labels):
+    encoded = [(key, label.encode("utf-8")) for key, label in labels]
+    data_size = sum(len(label) + 1 for _, label in encoded)
+    header = struct.pack("<4sHBQHI", b"STBL", 5, 0, len(encoded), 0, data_size)
+    return header + b"".join(struct.pack("<IBH", key, 0, len(label)) + label for key, label in encoded)
+
+
+def interaction_tuning(tuning_id, class_name, label_id, category):
+    target_type = "ACTOR" if category else "OBJECT"
+    identity_test = "" if category else """  <L n="test_globals">
+    <V t="identity">
+      <U n="identity">
+        <T n="subjects_match">False</T>
+      </U>
+    </V>
+  </L>
+"""
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<I c="{class_name}" i="interaction" m="townwhisper_menu" n="Townwhisper:{class_name}" s="{tuning_id}">
+  <V n="_saveable" t="disabled" />
+  <T n="category">{category}</T>
+  <T n="display_name">0x{label_id:08X}</T>
+  <T n="allow_autonomous">False</T>
+  <E n="target_type">{target_type}</E>
+{identity_test}</I>
+""".encode("utf-8")
+
+
+def build():
+    resources = {
+        (INTERACTION_TYPE, 0, tuning_id): interaction_tuning(tuning_id, class_name, label_id, category)
+        for tuning_id, class_name, label_id, category, _, _ in MENU_ITEMS
+    }
+    for locale, column in ((0, 4), (RUSSIAN, 5)):
+        resources[(STRING_TABLE_TYPE, 0, (locale << 56) | STRING_TABLE_ID)] = string_table(
+            (item[2], item[column]) for item in MENU_ITEMS
+        )
+    return pack(resources)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Build the Townwhisper Sim pie menu package")
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    args.output.write_bytes(build())
+
+
+if __name__ == "__main__":
+    main()

@@ -1,4 +1,5 @@
 import importlib.util
+import struct
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -28,3 +29,13 @@ class WidgetPackageTests(unittest.TestCase):
         resources = {widget.REGISTRY: b"<widgets/>", widget.WIDGET: b"GFX-test"}
         import io
         self.assertEqual(widget.read_resources(io.BytesIO(widget.pack(resources)), resources), resources)
+
+    def test_preview_keeps_actionscript_and_imports_local_ui_libraries(self):
+        body = b"\x08\x00" + bytes(4) + struct.pack("<HIH", (69 << 6) | 4, 0x19, 0)
+        movie = b"FWS\x0f" + struct.pack("<I", len(body) + 8) + body
+        game_movie = widget.convert_swf(movie)
+        self.assertEqual(game_movie[:4], b"GFX\x0f")
+        self.assertEqual(struct.unpack_from("<I", game_movie, 4)[0], len(game_movie))
+        self.assertEqual(struct.unpack_from("<I", game_movie, 16)[0], 0x18)
+        self.assertIn(b"gfxfontlib.swf\x00", game_movie)
+        self.assertIn(b"ComponentLibrary.swf\x00", game_movie)

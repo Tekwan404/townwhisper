@@ -1,12 +1,16 @@
 import concurrent.futures
+import asyncio
+import json
 import os
 import socket
 import threading
 import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
 import uuid
 from pathlib import Path
 import sys
 from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 import psycopg
 import uvicorn
@@ -17,7 +21,7 @@ from phase0_wire import exchange
 if os.environ.get("PHASE0_OPENAI_MODEL"):
     raise RuntimeError("Unset PHASE0_OPENAI_MODEL to run fixture tests")
 
-from server import DSN, app, run
+from server import DSN, ModelReply, TurnRequest, app, generate, run
 
 KEY = os.environ["PHASE0_TOKEN"]
 
@@ -85,6 +89,96 @@ class ProbeTests(unittest.TestCase):
             self.send(dict(payload, prompt="Another text"))
         self.assertEqual(error.exception.code, 409)
 
+    def test_saved_memory_only_searches_selected_branch_and_pair(self):
+        branch, other_branch = str(uuid.uuid4()), str(uuid.uuid4())
+        first = dict(self.payload(), actor_sim_id="11", branch_id=branch, prompt="Встреча в библиотеке",
+                     game_context={"recipient_name": "Мира", "personality_traits": ["Creative"]})
+        hidden = dict(self.payload(), actor_sim_id="11", branch_id=other_branch, prompt="Секрет о библиотеке")
+        for item in (first, hidden):
+            self.send(item)
+        params = dict(branch_id=branch, actor_sim_id=first["actor_sim_id"],
+                      sim_id=first["sim_id"], query="БИБЛИОТЕК")
+        request = Request(f"http://127.0.0.1:{self.port}/v1/memory",
+                          data=json.dumps(params).encode("utf-8"),
+                          headers={"Authorization": "Bearer " + KEY, "Content-Type": "application/json"})
+        with urlopen(request, timeout=5) as response:
+            profile = json.load(response)
+        self.assertEqual(profile["profile"]["recipient_name"], "Мира")
+        self.assertEqual([turn["player_message"] for turn in profile["turns"]], ["Встреча в библиотеке"])
+        with self.assertRaises(HTTPError) as error:
+            self.send(dict(self.payload(), actor_sim_id="11", branch_id=other_branch,
+                           previous_operation_id=first["operation_id"]))
+        self.assertEqual(error.exception.code, 409)
+
+    def test_follow_up_only_reads_its_own_participants_and_chain(self):
+        first = dict(self.payload(), actor_sim_id="11", prompt="Первый разговор")
+        independent = dict(self.payload(), actor_sim_id="11", prompt="Другая цепочка")
+        for request in (first, independent):
+            self.send(request)
+
+        follow_up = dict(self.payload(), actor_sim_id="11", previous_operation_id=first["operation_id"])
+        self.assertIn("Предыдущих обменов: 1.", self.send(follow_up)["reply"])
+        next_turn = dict(self.payload(), actor_sim_id="11", previous_operation_id=follow_up["operation_id"])
+        result = self.send(next_turn)
+        self.assertIn("Предыдущих обменов: 2.", result["reply"])
+        self.assertEqual(result, self.send(next_turn))
+        latest = next_turn
+        for expected in (3, 4, 4):
+            latest = dict(self.payload(), actor_sim_id="11", previous_operation_id=latest["operation_id"])
+            self.assertIn(f"Предыдущих обменов: {expected}.", self.send(latest)["reply"])
+
+        for actor, predecessor in (("11", str(uuid.uuid4())), ("12", first["operation_id"])):
+            with self.assertRaises(HTTPError) as error:
+                self.send(dict(self.payload(), actor_sim_id=actor, previous_operation_id=predecessor))
+            self.assertEqual(error.exception.code, 409)
+
+    def test_persists_both_participants_for_targeted_dialogue(self):
+        payload = dict(self.payload(), actor_sim_id="1234567890123456789")
+        self.send(payload)
+        with psycopg.connect(DSN) as conn:
+            row = conn.execute(
+                "SELECT request FROM phase0_turn WHERE operation_id = %s",
+                (payload["operation_id"],),
+            ).fetchone()
+        self.assertEqual(row, (payload,))
+
+    def test_replays_legacy_rows_without_actor(self):
+        payload = self.payload()
+        reply = {
+            "schema_version": 1,
+            "operation_id": payload["operation_id"],
+            "source": "fixture",
+            "reply": "Previously stored reply.",
+        }
+        with psycopg.connect(DSN) as conn:
+            conn.execute(
+                "INSERT INTO phase0_turn (operation_id, request, response) VALUES (%s, %s, %s)",
+                (payload["operation_id"], psycopg.types.json.Jsonb(payload), psycopg.types.json.Jsonb(reply)),
+            )
+        self.assertEqual(self.send(payload), reply)
+
+    def test_persists_game_context_and_rejects_non_finite_scores(self):
+        context = {
+            "actor_name": "Алекс",
+            "recipient_name": "Мира",
+            "personality_traits": ["Creative", "HotHeaded"],
+            "equipped_traits": ["Creative", "HotHeaded", "QuickLearner"],
+            "mood": "angry",
+            "relationship": {"friendship": 68, "romance": -12, "bits": ["GoodFriends"]},
+        }
+        payload = dict(self.payload(), game_context=context)
+        self.assertIn("Creative", self.send(payload)["reply"])
+        with psycopg.connect(DSN) as conn:
+            row = conn.execute(
+                "SELECT request->'game_context' FROM phase0_turn WHERE operation_id = %s",
+                (payload["operation_id"],),
+            ).fetchone()
+        self.assertEqual(row, (context,))
+        invalid = dict(context, relationship={"friendship": "inf"})
+        with self.assertRaises(HTTPError) as error:
+            self.send(dict(self.payload(), game_context=invalid))
+        self.assertEqual(error.exception.code, 422)
+
     def test_rejects_wrong_token_and_extra_fields(self):
         payload = self.payload()
         with self.assertRaises(HTTPError) as error:
@@ -94,6 +188,39 @@ class ProbeTests(unittest.TestCase):
             self.send(dict(payload, action="change_save"))
         self.assertEqual(error.exception.code, 422)
 
+
+class ModelContextTests(unittest.TestCase):
+    def test_sends_separate_context_and_message_without_sim_ids(self):
+        request = TurnRequest.model_validate({
+            "schema_version": 1,
+            "operation_id": str(uuid.uuid4()),
+            "sim_id": "4002",
+            "actor_sim_id": "4001",
+            "prompt": "Привет, Мира!",
+            "game_context": {
+                "actor_name": "Алекс", "recipient_name": "Мира",
+                "personality_traits": ["Creative", "HotHeaded"],
+                "mood": "angry",
+                "relationship": {"friendship": 68, "romance": -12},
+            },
+        })
+        client = MagicMock()
+        client.__aenter__.return_value.responses.parse = AsyncMock(return_value=MagicMock(
+            output_parsed=ModelReply(reply="Привет. Давай поговорим чуть позже.")
+        ))
+        with patch("server.MODEL", "test-model"), patch("server.AsyncOpenAI", return_value=client):
+            history = [{"player_message": "Доброе утро!", "recipient_reply": "Как спалось?"}]
+            response = asyncio.run(generate(request, history))
+        params = client.__aenter__.return_value.responses.parse.call_args.kwargs
+        data = json.loads(params["input"])
+        self.assertEqual(data["player_message"], request.prompt)
+        self.assertEqual(data["previous_turns"], history)
+        self.assertEqual(data["character_context"]["personality_traits"], ["Creative", "HotHeaded"])
+        self.assertEqual(data["character_context"]["relationship"]["romance"], -12)
+        self.assertNotIn("4002", params["input"])
+        self.assertNotIn("4001", params["input"])
+        self.assertFalse(params["store"])
+        self.assertEqual(response.source, "model")
 
 if __name__ == "__main__":
     unittest.main()
