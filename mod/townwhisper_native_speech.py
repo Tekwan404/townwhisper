@@ -44,7 +44,7 @@ def widget_status(state: str = "", _connection=None):
                        "hud-composer-received", "hud-options-received", "hud-profile-received", "hud-thread-received", "hud-speech-queued",
                        "hud-speech-bound", "hud-wire-rejected", "hud-status-received", "hud-memory-received", "hud-confirm-received",
                        "hud-input-locked", "hud-input-released", "hud-inbox-received",
-                       "hud-contact-grid-received", "hud-portrait-unavailable"):
+                       "hud-contact-grid-received", "hud-portrait-unavailable", "hud-player-speech-bound"):
         return
     _trace(state)
     messages = {
@@ -61,6 +61,7 @@ def widget_status(state: str = "", _connection=None):
         "hud-inbox-received": "Показан список диалогов",
         "hud-contact-grid-received": "Показана сетка контактов",
         "hud-portrait-unavailable": "Ресурс портрета недоступен",
+        "hud-player-speech-bound": "Реплика игрока привязана к активному симу",
         "hud-speech-bound": "Облачко привязано к симу",
         "hud-wire-rejected": "Интерфейс отклонил сообщение",
     }
@@ -74,13 +75,15 @@ def phone_ready():
     return HUD_PHONE_PREFIX in _ready and HUD_DIALOGUE_PREFIX in _ready
 
 
-def show_anchored_speech(owner, target, speaker, text, emotion, is_current, style="normal", fallback=None):
+def show_anchored_speech(owner, target, speaker, text, emotion, is_current, style="normal", fallback=None, *, speaker_role="", continuation=""):
     if target is None:
         return False
     try:
         if HUD_DIALOGUE_PREFIX in _ready:
-            frame = encode_hud(HUD_DIALOGUE_PREFIX, "speech", target.id, speaker[:80], text[:400],
-                               emotion if emotion in EMOTIONS else "neutral", style)
+            fields = (target.id, speaker[:80], text[:400], emotion if emotion in EMOTIONS else "neutral", style)
+            if speaker_role or continuation:
+                fields += (speaker_role or "recipient", continuation)
+            frame = encode_hud(HUD_DIALOGUE_PREFIX, "speech", *fields)
             return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-speech-queued", fallback)
         frame = encode_frame(target.id, speaker, text, emotion)
     except (UnicodeError, ValueError):

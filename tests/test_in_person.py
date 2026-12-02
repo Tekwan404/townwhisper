@@ -83,6 +83,27 @@ class InPersonTests(unittest.TestCase):
         tick(self.timer)
         arrived.assert_called_once_with()
 
+    def test_conversation_window_reschedules_only_nearby_uncommitted_sims(self):
+        actor = SimpleNamespace(position=SimpleNamespace(x=0, y=0, z=0), queue=[],
+                                autonomy_component=SimpleNamespace(set_last_autonomous_action_time=Mock()))
+        recipient = SimpleNamespace(position=SimpleNamespace(x=2, y=0, z=0), queue=[],
+                                    autonomy_component=SimpleNamespace(set_last_autonomous_action_time=Mock()))
+        actor_info = SimpleNamespace(get_sim_instance=lambda: actor)
+        recipient_info = SimpleNamespace(get_sim_instance=lambda: recipient)
+        self.assertIsNone(self.module.reserve_conversation_floor(actor_info, recipient_info))
+        for sim in (actor, recipient):
+            sim.autonomy_component.set_last_autonomous_action_time.assert_called_once_with(to_reschedule_autonomy=True)
+            sim.autonomy_component.set_last_autonomous_action_time.reset_mock()
+
+        actor.queue.append(SimpleNamespace(affordance=SimpleNamespace(guid64=9111),
+                                           context=SimpleNamespace(source=self.context.SOURCE_PIE_MENU)))
+        self.assertEqual(self.module.reserve_conversation_floor(actor_info, recipient_info), "player_action")
+        actor.queue.clear()
+        recipient.queue.append(SimpleNamespace(affordance=SimpleNamespace(guid64=24236)))
+        self.assertEqual(self.module.reserve_conversation_floor(actor_info, recipient_info), "leaving")
+        for sim in (actor, recipient):
+            sim.autonomy_component.set_last_autonomous_action_time.assert_not_called()
+
     def test_nearby_sims_on_different_floors_are_not_in_talking_distance(self):
         a = SimpleNamespace(position=SimpleNamespace(x=0, y=0, z=0))
         b = SimpleNamespace(position=SimpleNamespace(x=0, y=3, z=0))

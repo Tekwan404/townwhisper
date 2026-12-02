@@ -140,7 +140,7 @@ package
                 profile(fields[1], fields[2]);
                 return;
             }
-            if (fields[0] == "speech" && (fields.length == 5 || fields.length == 6) &&
+            if (fields[0] == "speech" && (fields.length == 5 || fields.length == 6 || fields.length == 8) &&
                 /^[1-9][0-9]{0,19}$/.test(fields[1]))
             {
                 if (pending.length >= 6) throw new Error("Speech queue full");
@@ -666,10 +666,12 @@ package
         {
             if (!pending.length) return;
             var fields:Array = pending.shift();
-            speech(fields[1], fields[2], fields[3], fields[4], fields.length == 6 ? fields[5] : "normal");
+            speech(fields[1], fields[2], fields[3], fields[4], fields[5] || "normal",
+                   fields[6] == "player", fields[7] || "");
         }
 
-        private static function speech(objectId:String, speaker:String, text:String, emotion:String, style:String):void
+        private static function speech(objectId:String, speaker:String, text:String, emotion:String, style:String,
+                                       player:Boolean, continuation:String):void
         {
             if (!EMOTIONS.hasOwnProperty(emotion)) emotion = "neutral";
             var palette:Array = EMOTIONS[emotion];
@@ -678,8 +680,11 @@ package
             var height:int = 51 + lines.length * 15;
             bubbleHeight = height;
             anchor = new Sprite();
-            anchor.mouseEnabled = anchor.mouseChildren = false;
+            var canReply:Boolean = !player && /^[0-9a-f]{32}$/.test(continuation);
+            anchor.mouseEnabled = false;
+            anchor.mouseChildren = canReply;
             card = new Sprite();
+            card.mouseEnabled = false;
             card.x = -175;
             card.y = -height - 13;
             card.graphics.lineStyle(1, palette[0], .85);
@@ -708,7 +713,15 @@ package
             drawMood(face, emotion);
             card.addChild(face);
             emotionIcon = face;
-            lettering(card, speaker.substr(0, 28), 41, 16, 1.65, palette[0]);
+            lettering(card, speaker.substr(0, canReply ? 14 : 28), 41, 16, 1.65, palette[0]);
+            if (canReply)
+            {
+                var reply:Sprite = button(card, 215, 8, 121, "Продолжить", function():void {
+                    if (reply.parent) reply.parent.removeChild(reply);
+                    CommunicationManager.PostServerCommand("townwhisper.continue", "r" + continuation);
+                });
+                reply.scaleY = .76;
+            }
             body = new Shape();
             card.addChild(body);
             typing = new Shape();
@@ -737,10 +750,13 @@ package
             revealTimer = new Timer(25);
             revealTimer.addEventListener(TimerEvent.TIMER, typeNext);
             revealTimer.start();
-            expires = new Timer(Math.min(26000, Math.max(9500, 5000 + text.length * 65)), 1);
+            var lifetime:Number = player ? Math.min(8000, Math.max(2600, 1800 + text.length * 35)) :
+                Math.min(26000, Math.max(9500, 5000 + text.length * 65));
+            expires = new Timer(lifetime, 1);
             expires.addEventListener(TimerEvent.TIMER_COMPLETE, beginExit);
             expires.start();
-            CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-speech-bound");
+            CommunicationManager.PostServerCommand("townwhisper.speech_status",
+                player ? "hud-player-speech-bound" : "hud-speech-bound");
         }
 
         private static function drawMood(face:Shape, emotion:String):void

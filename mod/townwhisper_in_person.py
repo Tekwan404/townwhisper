@@ -51,6 +51,28 @@ def try_speech_action(action, speaker, listener):
         return False
 
 
+# The game uses this same timer when a social interaction updates autonomy.
+# No running or queued interaction is canceled by the conversation window.
+def reserve_conversation_floor(actor_info, recipient_info):
+    actor, recipient = actor_info.get_sim_instance(), recipient_info.get_sim_instance()
+    if actor is None or recipient is None or not within_talking_distance(actor, recipient):
+        return "distance"
+    for sim in (actor, recipient):
+        for interaction in sim.queue:
+            tuning = getattr(interaction.affordance, "guid64", None)
+            if tuning == 24236:  # npc_leave_lot_now, from installed game tuning
+                return "leaving"
+            source = getattr(getattr(interaction, "context", None), "source", None)
+            if source == InteractionContext.SOURCE_PIE_MENU and tuning not in (CHAT_AFFORDANCE, FRIENDLY_INTRODUCTION):
+                return "player_action"
+    for sim in (actor, recipient):
+        try:
+            sim.autonomy_component.set_last_autonomous_action_time(to_reschedule_autonomy=True)
+        except (AttributeError, TypeError, RuntimeError):
+            return "autonomy_unavailable"
+    return None
+
+
 def route_detail(actor, recipient):
     def queue_info(sim):
         return ",".join(str(item.affordance.guid64) for item in list(sim.queue)[:12]) or "empty"
