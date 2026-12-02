@@ -5,3 +5,11 @@ __pycache__
 *.package
 *.ts4script
 *.pyc
+.env.*
+.envrc
+*.pem
+*.key
+*.p12
+*.pfx
+local-token*.txt
+secrets/
