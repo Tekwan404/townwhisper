@@ -6,6 +6,8 @@ package
     import flash.events.Event;
     import flash.events.FocusEvent;
     import flash.events.KeyboardEvent;
+    import flash.events.MouseEvent;
+    import flash.geom.Rectangle;
     import flash.events.TimerEvent;
     import flash.filters.DropShadowFilter;
     import flash.text.TextField;
@@ -31,6 +33,13 @@ package
         private static var session:String;
         private static var styleIndex:int;
         private static var threadMode:Boolean;
+        private static var threadFields:Array;
+        private static var phonePending:Boolean;
+        private static var pendingText:String = "";
+        private static var pendingStatus:String = "";
+        private static var animatePending:Boolean;
+        private static var phoneError:String = "";
+        private static var dotsTimer:Timer;
         private static var panelHeight:int = HEIGHT;
         private static var styleButton:Sprite;
         private static const STYLES:Array = ["normal", "whisper", "shout", "thought"];
@@ -91,8 +100,16 @@ package
                 compose(fields[1], fields[2], fields[3] || "", fields[4] || "normal");
                 return;
             }
-            if (fields[0] == "thread" && fields.length >= 6 && fields.length <= 14 &&
-                fields.length % 2 == 0 && /^[0-9a-f]{32}$/.test(fields[1]))
+            if (fields[0] == "thread_event" && fields.length == 4 && threadMode && fields[1] == session)
+            {
+                phoneError = fields[2] == "error" ? fields[3] : "";
+                phonePending = fields[2] == "pending" || fields[2] == "delivered";
+                pendingStatus = fields[2] == "delivered" ? "Доставлено" : "Отправлено";
+                thread(threadFields, true);
+                return;
+            }
+            if (fields[0] == "thread_v2" && fields.length >= 8 && fields.length <= 38 &&
+                (fields.length - 8) % 5 == 0 && /^[0-9a-f]{32}$/.test(fields[1]))
             {
                 thread(fields);
                 return;
@@ -170,69 +187,201 @@ package
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-composer-received");
         }
 
-        private static function thread(fields:Array):void
+        private static function thread(fields:Array, keepState:Boolean = false):void
         {
+            var wasSending:Boolean = phonePending && pendingText != "";
+            var draft:String = threadMode && session == fields[1] && input ? input.text : "";
+            var keepFocus:Boolean = !threadMode || (input && viewport.focus == input);
             closeComposer();
+            threadFields = fields;
+            if (!keepState)
+            {
+                phonePending = false;
+                pendingText = "";
+                pendingStatus = "";
+                phoneError = fields[7];
+            }
             session = fields[1];
             threadMode = true;
-            panelHeight = 386;
             composer = new Sprite();
-            TownwhisperTheme.panel(composer, WIDTH, panelHeight);
-            lettering(composer, fields[2].substr(0, 32), 20, 23, 1.62, INK);
-            button(composer, 364, 13, 32, "X", cancel);
+            MessengerVisuals.box(composer.graphics, 0, 0, 360, 568, 36, MessengerVisuals.PANEL);
+            MessengerVisuals.chip(composer, 14, 17, 35, "<", function():void { sendThreadCommand("back"); closeComposer(); });
+            MessengerVisuals.portrait(composer, fields[2], 58, 9, 48);
+            MessengerVisuals.label(composer, fields[3], 117, 9, 188, 21);
+            MessengerVisuals.label(composer, phonePending ? "печатает…" : "", 118, 35, 177, 14, MessengerVisuals.MUTED);
+            MessengerVisuals.chip(composer, 306, 17, 39, "···", function():void {
+                if (menu.visible) menu.visible = false;
+                else menu.visible = true;
+            });
+            var menu:Sprite = new Sprite();
+            menu.visible = false;
 
-            var messageHeight:int = Math.min(222, Math.floor(193 / Math.max(1, (fields.length - 6) / 2)));
-            for (var i:int = 6; i < fields.length; i += 2)
+            var scroller:Sprite = new Sprite();
+            scroller.x = 13; scroller.y = 67;
+            composer.addChild(scroller);
+            var content:Sprite = new Sprite();
+            scroller.addChild(content);
+            var y:Number = 2;
+            if (fields[4] == "1")
             {
-                var outgoing:Boolean = fields[i] == "1";
-                var x:int = outgoing ? 105 : 20;
-                var y:int = 91 + (i - 6) / 2 * messageHeight;
-                composer.graphics.beginFill(outgoing ? 0x335F60 : 0x25495F);
-                composer.graphics.drawRoundRect(x, y, 291, messageHeight - 5, 18);
-                composer.graphics.endFill();
-                var message:TextField = new TextField();
-                message.x = x + 9;
-                message.y = y + 5;
-                message.width = 272;
-                message.height = messageHeight - 12;
-                message.multiline = message.wordWrap = message.mouseWheelEnabled = true;
-                TownwhisperTheme.formatText(message, 14, INK);
-                message.text = fields[i + 1];
-                composer.addChild(message);
+                MessengerVisuals.chip(content, 104, y, 122, "Ранее ↑", function():void { sendThreadCommand("older"); });
+                y += 38;
             }
-            if (fields.length == 6) lettering(composer, "Сообщений пока нет", 22, 103, 1.4, GOLD);
-            var threadKey:String = session;
-            button(composer, 20, 52, 94, "Профиль", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + threadKey + "x" + "profile");
-            });
-            button(composer, 123, 52, 94, "Память", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + threadKey + "x" + "memory");
-            });
-            if (fields[5] == "1") button(composer, 230, 52, 166, "Выбрать место", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + threadKey + "xdateplace");
-            });
-            if (fields[3] == "1") button(composer, 20, 340, 86, "Раньше", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + threadKey + "x" + "older");
-            });
-            if (fields[4] == "1") button(composer, 115, 340, 86, "Позже", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + threadKey + "x" + "newer");
+            var stamp:String = "";
+            for (var i:int = 8; i < fields.length; i += 5)
+            {
+                if (fields[i+2] && stamp != fields[i+2])
+                {
+                    stamp = fields[i+2];
+                    MessengerVisuals.label(content, stamp, 109, y, 160, 12, MessengerVisuals.MUTED);
+                    y += 22;
+                }
+                var outgoing:Boolean = fields[i] == "1";
+                var status:String = fields[i+3] == "read" ? "Прочитано" :
+                    fields[i+3] == "delivered" ? "Доставлено" : "";
+                y = addBubble(content, y, fields[i+1], outgoing, status, !keepState && wasSending && i + 5 == fields.length);
+                if (fields[i+4]) y = addCard(content, y, fields[i+4], false);
+            }
+            if (fields[6] == "1") y = addCard(content, y, "Свидание · выберите место", true);
+            if (fields[5] == "1")
+            {
+                MessengerVisuals.chip(content, 104, y, 122, "Позже ↓", function():void { sendThreadCommand("newer"); });
+                y += 38;
+            }
+            if (pendingText) y = addBubble(content, y, pendingText, true, pendingStatus, animatePending);
+            animatePending = false;
+            if (phonePending) y = typingDots(content, y);
+            if (phoneError)
+            {
+                var errorCard:Sprite = new Sprite();
+                errorCard.x = 3; errorCard.y = y;
+                content.addChild(errorCard);
+                var reason:TextField = MessengerVisuals.label(errorCard, phoneError, 12, 8, 262, 15, MessengerVisuals.INK, true);
+                MessengerVisuals.box(errorCard.graphics, 0, 0, 289, reason.height + 54, 25, MessengerVisuals.ERROR);
+                MessengerVisuals.chip(errorCard, 12, reason.height + 14, 105, "Повторить", retryPhone);
+                y += reason.height + 62;
+            }
+            if (y <= 3) MessengerVisuals.label(content, "Напишите первое сообщение", 50, 37, 278, 16, MessengerVisuals.MUTED);
+            const viewHeight:int = 390;
+            var maxScroll:Number = Math.max(0, y - viewHeight);
+            var offset:Number = fields[5] == "1" ? 0 : maxScroll;
+            scroller.scrollRect = new Rectangle(0, offset, 334, viewHeight);
+            scroller.addEventListener(MouseEvent.MOUSE_WHEEL, function(event:MouseEvent):void {
+                event.stopPropagation();
+                offset = Math.max(0, Math.min(maxScroll, offset - event.delta * 22));
+                scroller.scrollRect = new Rectangle(0, offset, 334, viewHeight);
             });
 
+            MessengerVisuals.chip(composer, 14, 462, 136, "Позвать в гости", function():void { prefill("Приходи в гости"); });
+            MessengerVisuals.chip(composer, 158, 462, 114, "На свидание", function():void { prefill("Пойдём на свидание"); });
+            MessengerVisuals.box(composer.graphics, 14, 503, 283, 48, 23, MessengerVisuals.SURFACE);
             input = new TextField();
             input.type = TextFieldType.INPUT;
-            input.x = 20;
-            input.y = 288;
-            input.width = 376;
-            input.height = 45;
-            input.background = true;
-            input.backgroundColor = TownwhisperTheme.FIELD;
-            TownwhisperTheme.formatText(input, 17, INK);
-            input.maxChars = 1000;
+            input.x = 24; input.y = 508; input.width = 262; input.height = 37;
             input.multiline = input.wordWrap = true;
+            input.maxChars = 1000;
+            TownwhisperTheme.formatText(input, 16, MessengerVisuals.INK);
+            input.text = draft;
             bindInput();
             composer.addChild(input);
-            button(composer, 243, 340, 153, "Отправить", send);
-            presentPage("hud-thread-received", focusInput);
+            var sendButton:Sprite = TownwhisperTheme.button(composer, 307, 503, 40, 48, send, true, MessengerVisuals.ACCENT);
+            sendButton.graphics.lineStyle(2.5, MessengerVisuals.INK, 1, true);
+            sendButton.graphics.moveTo(20, 33); sendButton.graphics.lineTo(20, 13);
+            sendButton.graphics.moveTo(12, 21); sendButton.graphics.lineTo(20, 13); sendButton.graphics.lineTo(28, 21);
+
+            MessengerVisuals.box(menu.graphics, 183, 56, 158, 86, 20, MessengerVisuals.PANEL);
+            MessengerVisuals.chip(menu, 192, 65, 138, "Профиль", function():void { sendThreadCommand("profile"); });
+            MessengerVisuals.chip(menu, 192, 103, 138, "Память", function():void { sendThreadCommand("memory"); });
+            composer.addChild(menu);
+            if (!keepState) MessengerVisuals.animate(composer);
+            TownwhisperPhoneScreen.present(composer, function():void {
+                if (keepFocus) focusInput();
+                if (!keepState) CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-thread-received");
+            }, true);
+        }
+
+        private static function retryPhone():void
+        {
+            if (phonePending) return;
+            phoneError = "";
+            phonePending = true;
+            sendThreadCommand("retry");
+            thread(threadFields, true);
+        }
+
+        private static function prefill(text:String):void
+        {
+            if (!input) return;
+            input.text = input.text ? input.text + "\n" + text : text + " ";
+            focusInput();
+            input.setSelection(input.length, input.length);
+        }
+
+        private static function sendThreadCommand(action:String):void
+        {
+            CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + session + "x" + action);
+        }
+
+        private static function addBubble(owner:Sprite, y:Number, text:String, outgoing:Boolean, status:String, animate:Boolean = false):Number
+        {
+            var bubble:Sprite = new Sprite();
+            var width:Number = Math.max(87, Math.min(256, text.length * 7.7 + 37));
+            bubble.x = outgoing ? 331 - width : 2;
+            bubble.y = y;
+            owner.addChild(bubble);
+            var line:TextField = MessengerVisuals.label(bubble, text, 12, 6, width - 24, 16, MessengerVisuals.INK, true);
+            var height:Number = Math.max(33, line.height + 12);
+            MessengerVisuals.box(bubble.graphics, 0, 0, width, height, 24,
+                                  outgoing ? MessengerVisuals.ACCENT : MessengerVisuals.SURFACE);
+            if (status)
+            {
+                MessengerVisuals.label(bubble, status, Math.max(6, width - 84), height + 1, 84, 11, MessengerVisuals.MUTED);
+                height += 17;
+            }
+            if (animate) MessengerVisuals.animate(bubble);
+            return y + height + 7;
+        }
+
+        private static function addCard(owner:Sprite, y:Number, value:String, choose:Boolean):Number
+        {
+            var card:Sprite = new Sprite();
+            card.x = 3; card.y = y;
+            owner.addChild(card);
+            var title:TextField = MessengerVisuals.label(card, value, 13, 9, 249, 15, MessengerVisuals.MINT, true);
+            var height:Number = title.height + (choose ? 55 : 18);
+            MessengerVisuals.box(card.graphics, 0, 0, 275, height, 20, MessengerVisuals.SURFACE);
+            if (choose) MessengerVisuals.chip(card, 13, title.height + 13, 147, "Выбрать место", function():void {
+                sendThreadCommand("dateplace");
+            });
+            return y + height + 8;
+        }
+
+        private static function typingDots(owner:Sprite, y:Number):Number
+        {
+            var item:Sprite = new Sprite();
+            item.x = 3; item.y = y;
+            owner.addChild(item);
+            MessengerVisuals.box(item.graphics, 0, 0, 60, 32, 24, MessengerVisuals.SURFACE);
+            var dots:Array = [];
+            for (var i:int = 0; i < 3; i++)
+            {
+                var dot:Shape = new Shape();
+                dot.graphics.beginFill(MessengerVisuals.MUTED);
+                dot.graphics.drawCircle(17 + 13 * i, 16, 3.5);
+                dot.graphics.endFill();
+                item.addChild(dot);
+                dots.push(dot);
+            }
+            dotsTimer = new Timer(180);
+            dotsTimer.addEventListener(TimerEvent.TIMER, function(event:TimerEvent):void {
+                for (var j:int = 0; j < dots.length; j++)
+                    dots[j].alpha = j == dotsTimer.currentCount % 3 ? 1 : .40;
+            });
+            item.addEventListener(Event.REMOVED_FROM_STAGE, function(event:Event):void {
+                if (dotsTimer) dotsTimer.stop();
+            });
+            dotsTimer.start();
+            return y + 39;
         }
 
         private static function changeStyle():void
@@ -249,7 +398,7 @@ package
             memory_panel:"Панель памяти", promises:"Исполнение обещаний", invitations:"Приглашения",
             phone_messages:"Переписка по телефону", phone_initiative:"Первое сообщение от сима",
             contextual_autonomy:"Контекстная автономия", autonomy_limit:"Запросов за час",
-            reply_language:"Язык ответов", replace_stock_communication:"Заменить штатную связь", ordinary_socials:"Реплики штатных действий"
+            reply_language:"Язык ответов", messenger_replaces_stock:"Заменить штатную связь", ordinary_socials:"Реплики штатных действий"
         };
 
         private static function confirmation(fields:Array):void
@@ -446,6 +595,7 @@ package
         private static function closeComposer():void
         {
             if (!composer) return;
+            if (dotsTimer) { dotsTimer.stop(); dotsTimer = null; }
             if (input)
             {
                 onBlur();
@@ -469,7 +619,17 @@ package
 
         private static function send():void
         {
-            if (!input || input.text.replace(/\s/g, "").length == 0) return;
+            if (!input) return;
+            if (threadMode && (phonePending || input.text.replace(/\s/g, "").length == 0))
+            {
+                if (!phonePending)
+                {
+                    phoneError = "Введите сообщение [SMS-04]";
+                    thread(threadFields, true);
+                }
+                return;
+            }
+            if (input.text.replace(/\s/g, "").length == 0) return;
             var text:String = input.text;
             if (text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, ".").length > 500)
             {
@@ -481,7 +641,16 @@ package
             var phone:Boolean = threadMode;
             var command:String = phone ? "townwhisper.phone_compose" : "townwhisper.compose";
             var count:int = 0;
-            if (phone) input.text = "";
+            if (phone)
+            {
+                pendingText = text;
+                animatePending = true;
+                pendingStatus = "Отправлено";
+                phoneError = "";
+                phonePending = true;
+                input.text = "";
+                thread(threadFields, true);
+            }
             else closeComposer();
             for (var i:int = 0; i < text.length; i += 24)
             {

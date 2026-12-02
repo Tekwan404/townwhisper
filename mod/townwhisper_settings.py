@@ -10,7 +10,7 @@ from townwhisper_native_speech import show_game_options
 
 
 DEFAULTS = {
-    "replace_stock_communication": False, "bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False,
+    "messenger_replaces_stock": True, "bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False,
     "story_notes": False, "memory_panel": False, "promises": False, "invitations": False, "contextual_autonomy": False,
     "ordinary_socials": False, "phone_messages": False, "phone_initiative": False, "autonomy_limit": 3, "reply_language": "auto",
 }
@@ -83,13 +83,6 @@ def set_game_option(session: str = "", key: str = "", value: str = "", _connecti
         parsed = {"0": False, "1": True}.get(value) if type(DEFAULTS.get(key)) is bool else None
     if save_setting(key, parsed):
         log("SETTING_OK", "Настройка сохранена", key)
-        if key == "replace_stock_communication" and parsed:
-            from phase0_dialogue import show_native_notice
-            from townwhisper_phone import stock_replacement_ready
-            if not stock_replacement_ready(actor):
-                log("STOCK_FALLBACK", "Штатная связь пока доступна [TEL-07]")
-                show_native_notice(actor, actor, "Townwhisper",
-                                   "Штатная связь доступна. Подключите модель и откройте «Сообщения» [TEL-07].")
     else:
         from phase0_dialogue import show_native_notice
         log("SETTING_ERROR", "Настройка не сохранена")

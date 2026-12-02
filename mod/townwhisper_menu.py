@@ -126,11 +126,9 @@ def filter_stock_menu(original):
     def choices(sim, *args, **kwargs):
         from townwhisper_settings import get_setting
         from townwhisper_native_speech import phone_ready
-        from townwhisper_phone import stock_replacement_ready
         active = services.active_sim_info()
         replace = (active is not None and active.household is sim.sim_info.household
-                   and phone_ready() and get_setting("replace_stock_communication")
-                   and stock_replacement_ready(active))
+                   and phone_ready() and get_setting("messenger_replaces_stock"))
         for aop in original(sim, *args, **kwargs):
             if not replace or aop.affordance.guid64 not in _STOCK_PHONE:
                 yield aop

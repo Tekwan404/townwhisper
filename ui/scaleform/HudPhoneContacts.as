@@ -20,7 +20,7 @@ package
             {
                 frames = new HudFrames(PREFIX, finish, clear);
                 listen("GameStateChanged", clear);
-                listen("SimActivated", clear);
+                listen("SimActivated", onSimActivated);
                 listen("UiPhoneRing", clear);
             }
             viewport = stage;
@@ -34,18 +34,36 @@ package
 
         private static function finish(fields:Array):void
         {
-            if ((fields[0] != "contacts" && fields[0] != "inbox") || !/^c[0-9a-f]{32}$/.test(fields[1]) || fields.length < 4 ||
-                fields.length > 28 || (fields.length - 4) % 4 != 0)
-                throw new Error("Invalid contacts");
+            if (fields[0] == "messenger_badge" && fields.length == 2)
+            {
+                TownwhisperPhoneScreen.updateBadge(int(fields[1]));
+                return;
+            }
+            if ((fields[0] != "messenger_list" && fields[0] != "messenger_grid") ||
+                fields.length < 6 || fields.length > 42 || (fields.length - 6) % 6 != 0 ||
+                !/^c[0-9a-f]{32}$/.test(fields[1])) throw new Error("Invalid contacts");
             var contacts:Array = [];
-            for (var i:int = 4; i < fields.length; i += 4)
-                contacts.push({id:fields[i], name:fields[i+1], friendship:fields[i+2], romance:fields[i+3]});
+            for (var i:int = 6; i < fields.length; i += 6)
+                contacts.push({key:fields[i], sim:fields[i+1], name:fields[i+2], preview:fields[i+3],
+                               stamp:fields[i+4], unread:fields[i+5] == "1"});
+            var refocus:Boolean = phone && phone.session == fields[1] && phone.searching;
+            if (refocus && phone.query != fields[4]) return;
             clear();
-            phone = new PhoneContacts({session:fields[1], page:int(fields[2]), pages:int(fields[3]), contacts:contacts, inbox:fields[0] == "inbox"}, clear);
+            phone = new PhoneContacts({session:fields[1], page:int(fields[2]), pages:int(fields[3]),
+                                       query:fields[4], error:fields[5], contacts:contacts,
+                                       inbox:fields[0] == "messenger_list"}, clear);
             viewport.addEventListener(KeyboardEvent.KEY_DOWN, onKey);
             TownwhisperPhoneScreen.present(phone, function():void {
-                CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-phone-received");
-            });
+                if (refocus && phone) phone.focusSearch();
+                CommunicationManager.PostServerCommand("townwhisper.speech_status",
+                    fields[0] == "messenger_list" ? "hud-inbox-received" : "hud-contact-grid-received");
+            }, true);
+        }
+
+        private static function onSimActivated(ignored:Object = null):void
+        {
+            clear();
+            TownwhisperPhoneScreen.updateBadge(0);
         }
 
         private static function onKey(event:KeyboardEvent):void

@@ -43,7 +43,10 @@ package
         private static var mounted:TownwhisperPhoneScreen;
         private static var pendingPage:Sprite;
         private static var pendingShown:Function;
+        private static var pendingMessenger:Boolean;
+        private static var unreadCount:int;
         private var activePage:Sprite;
+        private var expanded:Boolean;
         private var categories:Array;
 
         public static function isOpen():Boolean
@@ -69,17 +72,18 @@ package
             else CommunicationManager.PostServerCommand("townwhisper.phone_toggle");
         }
 
-        public static function present(content:Sprite, shown:Function):void
+        public static function present(content:Sprite, shown:Function, messenger:Boolean = false):void
         {
             if (isOpen())
             {
-                mounted.showPage(content);
+                mounted.showPage(content, messenger);
                 shown();
             }
             else
             {
                 pendingPage = content;
                 pendingShown = shown;
+                pendingMessenger = messenger;
                 CommunicationManager.PostServerCommand("interactions.phone_choices");
             }
         }
@@ -94,18 +98,30 @@ package
             if (mounted && mounted.activePage == content)
             {
                 mounted.activePage = null;
+                mounted.expanded = false;
+                mounted.fitViewport();
                 mounted.draw();
             }
         }
 
-        private function showPage(content:Sprite):void
+        public static function updateBadge(count:int):void
+        {
+            unreadCount = Math.max(0, count);
+            if (isOpen() && !mounted.activePage) mounted.draw();
+        }
+
+        private function showPage(content:Sprite, messenger:Boolean):void
         {
             removeChildren();
             activePage = content;
-            content.scaleX = content.scaleY = Math.min(WIDTH / content.width, HEIGHT / content.height);
-            content.x = (WIDTH - content.width) / 2;
-            content.y = HEIGHT - content.height;
+            expanded = messenger;
+            var frameWidth:Number = expanded ? MessengerVisuals.WIDTH : WIDTH;
+            var frameHeight:Number = expanded ? MessengerVisuals.HEIGHT : HEIGHT;
+            content.scaleX = content.scaleY = Math.min(frameWidth / content.width, frameHeight / content.height);
+            content.x = (frameWidth - content.width) / 2;
+            content.y = frameHeight - content.height;
             addChild(content);
+            fitViewport();
         }
 
         private var tools:Array;
@@ -145,12 +161,13 @@ package
             mounted = surface;
             if (pendingPage)
             {
-                surface.showPage(pendingPage);
+                surface.showPage(pendingPage, pendingMessenger);
                 pendingPage = null;
                 var shown:Function = pendingShown;
                 pendingShown = null;
                 shown();
             }
+            if (!surface.activePage) CommunicationManager.PostServerCommand("townwhisper.phone_home", "badge");
             return surface;
         }
 
@@ -177,13 +194,15 @@ package
 
             var right:Number = stage.stageWidth - SCREEN_MARGIN;
             var bottom:Number = stage.stageHeight - HUD_MARGIN;
-            var fit:Number = Math.min(1, stage.stageWidth * .22 / (WIDTH * horizontalScale),
-                                     stage.stageHeight * .30 / (HEIGHT * verticalScale),
-                                     (bottom - SCREEN_MARGIN) / (HEIGHT * verticalScale));
+            var frameWidth:Number = expanded ? MessengerVisuals.WIDTH : WIDTH;
+            var frameHeight:Number = expanded ? MessengerVisuals.HEIGHT : HEIGHT;
+            var fit:Number = Math.min(1, stage.stageWidth * (expanded ? .30 : .22) / (frameWidth * horizontalScale),
+                                     stage.stageHeight * (expanded ? .55 : .30) / (frameHeight * verticalScale),
+                                     (bottom - SCREEN_MARGIN) / (frameHeight * verticalScale));
             if (fit <= 0) return;
             scaleX = scaleY = fit;
-            var widthInStage:Number = WIDTH * fit * horizontalScale;
-            var heightInStage:Number = HEIGHT * fit * verticalScale;
+            var widthInStage:Number = frameWidth * fit * horizontalScale;
+            var heightInStage:Number = frameHeight * fit * verticalScale;
             var left:Number = right - widthInStage;
             var top:Number = bottom - heightInStage;
             var placement:Point = parent.globalToLocal(new Point(left, top));
@@ -197,6 +216,7 @@ package
             if (mounted == this) mounted = null;
             var content:Sprite = activePage;
             activePage = null;
+            expanded = false;
             if (content && content.parent == this) removeChild(content);
             if (layoutStage)
             {
@@ -266,9 +286,6 @@ package
 
         private function drawHome():void
         {
-            actionChip(20, 102, 91, "Сообщения", function():void { CommunicationManager.PostServerCommand("townwhisper.phone_home", "inbox"); });
-            pill(20, 407, 80, 27, "Контакты", function():void { CommunicationManager.PostServerCommand("townwhisper.phone_home", "contacts"); });
-            actionChip(117, 102, 102, "Настройки", function():void { CommunicationManager.PostServerCommand("townwhisper.phone_home", "settings"); });
             pill(225, 102, 40, 31, quiet ? "ТИХО" : "ЗВУК", toggleSilence);
             pill(269, 102, 39, 31, "ЦВЕТ", changeTheme);
             pill(106, 407, 143, 27, "Состояние", function():void {
@@ -284,10 +301,30 @@ package
         private function addApp(category:InteractionCategory, index:int):void
         {
             var slot:int = index % 6;
+            var title:String = category ? String(category.displayText) : "Действия";
+            var isMessenger:Boolean = category != null && (/^(общение|социальное|social|communication|chat)$/i.test(title) ||
+                String(Object(category).CategoryInfo.key) == "105919");
             var tile:Sprite = widget(20 + (slot % 3) * 98, 151 + int(slot / 3) * 117, 91, 107,
                                      TILE_COLORS[index % TILE_COLORS.length],
-                                     function():void { openSection(category); });
-            var title:String = category ? String(category.displayText) : "Действия";
+                                     function():void {
+                                         if (isMessenger) CommunicationManager.PostServerCommand("townwhisper.phone_home", "inbox");
+                                         else openSection(category);
+                                     });
+            if (isMessenger)
+            {
+                var art:Shape = new Shape();
+                art.y = 5;
+                MessengerVisuals.dialogueIcon(art.graphics);
+                tile.addChild(art);
+                label(tile, "Сообщения", 7, 68, 1.0, INK);
+                if (unreadCount)
+                {
+                    capsule(tile.graphics, 62, 5, 25, 20, MessengerVisuals.ACCENT);
+                    var badge:String = unreadCount > 99 ? "99+" : String(unreadCount);
+                    label(tile, badge, 66, 12, 1.0, INK);
+                }
+                return;
+            }
             var icon:Bitmap = PhoneIconAtlas.forCategory(title, category == null);
             icon.width = icon.height = 53;
             icon.x = 19;

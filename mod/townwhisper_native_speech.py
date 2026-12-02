@@ -43,7 +43,8 @@ def widget_status(state: str = "", _connection=None):
     elif state not in ("received", "rejected", "phone-received", "hud-phone-received",
                        "hud-composer-received", "hud-options-received", "hud-profile-received", "hud-thread-received", "hud-speech-queued",
                        "hud-speech-bound", "hud-wire-rejected", "hud-status-received", "hud-memory-received", "hud-confirm-received",
-                       "hud-input-locked", "hud-input-released"):
+                       "hud-input-locked", "hud-input-released", "hud-inbox-received",
+                       "hud-contact-grid-received", "hud-portrait-unavailable"):
         return
     _trace(state)
     messages = {
@@ -57,6 +58,9 @@ def widget_status(state: str = "", _connection=None):
         "hud-memory-received": "Телефон показал память пары",
         "hud-input-locked": "Клавиши захвачены полем ввода",
         "hud-input-released": "Клавиши возвращены игре",
+        "hud-inbox-received": "Показан список диалогов",
+        "hud-contact-grid-received": "Показана сетка контактов",
+        "hud-portrait-unavailable": "Ресурс портрета недоступен",
         "hud-speech-bound": "Облачко привязано к симу",
         "hud-wire-rejected": "Интерфейс отклонил сообщение",
     }
