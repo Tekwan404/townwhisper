@@ -8,6 +8,7 @@ from distributor.system import Distributor
 from zone import Zone
 
 from townwhisper_branch import local_data_path
+from townwhisper_diagnostics import log
 from townwhisper_speech_wire import EMOTIONS, HUD_DIALOGUE_PREFIX, HUD_PHONE_PREFIX, PREFIX, encode_frame, encode_hud
 
 
@@ -41,9 +42,23 @@ def widget_status(state: str = "", _connection=None):
         _ready.discard(PREFIX)
     elif state not in ("received", "rejected", "phone-received", "hud-phone-received",
                        "hud-composer-received", "hud-options-received", "hud-profile-received", "hud-thread-received", "hud-speech-queued",
-                       "hud-speech-bound", "hud-wire-rejected"):
+                       "hud-speech-bound", "hud-wire-rejected", "hud-status-received", "hud-memory-received", "hud-confirm-received"):
         return
     _trace(state)
+    messages = {
+        "hud-dialogue-ready": "Интерфейс разговора подключён",
+        "hud-phone-ready": "Интерфейс телефона подключён",
+        "hud-phone-received": "Телефон показал контакты",
+        "hud-options-received": "Телефон показал настройки",
+        "hud-profile-received": "Телефон показал профиль",
+        "hud-thread-received": "Телефон показал переписку",
+        "hud-status-received": "Телефон показал состояние",
+        "hud-memory-received": "Телефон показал память пары",
+        "hud-speech-bound": "Облачко привязано к симу",
+        "hud-wire-rejected": "Интерфейс отклонил сообщение",
+    }
+    if state in messages:
+        log(state.upper().replace("-", "_"), messages[state])
     if _awaiting is not None and state in (_awaiting[1], "hud-wire-rejected"):
         finish_ack(state == _awaiting[1])
 
@@ -67,10 +82,10 @@ def show_hub_status(owner, tab, state, is_current):
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX)
 
 
-def show_game_composer(owner, session, speaker, is_current, fallback=None, invitation_kind=None):
+def show_game_composer(owner, session, speaker, is_current, fallback=None, invitation_kind=None, default_style="normal"):
     fields = [session, speaker[:80]]
-    if invitation_kind:
-        fields.append(invitation_kind)
+    if invitation_kind or default_style != "normal":
+        fields.extend((invitation_kind or "", default_style))
     frame = encode_hud(HUD_DIALOGUE_PREFIX, "compose", *fields)
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-composer-received", fallback)
 
@@ -78,8 +93,7 @@ def show_game_composer(owner, session, speaker, is_current, fallback=None, invit
 def show_game_options(owner, session, settings, is_current, fallback=None):
     fields = [session]
     for key, value in settings.items():
-        if key != "ordinary_socials":
-            fields.extend((key, int(value) if type(value) is bool else value))
+        fields.extend((key, int(value) if type(value) is bool else value))
     frame = encode_hud(HUD_DIALOGUE_PREFIX, "settings", *fields)
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-options-received", fallback)
 
@@ -87,6 +101,16 @@ def show_game_options(owner, session, settings, is_current, fallback=None):
 def show_game_profile(owner, name, summary, is_current, fallback):
     frame = encode_hud(HUD_DIALOGUE_PREFIX, "profile", name[:80], summary[:600])
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-profile-received", fallback)
+
+
+def show_game_confirmation(owner, key, title, recipient, is_current, fallback):
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "confirm_erase", key, title, recipient[:80])
+    return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-confirm-received", fallback)
+
+
+def show_game_memory(owner, title, summary, is_current, fallback):
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "memory", title[:80], summary[:820])
+    return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-memory-received", fallback)
 
 
 def send_widget_frame(owner, frame, is_current, prefix=PREFIX, ack=None, fallback=None):

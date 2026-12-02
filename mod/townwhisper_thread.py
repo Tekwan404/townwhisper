@@ -8,7 +8,8 @@ from uuid import uuid4
 from phase0_context import collect_context
 from phase0_wire import exchange, normalize_prompt
 from townwhisper_branch import current_branch
-from townwhisper_forms import service_request, text_form
+from townwhisper_diagnostics import log
+from townwhisper_forms import service_request
 from townwhisper_native_speech import send_widget_frame, show_hub_status
 from townwhisper_settings import current, get_setting
 from townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, encode_hud
@@ -43,7 +44,8 @@ class PhoneSession:
         if self.from_hub:
             show_hub_status(self.actor, "messages", "idle" if result else "error", self.visible)
         if not result:
-            show_reply(self.actor, "Переписка · Townwhisper", "Сервис переписки недоступен.")
+            log("THREAD_ERROR", "Нет связи с сервисом переписки")
+            show_reply(self.actor, "Переписка · Townwhisper", "Нет связи с сервисом переписки [NET-01].")
             return
         self.messages = result["messages"]
         self.page_ends = []
@@ -72,11 +74,8 @@ class PhoneSession:
         self.older_end = start if start < end else 0
 
         def fallback():
-            lines = [("Вы" if row["outgoing"] else title) + ": " + row["body"] for row in self.messages[max(0, end - 4):end]]
-            text_form(self.actor, "Переписка · " + title, "\n\n".join(lines) or "Напишите первое сообщение.",
-                      (("message", 500, "Сообщение"),),
-                      lambda values: self.send(values["message"]), button="Отправить", portrait=self.recipient,
-                      on_cancel=self.close)
+            from phase0_dialogue import show_native_notice
+            show_native_notice(self.actor, self.recipient, "Переписка Townwhisper", "Переписка не загрузилась [UI-01].")
 
         if start == end and end > 0:
             fallback()
@@ -115,6 +114,8 @@ class PhoneSession:
                 _inflight.pop(key, None)
         if not self.current() or (not incoming and not self.visible()) or self.request_key in _inflight:
             return False
+        if not incoming:
+            log("SMS_ACCEPT", "СМС принято")
         try:
             prompt = normalize_prompt(prompt)
             profile = collect_context(self.actor, self.recipient, RelationshipTrack.FRIENDSHIP_TRACK,
@@ -199,7 +200,7 @@ def start_incoming(actor, recipient, text):
     a, b = actor.get_sim_instance(), recipient.get_sim_instance()
     if a is None or b is None or not within_talking_distance(a, b):
         return False
-    session = make_session(actor, recipient)
+    session = make_session(actor, recipient, from_hub=True)
     return bool(session and session.send(text, incoming=True))
 
 
@@ -213,6 +214,14 @@ def phone_compose(session: str = "", action: str = "", chunk: str = "", _connect
             actor = services.active_sim_info()
             if actor is not None:
                 show_native_notice(actor, actor, "Переписка · Townwhisper", "Переписка закрыта. Откройте контакт заново.")
+        return
+    if action in ("profile", "memory"):
+        from townwhisper_profile import open_profile
+        from townwhisper_memory_ui import open_memory_panel
+        if action == "profile":
+            open_profile(thread.actor, thread.recipient)
+        else:
+            open_memory_panel(thread.actor, thread.recipient, from_hub=True)
         return
     if action == "cancel":
         thread.close()

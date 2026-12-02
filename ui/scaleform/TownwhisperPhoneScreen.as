@@ -37,7 +37,51 @@ package
         private static const PALETTES:Array = [[0x273953, TownwhisperTheme.SURFACE, TownwhisperTheme.PANEL], [0x493C61, 0x544364, 0x242337]];
         private static const TILE_COLORS:Array = [0x3B635E, 0x535481, 0x82584F, 0x43647D, 0x6E554C, 0x69577F];
         private static var theme:int = 0;
+        private static var mounted:TownwhisperPhoneScreen;
+        private static var pendingPage:Sprite;
+        private static var pendingShown:Function;
+        private var activePage:Sprite;
         private var categories:Array;
+
+        public static function present(content:Sprite, shown:Function):void
+        {
+            if (mounted && mounted.stage && mounted.parent && mounted.parent.visible)
+            {
+                mounted.showPage(content);
+                shown();
+            }
+            else
+            {
+                pendingPage = content;
+                pendingShown = shown;
+                CommunicationManager.PostServerCommand("interactions.phone_choices");
+            }
+        }
+
+        public static function discard(content:Sprite):void
+        {
+            if (pendingPage == content)
+            {
+                pendingPage = null;
+                pendingShown = null;
+            }
+            if (mounted && mounted.activePage == content)
+            {
+                mounted.activePage = null;
+                mounted.draw();
+            }
+        }
+
+        private function showPage(content:Sprite):void
+        {
+            removeChildren();
+            activePage = content;
+            content.scaleX = content.scaleY = Math.min(WIDTH / content.width, HEIGHT / content.height);
+            content.x = (WIDTH - content.width) / 2;
+            content.y = HEIGHT - content.height;
+            addChild(content);
+        }
+
         private var tools:Array;
         private var selectAction:Function;
         private var closePhone:Function;
@@ -63,22 +107,39 @@ package
                 surface.stockBounds = stockBackground.getBounds(container);
                 if (current && current.parent == container) container.removeChild(current);
                 container.addChild(surface);
-                surface.layoutStage = surface.stage;
-                surface.fitViewport();
-                if (surface.layoutStage) surface.layoutStage.addEventListener(Event.RESIZE, surface.fitViewport);
+                surface.addEventListener(Event.ADDED_TO_STAGE, surface.bindViewport);
                 surface.addEventListener(Event.REMOVED_FROM_STAGE, surface.onDetach);
-                surface.opening = new Timer(230, 1);
-                surface.opening.addEventListener(TimerEvent.TIMER_COMPLETE, surface.fitViewport);
-                surface.opening.start();
                 panel.mcBg.visible = false;
                 stockBackground.visible = false;
             }
+            surface.bindViewport();
             surface.selectAction = select;
             surface.closePhone = close;
             surface.quiet = Boolean(CommunicationManager.CallGameService("GetPhoneSilence"));
             surface.selectedAffordance = selected;
             surface.SetData(categories, tools, screenType == 1 ? categoryIndex : -1);
+            mounted = surface;
+            if (pendingPage)
+            {
+                surface.showPage(pendingPage);
+                pendingPage = null;
+                var shown:Function = pendingShown;
+                pendingShown = null;
+                shown();
+            }
             return surface;
+        }
+
+        private function bindViewport(event:Event = null):void
+        {
+            if (!stage) return;
+            fitViewport();
+            if (layoutStage == stage) return;
+            layoutStage = stage;
+            layoutStage.addEventListener(Event.RESIZE, fitViewport);
+            opening = new Timer(230, 1);
+            opening.addEventListener(TimerEvent.TIMER_COMPLETE, fitViewport);
+            opening.start();
         }
 
         private function fitViewport(event:Event = null):void
@@ -92,8 +153,7 @@ package
 
             var right:Number = stage.stageWidth - SCREEN_MARGIN;
             var bottom:Number = stage.stageHeight - HUD_MARGIN;
-            var stockScale:Number = stockBounds.height > 100 ? Math.min(1, stockBounds.height / HEIGHT) : 1;
-            var fit:Number = Math.min(stockScale, (right - SCREEN_MARGIN) / (WIDTH * horizontalScale),
+            var fit:Number = Math.min(1, (right - SCREEN_MARGIN) / (WIDTH * horizontalScale),
                                      (bottom - SCREEN_MARGIN) / (HEIGHT * verticalScale));
             if (fit <= 0) return;
             scaleX = scaleY = fit;
@@ -109,6 +169,11 @@ package
 
         private function onDetach(event:Event):void
         {
+            if (event.target != this) return;
+            if (mounted == this) mounted = null;
+            var content:Sprite = activePage;
+            activePage = null;
+            if (content && content.parent == this) removeChild(content);
             if (layoutStage)
             {
                 layoutStage.removeEventListener(Event.RESIZE, fitViewport);
@@ -149,6 +214,7 @@ package
 
         private function draw():void
         {
+            if (activePage && activePage.parent == this) return;
             if (numChildren) removeChildren();
             var frame:Shape = new Shape();
             addChild(frame);
@@ -180,11 +246,14 @@ package
             var contacts:Object = findAction(entries, CONTACTS_ID, CONTACTS_HEX);
             var settings:Object = findAction(entries, SETTINGS_ID, SETTINGS_HEX);
             if (contacts && !contacts.bDisabled)
-                actionChip(20, 102, 91, "Контакты", function():void { selectAction(contacts); });
+                actionChip(20, 102, 91, "Контакты", function():void { CommunicationManager.PostServerCommand("townwhisper.phone_home", "contacts"); });
             if (settings && !settings.bDisabled)
-                actionChip(117, 102, 102, "Настройки", function():void { selectAction(settings); });
+                actionChip(117, 102, 102, "Настройки", function():void { CommunicationManager.PostServerCommand("townwhisper.phone_home", "settings"); });
             pill(225, 102, 40, 31, quiet ? "ТИХО" : "ЗВУК", toggleSilence);
             pill(269, 102, 39, 31, "ЦВЕТ", changeTheme);
+            pill(91, 407, 146, 27, "Состояние", function():void {
+                CommunicationManager.PostServerCommand("townwhisper.status");
+            });
             var apps:Array = categories.slice();
             if (tools.length) apps.push(null);
             drawPager(apps.length);
@@ -243,7 +312,7 @@ package
             var pages:int = Math.max(1, Math.ceil(total / 6));
             if (page > 0) pill(20, 407, 39, 27, "<", function():void { page--; draw(); });
             if (page + 1 < pages) pill(269, 407, 39, 27, ">", function():void { page++; draw(); });
-            if (pages > 1)
+            if (pages > 1 && screens.length)
             {
                 var count:String = (page + 1) + " / " + pages;
                 label(this, count, 164 - 4.2 * count.length, 414, 1.4, MUTED);

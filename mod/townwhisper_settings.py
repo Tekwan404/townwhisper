@@ -5,6 +5,7 @@ import services
 import sims4.commands
 
 from townwhisper_branch import local_data_path
+from townwhisper_diagnostics import log
 from townwhisper_native_speech import show_game_options
 
 
@@ -80,9 +81,12 @@ def set_game_option(session: str = "", key: str = "", value: str = "", _connecti
         parsed = int(value)
     else:
         parsed = {"0": False, "1": True}.get(value) if type(DEFAULTS.get(key)) is bool else None
-    if not save_setting(key, parsed):
+    if save_setting(key, parsed):
+        log("SETTING_OK", "Настройка сохранена", key)
+    else:
         from phase0_dialogue import show_native_notice
-        show_native_notice(actor, actor, "Настройки Townwhisper", "Не удалось сохранить настройку. Откройте настройки заново.")
+        log("SETTING_ERROR", "Настройка не сохранена")
+        show_native_notice(actor, actor, "Townwhisper", "Не удалось сохранить настройку [CFG-01].")
 
 
 def show_options(actor):

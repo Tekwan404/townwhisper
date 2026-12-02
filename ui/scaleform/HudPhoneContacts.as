@@ -1,7 +1,6 @@
 package
 {
     import flash.display.Stage;
-    import flash.events.Event;
     import flash.events.KeyboardEvent;
     import flash.ui.Keyboard;
     import olympus.io.CommunicationManager;
@@ -43,20 +42,10 @@ package
                 contacts.push({id:fields[i], name:fields[i+1], friendship:fields[i+2], romance:fields[i+3]});
             clear();
             phone = new PhoneContacts({session:fields[1], page:int(fields[2]), pages:int(fields[3]), contacts:contacts}, clear);
-            viewport.addChild(phone);
-            viewport.addEventListener(Event.RESIZE, positionPhone);
             viewport.addEventListener(KeyboardEvent.KEY_DOWN, onKey);
-            positionPhone();
-            CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-phone-received");
-        }
-
-        private static function positionPhone(event:Event = null):void
-        {
-            var scale:Number = Math.min(1, (viewport.stageHeight - 80) / PhoneContacts.HEIGHT,
-                                        (viewport.stageWidth - 36) / PhoneContacts.WIDTH);
-            phone.scaleX = phone.scaleY = Math.max(.25, scale);
-            phone.x = 18;
-            phone.y = viewport.stageHeight - phone.height - 66;
+            TownwhisperPhoneScreen.present(phone, function():void {
+                CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-phone-received");
+            });
         }
 
         private static function onKey(event:KeyboardEvent):void
@@ -67,9 +56,8 @@ package
         private static function clear(ignored:Object = null):void
         {
             if (!phone) return;
-            viewport.removeEventListener(Event.RESIZE, positionPhone);
             viewport.removeEventListener(KeyboardEvent.KEY_DOWN, onKey);
-            if (phone.parent) phone.parent.removeChild(phone);
+            TownwhisperPhoneScreen.discard(phone);
             phone = null;
         }
     }

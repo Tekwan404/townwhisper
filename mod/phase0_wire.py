@@ -34,6 +34,15 @@ def post_json(path, payload, token, port=8765, max_response=8192):
     return json.loads(body)
 
 
+def get_health():
+    request = Request("http://127.0.0.1:8765/health")
+    with build_opener(ProxyHandler({}), RejectRedirects()).open(request, timeout=3) as response:
+        result = json.loads(response.read(1024))
+    if not isinstance(result, dict) or result.get("status") != "ok":
+        raise ValueError("Invalid health response")
+    return result
+
+
 def exchange(payload, token, port=8765):
     return validate_reply(post_json("/v1/dialogue/turn", payload, token, port), payload)
 

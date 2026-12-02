@@ -3,9 +3,9 @@ from uuid import uuid4
 import services
 import sims4.commands
 from relationships.relationship_track import RelationshipTrack
-from ui.ui_dialog_picker import SimPickerRow, UiSimPicker
 
-from phase0_dialogue import localized, show_reply, sim_name
+from phase0_dialogue import sim_name
+from townwhisper_diagnostics import log
 from townwhisper_contacts import describe_relationship, read_contacts
 from townwhisper_native_speech import send_widget_frame
 from townwhisper_speech_wire import CONTACTS_PER_PAGE, HUD_PHONE_PREFIX, PREFIX, encode_contacts
@@ -62,6 +62,7 @@ def phone_select(token: str = "", contact_id: str = "", action: str = "message",
     start = session.page * CONTACTS_PER_PAGE
     for sim_id, _, friendship, romance in session.contacts[start:start + CONTACTS_PER_PAGE]:
         if str(sim_id) == contact_id:
+            log("CONTACT_SELECT", "Контакт выбран", action)
             _phone = None
             recipient = services.sim_info_manager().get(sim_id)
             if recipient is None:
@@ -91,39 +92,24 @@ def open_contacts(actor):
     if _phone.show(0):
         return True
     _phone = None
-    if not contacts:
-        show_reply(actor, "Townwhisper · Контакты", "Здесь появятся знакомые активного сима.")
-        return True
+    from phase0_dialogue import show_native_notice
+    show_native_notice(actor, actor, "Townwhisper", "Контакты не открылись. Перезапустите игру с новым HUD [UI-01].")
+    return False
 
-    descriptions = {}
-    picker = UiSimPicker.TunableFactory().default(
-        actor,
-        title=localized("Townwhisper · Контакты"),
-        text=localized("Кому написать?"),
-        text_ok=localized("Написать"),
-        text_cancel=localized("Закрыть"),
-        should_show_names=True,
-    )
-    for sim, friendship, romance in contacts:
-        description = describe_relationship(friendship, romance)
-        descriptions[sim.sim_id] = description
-        picker.add_row(SimPickerRow(
-            sim.sim_id, name=localized(sim_name(sim))(), row_description=localized(description)(), tag=sim.sim_id
-        ))
 
-    def on_select(dialog):
-        if not dialog.accepted or services.current_zone() is not zone:
-            return
-        selected = dialog.get_result_tags()
-        if not selected or selected[0] not in descriptions:
-            return
-        sim_id = selected[0]
-        recipient = services.sim_info_manager().get(sim_id)
-        if recipient is not None:
-            open_contact(actor, recipient, descriptions[sim_id])
+@sims4.commands.Command("townwhisper.phone_home", command_type=sims4.commands.CommandType.Live)
+def phone_home(page: str = "", _connection=None):
+    from townwhisper_settings import show_options
 
-    picker.show_dialog(on_response=on_select)
-    return True
+    if page.startswith("erase-"):
+        from townwhisper_profile import confirm_erase
+        confirm_erase(page[6:])
+        return
+    actor = services.active_sim_info()
+    if actor is None or page not in ("contacts", "settings"):
+        return
+    log("PHONE_OPEN", "Открыт раздел телефона", page)
+    (open_contacts if page == "contacts" else show_options)(actor)
 
 
 def open_contact(actor, recipient, description):

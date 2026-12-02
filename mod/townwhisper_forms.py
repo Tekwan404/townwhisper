@@ -56,10 +56,14 @@ def confirm(actor, title, body, button, on_confirm, on_cancel=None):
 
 def service_request(actor, path, payload, token, is_current, callback, timeout=10, transport=None, on_error=None):
     from phase0_dialogue import request_async
+    from townwhisper_diagnostics import log
     from phase0_wire import post_json
 
     if not is_current():
         return
+    endpoint = path or "/v1/dialogue/turn"
+    if endpoint != "/v1/promises/due":
+        log("HTTP_SEND", "Запрос отправлен", endpoint)
     pending = request_async(transport or (lambda data, auth: post_json(path, data, auth, max_response=24576)),
                             payload, token)
     deadline = time.monotonic() + timeout
@@ -75,6 +79,11 @@ def service_request(actor, path, payload, token, is_current, callback, timeout=1
                 return
             result = None
         alarms.cancel_alarm(alarm)
+        if endpoint != "/v1/promises/due" or isinstance(result, dict) and result.get("promise"):
+            if isinstance(result, dict):
+                log("HTTP_OK", "Получен ответ сервера", endpoint)
+            else:
+                log("HTTP_ERROR", "Сервис недоступен или истекло ожидание", endpoint + " " + str(result))
         if not isinstance(result, dict) and on_error is not None:
             on_error(result)
         else:

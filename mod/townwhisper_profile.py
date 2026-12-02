@@ -15,55 +15,63 @@ from phase0_dialogue import CHAT_TIMEOUT_SECONDS, localized, read_local_token, r
 from phase0_wire import exchange_memory, post_json
 from townwhisper_branch import current_branch
 from townwhisper_contacts import describe_relationship
+from townwhisper_diagnostics import log
+
+
+_pending_erase = None
 
 
 def erase_memory(actor, recipient, mode):
-    from ui.ui_dialog import UiDialogOkCancel
+    from uuid import uuid4
 
-    zone = services.current_zone()
-    branch = current_branch(services)
-    token = read_local_token()
+    from phase0_dialogue import show_native_notice
+    from townwhisper_native_speech import show_game_confirmation
+
+    global _pending_erase
+    zone, branch, token = services.current_zone(), current_branch(services), read_local_token()
     if branch is None or not valid_token(token):
-        show_reply(actor, "Память · Townwhisper", "Для удаления нужна сохранённая игра и локальный сервис.")
+        show_native_notice(actor, recipient, "Память Townwhisper", "Нужна сохранённая игра и локальный сервис [MEM-02].")
         return False
-    title = "Отменить последний обмен" if mode == "last" else "Сбросить память пары"
-    dialog = UiDialogOkCancel.TunableFactory().default(
-        actor, title=localized(title), text=localized("Удалить историю для этой пары в текущей ветке?"),
-        text_ok=localized("Удалить"), text_cancel=localized("Отмена"),
-    )
 
-    def is_current():
+    def valid():
         active = services.active_sim_info()
         return services.current_zone() is zone and active is actor and current_branch(services) == branch
 
-    def on_confirm(response):
-        if not response.accepted or not is_current():
-            return
-        pending = request_async(lambda payload, auth: post_json("/v1/memory/erase", payload, auth), {
-            "branch_id": branch, "actor_sim_id": str(actor.sim_id), "sim_id": str(recipient.sim_id), "mode": mode,
-        }, token)
-        deadline = time.monotonic() + 10
-
-        def finish(alarm):
-            if not is_current():
-                alarms.cancel_alarm(alarm)
-                return
-            try:
-                result = pending.get_nowait()
-            except queue.Empty:
-                if time.monotonic() < deadline:
-                    return
-                result = None
-            alarms.cancel_alarm(alarm)
-            message = "Не удалось удалить записи." if not isinstance(result, dict) else (
-                "Удалено записей: {}.".format(result.get("erased", 0))
-            )
-            show_reply(actor, title, message, portrait=recipient)
-
-        alarms.add_alarm_real_time(actor, clock.interval_in_real_seconds(.5), finish, repeating=True, cross_zone=False)
-
-    dialog.show_dialog(on_response=on_confirm, icon_override=IconInfoData(obj_instance=recipient))
+    title = "Отменить последний обмен" if mode == "last" else "Сбросить память пары"
+    key = uuid4().hex
+    _pending_erase = (key, actor, recipient, token, branch, mode, valid)
+    fallback = lambda: show_native_notice(actor, recipient, title, "Подтверждение не открылось [UI-01].")
+    if not show_game_confirmation(actor, key, title, sim_name(recipient), valid, fallback):
+        fallback()
+        return False
     return True
+
+
+def confirm_erase(key):
+    from phase0_dialogue import show_native_notice
+    from townwhisper_forms import service_request
+
+    global _pending_erase
+    pending = _pending_erase
+    if pending is None or key != pending[0] or not pending[-1]():
+        return
+    _pending_erase = None
+    _, actor, recipient, token, branch, mode, valid = pending
+
+    def notify(text):
+        show_native_notice(actor, recipient, "Память Townwhisper", text)
+
+    def done(result):
+        if result is None:
+            notify("Сервис не подтвердил удаление [NET-01].")
+        else:
+            log("MEMORY_ERASE_OK", "Память пары обновлена", mode)
+            notify("Удалено записей: {}.".format(result["erased"]))
+
+    notify("Удаление принято.")
+    log("MEMORY_ERASE", "Удаление подтверждено", mode)
+    scope = {"branch_id": branch, "actor_sim_id": str(actor.sim_id), "sim_id": str(recipient.sim_id), "mode": mode}
+    service_request(actor, "/v1/memory/erase", scope, token, valid, done)
 
 
 def open_profile(actor, recipient):
@@ -89,8 +97,9 @@ def open_profile(actor, recipient):
         return False
 
     def fallback():
-        show_native_notice(actor, recipient, title, summary)
+        show_native_notice(actor, recipient, title, "Профиль не открылся [UI-01].")
 
+    log("PROFILE_LOCAL", "Локальный профиль прочитан")
     if not show_game_profile(actor, title, summary, lambda: current(actor, zone), fallback):
         fallback()
     return True

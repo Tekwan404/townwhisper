@@ -82,15 +82,30 @@ package
             {
                 return;
             }
-            if (fields[0] == "compose" && (fields.length == 3 || fields.length == 4) && /^[0-9a-f]{32}$/.test(fields[1]))
+            if (fields[0] == "compose" && (fields.length == 3 || fields.length == 5) && /^[0-9a-f]{32}$/.test(fields[1]))
             {
-                compose(fields[1], fields[2], fields.length == 4 ? fields[3] : "");
+                compose(fields[1], fields[2], fields[3] || "", fields[4] || "normal");
                 return;
             }
             if (fields[0] == "thread" && fields.length >= 5 && fields.length <= 13 &&
                 fields.length % 2 == 1 && /^[0-9a-f]{32}$/.test(fields[1]))
             {
                 thread(fields);
+                return;
+            }
+            if (fields[0] == "confirm_erase" && fields.length == 4 && /^[0-9a-f]{32}$/.test(fields[1]))
+            {
+                confirmation(fields);
+                return;
+            }
+            if (fields[0] == "memory" && fields.length == 3)
+            {
+                profile(fields[1], fields[2], "hud-memory-received");
+                return;
+            }
+            if (fields[0] == "status" && fields.length >= 5 && fields.length <= 25)
+            {
+                status(fields);
                 return;
             }
             if (fields[0] == "settings" && fields.length >= 4 && fields.length % 2 == 0 &&
@@ -116,7 +131,7 @@ package
             throw new Error("Invalid dialogue frame");
         }
 
-        private static function compose(key:String, speaker:String, invitation:String):void
+        private static function compose(key:String, speaker:String, invitation:String, style:String):void
         {
             closeComposer();
             session = key;
@@ -141,7 +156,7 @@ package
             input.wordWrap = true;
             input.addEventListener(KeyboardEvent.KEY_DOWN, onKey);
             composer.addChild(input);
-            styleIndex = 0;
+            styleIndex = Math.max(0, STYLES.indexOf(style));
             styleButton = button(composer, 20, 158, 114, STYLE_LABELS[styleIndex], changeStyle);
             lettering(composer, invitation == "" ? "До 500" : "Через час?", 145, 169, 1.05, GOLD);
             button(composer, 243, 158, 153, "Отправить", send);
@@ -158,17 +173,16 @@ package
             threadMode = true;
             panelHeight = 386;
             composer = new Sprite();
-            viewport.addChild(composer);
             TownwhisperTheme.panel(composer, WIDTH, panelHeight);
             lettering(composer, fields[2].substr(0, 32), 20, 23, 1.62, INK);
             button(composer, 364, 13, 32, "X", cancel);
 
-            var messageHeight:int = Math.min(222, Math.floor(226 / Math.max(1, (fields.length - 5) / 2)));
+            var messageHeight:int = Math.min(222, Math.floor(193 / Math.max(1, (fields.length - 5) / 2)));
             for (var i:int = 5; i < fields.length; i += 2)
             {
                 var outgoing:Boolean = fields[i] == "1";
                 var x:int = outgoing ? 105 : 20;
-                var y:int = 58 + (i - 5) / 2 * messageHeight;
+                var y:int = 91 + (i - 5) / 2 * messageHeight;
                 composer.graphics.beginFill(outgoing ? 0x335F60 : 0x25495F);
                 composer.graphics.drawRoundRect(x, y, 291, messageHeight - 5, 18);
                 composer.graphics.endFill();
@@ -182,8 +196,14 @@ package
                 message.text = fields[i + 1];
                 composer.addChild(message);
             }
-            if (fields.length == 5) lettering(composer, "Сообщений пока нет", 22, 73, 1.4, GOLD);
+            if (fields.length == 5) lettering(composer, "Сообщений пока нет", 22, 103, 1.4, GOLD);
             var threadKey:String = session;
+            button(composer, 20, 52, 94, "Профиль", function():void {
+                CommunicationManager.PostServerCommand("townwhisper.phone_compose", threadKey, "profile");
+            });
+            button(composer, 123, 52, 94, "Память", function():void {
+                CommunicationManager.PostServerCommand("townwhisper.phone_compose", threadKey, "memory");
+            });
             if (fields[3] == "1") button(composer, 20, 340, 86, "Раньше", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.phone_compose", threadKey, "older");
             });
@@ -205,10 +225,7 @@ package
             input.addEventListener(KeyboardEvent.KEY_DOWN, onKey);
             composer.addChild(input);
             button(composer, 243, 340, 153, "Отправить", send);
-            viewport.addEventListener(Event.RESIZE, positionComposer);
-            positionComposer();
-            viewport.focus = input;
-            CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-thread-received");
+            presentPage("hud-thread-received", function():void { if (input) viewport.focus = input; });
         }
 
         private static function changeStyle():void
@@ -225,15 +242,47 @@ package
             memory_panel:"Панель памяти", promises:"Исполнение обещаний", invitations:"Приглашения",
             phone_messages:"Переписка по телефону", phone_initiative:"Первое сообщение от сима",
             contextual_autonomy:"Контекстная автономия", autonomy_limit:"Запросов за час",
-            reply_language:"Язык ответов"
+            reply_language:"Язык ответов", ordinary_socials:"Реплики штатных действий"
         };
+
+        private static function confirmation(fields:Array):void
+        {
+            closeComposer();
+            panelHeight = 178;
+            composer = new Sprite();
+            TownwhisperTheme.panel(composer, WIDTH, panelHeight);
+            panelText(fields[2], 20, 20, 376, 30, 20);
+            panelText("Память пары · " + fields[3], 20, 59, 376, 30, 16);
+            button(composer, 20, 116, 150, "Отмена", closeComposer);
+            button(composer, 244, 116, 152, "Удалить", function():void {
+                CommunicationManager.PostServerCommand("townwhisper.phone_home", "erase-" + fields[1]);
+                closeComposer();
+            });
+            presentPage("hud-confirm-received");
+        }
+
+        private static function status(fields:Array):void
+        {
+            closeComposer();
+            panelHeight = 414;
+            composer = new Sprite();
+            TownwhisperTheme.panel(composer, WIDTH, panelHeight);
+            panelText("Состояние Townwhisper", 20, 17, 332, 30, 20);
+            button(composer, 364, 13, 32, "X", closeComposer);
+            panelText("Сборка " + fields[1] + " · Игра " + fields[2], 20, 52, 376, 25, 14);
+            panelText("Сервер: " + fields[3], 20, 78, 376, 24, 15);
+            panelText("Модель: " + fields[4], 20, 102, 376, 24, 14);
+            var events:TextField = panelText(fields.slice(5).join("\n"), 20, 139, 376, 254, 13);
+            events.mouseWheelEnabled = true;
+            events.selectable = true;
+            presentPage("hud-status-received");
+        }
 
         private static function options(fields:Array, page:int = 0):void
         {
             closeComposer();
             panelHeight = 378;
             composer = new Sprite();
-            viewport.addChild(composer);
             TownwhisperTheme.panel(composer, WIDTH, panelHeight);
             panelText("Настройки Townwhisper", 20, 20, 336, 31, 20);
             button(composer, 364, 13, 32, "X", closeComposer);
@@ -244,15 +293,18 @@ package
             if (start + 12 < fields.length)
                 button(composer, 291, 327, 105, "Далее", function():void { options(fields, page + 1); });
             panelText((page + 1) + " / " + Math.ceil((fields.length - 2) / 12), 187, 332, 80, 28, 15);
-            viewport.addEventListener(Event.RESIZE, positionComposer);
-            positionComposer();
-            if (page == 0) CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-options-received");
+            presentPage(page == 0 ? "hud-options-received" : "");
         }
 
         private static function option(fields:Array, index:int, y:Number):void
         {
             var key:String = fields[index];
             panelText(OPTION_LABELS[key] || key, 20, y + 4, 250, 30, 15);
+            if (key == "ordinary_socials")
+            {
+                panelText("Недоступно", 280, y + 4, 115, 30, 15);
+                return;
+            }
             var item:Sprite = TownwhisperTheme.button(composer, 278, y, 118, 33, function():void {
                 var previous:String = fields[index + 1];
                 var next:String = key == "autonomy_limit" ? String((int(previous) + 1) % 13) :
@@ -272,19 +324,24 @@ package
             return value == "1" ? "Включено" : "Выключено";
         }
 
-        private static function profile(name:String, summary:String):void
+        private static function profile(name:String, summary:String, ack:String = "hud-profile-received"):void
         {
             closeComposer();
             panelHeight = 284;
             composer = new Sprite();
-            viewport.addChild(composer);
             TownwhisperTheme.panel(composer, WIDTH, panelHeight);
             panelText(name, 20, 20, 336, 32, 20);
             button(composer, 364, 13, 32, "X", closeComposer);
-            panelText(summary, 20, 60, 376, 204, 16);
-            viewport.addEventListener(Event.RESIZE, positionComposer);
-            positionComposer();
-            CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-profile-received");
+            panelText(summary, 20, 60, 376, 204, 16).mouseWheelEnabled = true;
+            presentPage(ack);
+        }
+
+        private static function presentPage(ack:String, shown:Function = null):void
+        {
+            TownwhisperPhoneScreen.present(composer, function():void {
+                if (shown != null) shown();
+                if (ack != "") CommunicationManager.PostServerCommand("townwhisper.speech_status", ack);
+            });
         }
 
         private static function panelText(text:String, x:Number, y:Number, width:Number, height:Number,
@@ -342,6 +399,7 @@ package
                 input.removeEventListener(KeyboardEvent.KEY_DOWN, onKey);
             }
             viewport.removeEventListener(Event.RESIZE, positionComposer);
+            TownwhisperPhoneScreen.discard(composer);
             if (composer.parent) composer.parent.removeChild(composer);
             composer = null;
             styleButton = null;
