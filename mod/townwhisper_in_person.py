@@ -82,7 +82,12 @@ def start_conversation(actor_info, recipient_info, is_current, on_arrival, on_fa
         result = actor.push_super_affordance(chat, recipient, context)
         if not result:
             trace("ROUTE_REJECT", "Игра отклонила разговор", repr(result))
-            on_failure("Игра отклонила разговор. Проверьте очередь и возможность подойти [RT-02].")
+            tracker = actor_info.relationship_tracker
+            if not tracker.has_relationship(recipient_info.sim_id):
+                trace("ROUTE_INTRO_REQUIRED", "Между симами нет записи отношений")
+                on_failure("Игра не приняла разговор. Попробуйте «Дружелюбно → Представиться» [RT-06].")
+            else:
+                on_failure("Игра отклонила разговор. Проверьте очередь и возможность подойти [RT-02].")
             return None
         interaction = result.interaction
         trace("ROUTE_QUEUED", "Разговор добавлен следующим", repr(result))
