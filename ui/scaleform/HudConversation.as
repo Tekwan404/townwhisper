@@ -9,7 +9,6 @@ package
     import flash.filters.DropShadowFilter;
     import flash.text.TextField;
     import flash.text.TextFieldType;
-    import flash.text.TextFormat;
     import flash.ui.Keyboard;
     import flash.utils.Timer;
     import olympus.io.CommunicationManager;
@@ -132,7 +131,7 @@ package
             input.height = 76;
             input.background = true;
             input.backgroundColor = TownwhisperTheme.FIELD;
-            input.defaultTextFormat = new TextFormat("Arial", 17, INK, false);
+            TownwhisperTheme.formatText(input, 17, INK);
             input.maxChars = 1000;
             input.multiline = true;
             input.wordWrap = true;
@@ -175,7 +174,7 @@ package
                 message.width = 272;
                 message.height = messageHeight - 12;
                 message.multiline = message.wordWrap = message.mouseWheelEnabled = true;
-                message.defaultTextFormat = new TextFormat("Arial", 14, INK);
+                TownwhisperTheme.formatText(message, 14, INK);
                 message.text = fields[i + 1];
                 composer.addChild(message);
             }
@@ -196,7 +195,7 @@ package
             input.height = 45;
             input.background = true;
             input.backgroundColor = TownwhisperTheme.FIELD;
-            input.defaultTextFormat = new TextFormat("Arial", 17, INK);
+            TownwhisperTheme.formatText(input, 17, INK);
             input.maxChars = 1000;
             input.multiline = input.wordWrap = true;
             input.addEventListener(KeyboardEvent.KEY_DOWN, onKey);

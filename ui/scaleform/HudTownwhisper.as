@@ -6,7 +6,6 @@ package
     import flash.events.Event;
     import flash.events.KeyboardEvent;
     import flash.text.TextField;
-    import flash.text.TextFormat;
     import flash.ui.Keyboard;
     import flash.utils.getTimer;
     import olympus.io.CommunicationManager;
@@ -168,7 +167,7 @@ package
         {
             var field:TextField = new TextField();
             field.x = x; field.y = y; field.width = width; field.height = size + 8;
-            field.defaultTextFormat = new TextFormat("Arial", size, color);
+            TownwhisperTheme.formatText(field, size, color);
             field.text = text;
             field.mouseEnabled = false;
             owner.addChild(field);
