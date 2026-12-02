@@ -2,10 +2,11 @@ import services
 
 from townwhisper_branch import current_branch
 from townwhisper_forms import confirm, service_request, text_form
+from townwhisper_native_speech import show_hub_status
 from townwhisper_settings import current, get_setting
 
 
-def open_memory_panel(actor, recipient):
+def open_memory_panel(actor, recipient, from_hub=False):
     from phase0_dialogue import read_local_token, show_reply, sim_name, valid_token
     from townwhisper_profile import open_snapshot
 
@@ -17,13 +18,18 @@ def open_memory_panel(actor, recipient):
     scope = {"branch_id": branch, "actor_sim_id": str(actor.sim_id), "sim_id": str(recipient.sim_id)}
 
     def valid():
-        return current(actor, zone) and get_setting("memory_panel") and current_branch(services) == branch
+        return current(actor, zone) and (from_hub or get_setting("memory_panel")) and current_branch(services) == branch
 
     def search(query="", offset=0):
+        if from_hub:
+            show_hub_status(actor, "memory", "loading", valid)
         service_request(actor, "/v1/memory/entries", dict(scope, query=query, offset=offset), token, valid,
                         lambda result: show_entries(result, query, offset))
 
     def show_entries(result, query, offset):
+        if from_hub:
+            state = "error" if result is None else "empty" if not result["entries"] else "idle"
+            show_hub_status(actor, "memory", state, valid)
         if result is None:
             show_reply(actor, title, "Сервис памяти недоступен.")
             return
@@ -36,7 +42,7 @@ def open_memory_panel(actor, recipient):
             subtitle = "Воспоминание: " + summary[:130] + "\n" if summary else ""
             if entry.get("promise_status"):
                 labels = {"pending": "запланировано", "claimed": "доставка", "fulfilled": "выполнено",
-                          "unfulfilled": "невыполнено"}
+                          "unfulfilled": "невыполнено", "handed_off": "передано игре"}
                 status = labels[entry["promise_status"]]
                 subtitle = f"Обещание ({status}): {entry['promise_subject'][:130]}\n"
             player_line = "" if entry["autonomous"] else f"{sim_name(initiator)}: {entry['player_message'][:75]}\n"

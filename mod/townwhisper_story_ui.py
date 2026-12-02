@@ -15,7 +15,7 @@ FIELDS = (
 )
 
 
-def offer_story_editor(actor, zone):
+def offer_story_editor(actor, zone, from_hub=False):
     from phase0_dialogue import localized, read_local_token, show_reply, sim_name, valid_token
 
     branch = current_branch(services)
@@ -23,7 +23,7 @@ def offer_story_editor(actor, zone):
     title = "Личность и мир · Townwhisper"
 
     def valid():
-        return current(actor, zone) and get_setting("story_notes") and current_branch(services) == branch
+        return current(actor, zone) and (from_hub or get_setting("story_notes")) and current_branch(services) == branch
 
     if branch is None or not valid_token(token):
         show_reply(actor, title, "Откройте сохранённую игру с настроенным локальным сервисом.")
@@ -54,6 +54,8 @@ def offer_story_editor(actor, zone):
                 return
             labels = ", ".join(f"{label} ({limit})" for _, limit, label in FIELDS)
             body = f"{sim_name(sim)}\nПоля сверху вниз: {labels}."
+            if not get_setting("story_notes"):
+                body += "\nИспользование заметок в ответах включается в настройках."
 
             def save(values):
                 service_request(actor, "/v1/story", dict(scope, mode="write", notes=values), token, valid,

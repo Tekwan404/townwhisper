@@ -27,12 +27,12 @@ package
         private static const HEIGHT:int = 462;
         private static const SCREEN_MARGIN:int = 18;
         private static const HUD_MARGIN:int = 66;
-        private static const GOLD:uint = 0xFFD19A;
-        private static const INK:uint = 0xFBF4E9;
-        private static const MUTED:uint = 0xB6CFD6;
+        private static const GOLD:uint = TownwhisperTheme.GOLD;
+        private static const INK:uint = TownwhisperTheme.INK;
+        private static const MUTED:uint = TownwhisperTheme.MUTED;
         private static const CONTACTS_ID:String = "13694543232286540471";
         private static const CONTACTS_HEX:String = "0xbe0cca8351ab42b7";
-        private static const PALETTES:Array = [[0x273953, 0x1B424C, 0x10232F], [0x493C61, 0x544364, 0x242337]];
+        private static const PALETTES:Array = [[0x273953, TownwhisperTheme.SURFACE, TownwhisperTheme.PANEL], [0x493C61, 0x544364, 0x242337]];
         private static const TILE_COLORS:Array = [0x3B635E, 0x535481, 0x82584F, 0x43647D, 0x6E554C, 0x69577F];
         private static var theme:int = 0;
         private var categories:Array;
@@ -284,18 +284,10 @@ package
 
         private function widget(x:Number, y:Number, width:Number, height:Number, tint:uint, click:Function):Sprite
         {
+            if (click) return TownwhisperTheme.button(this, x, y, width, height, click, false, tint);
             var item:Sprite = new Sprite();
-            item.mouseChildren = false;
-            item.x = x;
-            item.y = y;
+            item.x = x; item.y = y;
             capsule(item.graphics, 0, 0, width, height, tint);
-            if (click)
-            {
-                item.buttonMode = true;
-                item.addEventListener(MouseEvent.ROLL_OVER, function(event:MouseEvent):void { item.alpha = .84; });
-                item.addEventListener(MouseEvent.ROLL_OUT, function(event:MouseEvent):void { item.alpha = 1; });
-                item.addEventListener(MouseEvent.CLICK, function(event:MouseEvent):void { click(); });
-            }
             addChild(item);
             return item;
         }

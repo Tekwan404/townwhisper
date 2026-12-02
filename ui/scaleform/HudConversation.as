@@ -1,15 +1,12 @@
 package
 {
-    import flash.display.GradientType;
     import flash.display.Shape;
     import flash.display.Sprite;
     import flash.display.Stage;
     import flash.events.Event;
     import flash.events.KeyboardEvent;
-    import flash.events.MouseEvent;
     import flash.events.TimerEvent;
     import flash.filters.DropShadowFilter;
-    import flash.geom.Matrix;
     import flash.text.TextField;
     import flash.text.TextFieldType;
     import flash.text.TextFormat;
@@ -19,15 +16,11 @@ package
 
     public final class HudConversation
     {
-        private static const INK:uint = 0xFBF4E9;
-        private static const GOLD:uint = 0xEED095;
+        private static const INK:uint = TownwhisperTheme.INK;
+        private static const GOLD:uint = TownwhisperTheme.GOLD;
         private static const WIDTH:int = 416;
         private static const HEIGHT:int = 208;
-        private static const EMOTIONS:Object = {
-            joy:[0x9E5E36,0xF9DEC1], sadness:[0x47638A,0xDDEAF6], anger:[0x9D3A45,0xFFE0E5],
-            flirt:[0xA13D70,0xFFE0ED], embarrassment:[0x974D48,0xFFDFD4], fear:[0x5F568D,0xE8E2FF],
-            boredom:[0x50736C,0xE0F1E9], surprise:[0x925420,0xFFF0C8], neutral:[0x54635E,0xF6EFE0]
-        };
+        private static const EMOTIONS:Object = TownwhisperTheme.EMOTIONS;
         private static var viewport:Stage;
         private static var frames:HudFrames;
         private static var readyTimer:Timer;
@@ -51,6 +44,9 @@ package
         private static var revealLine:int;
         private static var revealColumn:int;
         private static var bubbleHeight:int;
+        private static var emotionIcon:Shape;
+        private static var typing:Shape;
+        private static var typingTicks:int;
 
         public static function Enable(stage:Stage):void
         {
@@ -64,6 +60,7 @@ package
             }
             viewport = stage;
             HudPhoneContacts.enable(stage);
+            HudTownwhisper.enable(stage);
             announce();
             if (!readyTimer)
             {
@@ -82,6 +79,12 @@ package
 
         private static function show(fields:Array):void
         {
+            if (fields[0] == "hub_state" && fields.length == 3 &&
+                (fields[1] == "memory" || fields[1] == "messages"))
+            {
+                HudTownwhisper.status(fields[1], fields[2]);
+                return;
+            }
             if (fields[0] == "compose" && fields.length == 3 && /^[0-9a-f]{32}$/.test(fields[1]))
             {
                 compose(fields[1], fields[2]);
@@ -117,13 +120,7 @@ package
             composer = new Sprite();
             composer.mouseEnabled = true;
             viewport.addChild(composer);
-            var gradient:Matrix = new Matrix();
-            gradient.createGradientBox(WIDTH, HEIGHT, 1.15);
-            composer.graphics.beginGradientFill(GradientType.LINEAR, [0x303856, 0x1B424C, 0x10232F],
-                                                [1, 1, 1], [0, 132, 255], gradient);
-            composer.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 38);
-            composer.graphics.endFill();
-            composer.filters = [new DropShadowFilter(9, 90, 0x101626, .65, 20, 20)];
+            TownwhisperTheme.panel(composer, WIDTH, HEIGHT);
             lettering(composer, "Разговор с", 20, 19, 1.3, GOLD);
             lettering(composer, speaker.substr(0, 31), 20, 39, 1.85, INK);
             button(composer, 364, 16, 32, "X", cancel);
@@ -134,7 +131,7 @@ package
             input.width = 376;
             input.height = 76;
             input.background = true;
-            input.backgroundColor = 0x132A38;
+            input.backgroundColor = TownwhisperTheme.FIELD;
             input.defaultTextFormat = new TextFormat("Arial", 17, INK, false);
             input.maxChars = 1000;
             input.multiline = true;
@@ -146,7 +143,7 @@ package
             lettering(composer, "До 500", 149, 169, 1.2, GOLD);
             button(composer, 243, 158, 153, "Отправить", send);
             viewport.addEventListener(Event.RESIZE, positionComposer);
-            positionComposer();
+            if (!HudTownwhisper.attach(composer, WIDTH, panelHeight, 0)) positionComposer();
             viewport.focus = input;
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-composer-received");
         }
@@ -159,10 +156,7 @@ package
             panelHeight = 386;
             composer = new Sprite();
             viewport.addChild(composer);
-            composer.graphics.beginFill(0x183444);
-            composer.graphics.drawRoundRect(0, 0, WIDTH, panelHeight, 34);
-            composer.graphics.endFill();
-            composer.filters = [new DropShadowFilter(9, 90, 0x101626, .65, 20, 20)];
+            TownwhisperTheme.panel(composer, WIDTH, panelHeight);
             lettering(composer, fields[2].substr(0, 32), 20, 23, 1.62, INK);
             button(composer, 364, 13, 32, "X", cancel);
 
@@ -201,7 +195,7 @@ package
             input.width = 376;
             input.height = 45;
             input.background = true;
-            input.backgroundColor = 0x122934;
+            input.backgroundColor = TownwhisperTheme.FIELD;
             input.defaultTextFormat = new TextFormat("Arial", 17, INK);
             input.maxChars = 1000;
             input.multiline = input.wordWrap = true;
@@ -209,7 +203,7 @@ package
             composer.addChild(input);
             button(composer, 243, 340, 153, "Отправить", send);
             viewport.addEventListener(Event.RESIZE, positionComposer);
-            positionComposer();
+            if (!HudTownwhisper.attach(composer, WIDTH, panelHeight, 1)) positionComposer();
             viewport.focus = input;
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-thread-received");
         }
@@ -228,10 +222,7 @@ package
             panelHeight = 246;
             composer = new Sprite();
             viewport.addChild(composer);
-            composer.graphics.beginFill(0x213C50);
-            composer.graphics.drawRoundRect(0, 0, WIDTH, panelHeight, 38);
-            composer.graphics.endFill();
-            composer.filters = [new DropShadowFilter(9, 90, 0x101626, .65, 20, 20)];
+            TownwhisperTheme.panel(composer, WIDTH, panelHeight);
             lettering(composer, "Настройки Townwhisper", 20, 22, 1.82, INK);
             button(composer, 364, 13, 32, "X", closeComposer);
             option(fields[1], "bubbles", "Облачки", 68, fields[2] == "1");
@@ -242,7 +233,7 @@ package
                 CommunicationManager.PostServerCommand("townwhisper.advanced", fields[1]);
             });
             viewport.addEventListener(Event.RESIZE, positionComposer);
-            positionComposer();
+            if (!HudTownwhisper.attach(composer, WIDTH, panelHeight, 4)) positionComposer();
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-options-received");
         }
 
@@ -259,6 +250,7 @@ package
 
         private static function positionComposer(event:Event = null):void
         {
+            if (!composer || HudTownwhisper.owns(composer)) return;
             var scale:Number = Math.max(.25, Math.min(1, (viewport.stageWidth - 36) / WIDTH,
                                                        (viewport.stageHeight - 90) / panelHeight));
             composer.scaleX = composer.scaleY = scale;
@@ -268,13 +260,20 @@ package
 
         private static function onKey(event:KeyboardEvent):void
         {
-            if (event.keyCode == Keyboard.ESCAPE) { event.stopImmediatePropagation(); cancel(); }
+            if (event.keyCode == Keyboard.ESCAPE)
+            {
+                event.stopImmediatePropagation();
+                if (HudTownwhisper.owns(composer)) HudTownwhisper.close();
+                else cancel();
+            }
             else if (event.keyCode == Keyboard.ENTER && !event.shiftKey)
             {
                 event.stopImmediatePropagation();
                 send();
             }
         }
+
+        public static function closeFromHub():void { cancel(); }
 
         private static function cancel():void
         {
@@ -292,7 +291,8 @@ package
                 input.removeEventListener(KeyboardEvent.KEY_DOWN, onKey);
             }
             viewport.removeEventListener(Event.RESIZE, positionComposer);
-            viewport.removeChild(composer);
+            HudTownwhisper.release(composer);
+            if (composer.parent) composer.parent.removeChild(composer);
             composer = null;
             styleButton = null;
             input = null;
@@ -307,7 +307,7 @@ package
             var text:String = input.text;
             if (text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, ".").length > 500)
             {
-                input.textColor = 0xFFA099;
+                input.textColor = TownwhisperTheme.ERROR;
                 return;
             }
             var key:String = session;
@@ -347,6 +347,7 @@ package
             card = new Sprite();
             card.x = -175;
             card.y = -height - 13;
+            card.graphics.lineStyle(1, palette[0], .85);
             card.graphics.beginFill(palette[1], style == "whisper" ? .88 : 1);
             card.graphics.drawRoundRect(0, 0, 350, height, style == "shout" ? 9 : style == "thought" ? 48 : 30);
             card.graphics.endFill();
@@ -371,9 +372,19 @@ package
             face.graphics.drawCircle(23, 23, 10);
             drawMood(face, emotion);
             card.addChild(face);
+            emotionIcon = face;
             lettering(card, speaker.substr(0, 28), 41, 16, 1.65, palette[0]);
             body = new Shape();
             card.addChild(body);
+            typing = new Shape();
+            for (var dot:int = 0; dot < 3; dot++)
+            {
+                typing.graphics.beginFill(palette[0], .45 + .18 * dot);
+                typing.graphics.drawCircle(22 + dot * 9, 49, 2.5);
+                typing.graphics.endFill();
+            }
+            card.addChild(typing);
+            typingTicks = 0;
             card.filters = [new DropShadowFilter(3, 90, 0x251A2C, .43, 12, 12)];
             card.alpha = 0;
             anchor.addChild(card);
@@ -419,7 +430,11 @@ package
         private static function reveal(event:TimerEvent):void
         {
             var progress:Number = fade.currentCount / 6;
-            card.alpha = progress;
+            card.alpha = 1 - (1 - progress) * (1 - progress);
+            var pulse:Number = progress < .58 ? .8 + .35 * progress / .58 : 1.15 - .15 * (progress - .58) / .42;
+            emotionIcon.scaleX = emotionIcon.scaleY = pulse;
+            emotionIcon.x = 23 * (1 - pulse);
+            emotionIcon.y = 23 * (1 - pulse);
             card.scaleX = card.scaleY = .92 + .08 * progress;
             card.x = -175 * card.scaleX;
             card.y = -bubbleHeight * card.scaleY - 13;
@@ -427,6 +442,13 @@ package
 
         private static function typeNext(event:TimerEvent):void
         {
+            if (typing)
+            {
+                typingTicks++;
+                if (typingTicks < 9) return;
+                card.removeChild(typing);
+                typing = null;
+            }
             var remaining:int = 2;
             while (remaining > 0 && revealLine < lines.length)
             {
@@ -465,9 +487,10 @@ package
             CommunicationManager.CallGameService("UnbindDisplayObject", {displayObject:anchor});
             if (anchor.parent) anchor.parent.removeChild(anchor);
             anchor = card = null;
+            emotionIcon = typing = null;
         }
 
-        private static function clear(ignored:Object = null):void { pending.length = 0; closeComposer(); dismissSpeech(); }
+        private static function clear(ignored:Object = null):void { pending.length = 0; HudTownwhisper.close(); closeComposer(); dismissSpeech(); }
 
         private static function lettering(owner:Sprite, text:String, x:Number, y:Number, size:Number, color:uint):void
         {
@@ -478,17 +501,8 @@ package
 
         private static function button(owner:Sprite, x:Number, y:Number, width:Number, title:String, click:Function):Sprite
         {
-            var item:Sprite = new Sprite();
-            item.x = x;
-            item.y = y;
-            item.buttonMode = true;
-            item.mouseChildren = false;
-            item.graphics.beginFill(0x3B635E);
-            item.graphics.drawRoundRect(0, 0, width, 33, 12);
-            item.graphics.endFill();
-            lettering(item, title, (width - title.length * 9) / 2, 11, 1.5, INK);
-            item.addEventListener(MouseEvent.CLICK, function(event:MouseEvent):void { click(); });
-            owner.addChild(item);
+            var item:Sprite = TownwhisperTheme.button(owner, x, y, width, 36, click);
+            lettering(item, title, Math.max(4, (width - title.length * 9) / 2), 11, 1.5, INK);
             return item;
         }
     }

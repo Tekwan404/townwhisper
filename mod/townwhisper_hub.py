@@ -1,0 +1,74 @@
+"""Allowlisted entry points for the separate HUD panel."""
+import services
+import sims4.commands
+from relationships.relationship_track import RelationshipTrack
+from ui.ui_dialog_picker import SimPickerRow, UiSimPicker
+
+from phase0_dialogue import localized, open_pie_chat, show_reply, sim_name
+from townwhisper_contacts import read_contacts
+from townwhisper_settings import current
+
+
+def pick_sim(actor, callback, nearby=False, adults_only=False):
+    zone = services.current_zone()
+    manager = services.sim_info_manager()
+    if nearby:
+        sims = [sim.sim_info for sim in manager.instanced_sims_gen() if sim.sim_info.is_human]
+    else:
+        sims = [item[0] for item in read_contacts(
+            actor, manager.get, RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK)]
+    if adults_only:
+        from townwhisper_outcome import are_adults
+        sims = [sim for sim in sims if are_adults(sim)]
+    entries = {sim.sim_id: sim for sim in sims if sim.sim_id != actor.sim_id}
+    if not entries:
+        show_reply(actor, "Townwhisper", "Пока нет подходящих симов. Познакомьтесь с кем-нибудь и попробуйте снова.")
+        return
+    picker = UiSimPicker.TunableFactory().default(
+        actor, title=localized("Townwhisper"), text=localized("Выберите сима"),
+        text_ok=localized("Открыть"), text_cancel=localized("Назад"), should_show_names=True,
+    )
+    for sim in sorted(entries.values(), key=lambda row: sim_name(row).casefold()):
+        picker.add_row(SimPickerRow(sim.sim_id, name=localized(sim_name(sim))(), tag=sim.sim_id))
+
+    def select(dialog):
+        if not dialog.accepted or not current(actor, zone):
+            return
+        tags = dialog.get_result_tags()
+        recipient = entries.get(tags[0]) if tags else None
+        if recipient is not None and manager.get(recipient.sim_id) is recipient:
+            callback(actor, recipient)
+
+    picker.show_dialog(on_response=select)
+
+
+@sims4.commands.Command("townwhisper.hub", command_type=sims4.commands.CommandType.Live)
+def hub_action(action: str = "", _connection=None):
+    actor = services.active_sim_info()
+    zone = services.current_zone()
+    if actor is None or zone is None or not current(actor, zone):
+        return
+    if action == "talk":
+        pick_sim(actor, open_pie_chat, nearby=True)
+    elif action == "messages":
+        from townwhisper_thread import open_thread
+        pick_sim(actor, lambda owner, contact: open_thread(owner, contact, from_hub=True))
+    elif action == "memory":
+        from townwhisper_memory_ui import open_memory_panel
+        pick_sim(actor, lambda owner, contact: open_memory_panel(owner, contact, from_hub=True))
+    elif action in ("undo", "reset"):
+        from townwhisper_profile import erase_memory
+        pick_sim(actor, lambda owner, contact: erase_memory(owner, contact, "last" if action == "undo" else "pair"))
+    elif action == "story":
+        from townwhisper_story_ui import offer_story_editor
+        offer_story_editor(actor, zone, from_hub=True)
+    elif action in ("settings", "preferences"):
+        from townwhisper_settings import show_advanced, show_options
+        (show_options if action == "settings" else show_advanced)(actor)
+    elif action in ("visit", "date"):
+        from townwhisper_invitation_ui import open_invitation
+        from townwhisper_outcome import are_adults
+        if action == "date" and not are_adults(actor):
+            show_reply(actor, "Townwhisper", "Для этого сима доступно приглашение в гости.")
+            return
+        pick_sim(actor, lambda owner, contact: open_invitation(owner, contact, action), adults_only=action == "date")
