@@ -14,7 +14,6 @@ package
     import flash.filters.DropShadowFilter;
     import flash.geom.Matrix;
     import flash.geom.Point;
-    import flash.geom.Rectangle;
     import flash.utils.Timer;
     import gamedata.Gameplay.InteractionMenu.InteractionCategory;
     import olympus.io.CommunicationManager;
@@ -89,7 +88,6 @@ package
         private var page:int = 0;
         private var quiet:Boolean;
         private var selectedAffordance:String;
-        private var stockBounds:Rectangle;
         private var layoutStage:Stage;
         private var opening:Timer;
 
@@ -104,7 +102,6 @@ package
             {
                 var stockBackground:DisplayObject = panel.mcPhoneColorBg;
                 surface = new TownwhisperPhoneScreen();
-                surface.stockBounds = stockBackground.getBounds(container);
                 if (current && current.parent == container) container.removeChild(current);
                 container.addChild(surface);
                 surface.addEventListener(Event.ADDED_TO_STAGE, surface.bindViewport);
@@ -153,14 +150,14 @@ package
 
             var right:Number = stage.stageWidth - SCREEN_MARGIN;
             var bottom:Number = stage.stageHeight - HUD_MARGIN;
-            var fit:Number = Math.min(1, (right - SCREEN_MARGIN) / (WIDTH * horizontalScale),
+            var fit:Number = Math.min(1, stage.stageWidth * .30 / (WIDTH * horizontalScale),
+                                     stage.stageHeight * .63 / (HEIGHT * verticalScale),
                                      (bottom - SCREEN_MARGIN) / (HEIGHT * verticalScale));
             if (fit <= 0) return;
             scaleX = scaleY = fit;
             var widthInStage:Number = WIDTH * fit * horizontalScale;
             var heightInStage:Number = HEIGHT * fit * verticalScale;
-            var stockCorner:Point = parent.localToGlobal(stockBounds.bottomRight);
-            var left:Number = Math.max(SCREEN_MARGIN, Math.min(stockCorner.x - widthInStage, right - widthInStage));
+            var left:Number = right - widthInStage;
             var top:Number = bottom - heightInStage;
             var placement:Point = parent.globalToLocal(new Point(left, top));
             x = placement.x;
@@ -242,13 +239,8 @@ package
 
         private function drawHome():void
         {
-            var entries:Array = categories.concat(tools);
-            var contacts:Object = findAction(entries, CONTACTS_ID, CONTACTS_HEX);
-            var settings:Object = findAction(entries, SETTINGS_ID, SETTINGS_HEX);
-            if (contacts && !contacts.bDisabled)
-                actionChip(20, 102, 91, "Контакты", function():void { CommunicationManager.PostServerCommand("townwhisper.phone_home", "contacts"); });
-            if (settings && !settings.bDisabled)
-                actionChip(117, 102, 102, "Настройки", function():void { CommunicationManager.PostServerCommand("townwhisper.phone_home", "settings"); });
+            actionChip(20, 102, 91, "Общение", function():void { CommunicationManager.PostServerCommand("townwhisper.phone_home", "contacts"); });
+            actionChip(117, 102, 102, "Настройки", function():void { CommunicationManager.PostServerCommand("townwhisper.phone_home", "settings"); });
             pill(225, 102, 40, 31, quiet ? "ТИХО" : "ЗВУК", toggleSilence);
             pill(269, 102, 39, 31, "ЦВЕТ", changeTheme);
             pill(91, 407, 146, 27, "Состояние", function():void {
@@ -282,7 +274,13 @@ package
         private function drawActions(section:InteractionCategory):void
         {
             actionChip(20, 100, 89, "Назад", goBack);
-            var entries:Array = section ? section.items : tools;
+            var entries:Array = (section ? section.items : tools).filter(function(entry:Object, index:int, all:Array):Boolean {
+                if (entry is InteractionCategory) return true;
+                var guid:String = String(entry.affordance_id).toLowerCase();
+                var id:Number = Number(guid);
+                return guid != CONTACTS_ID && guid != CONTACTS_HEX && guid != SETTINGS_ID && guid != SETTINGS_HEX &&
+                       [13790, 13791, 283136, 77765, 13784, 13795, 100855, 100859, 283140, 30769].indexOf(id) == -1;
+            });
             drawPager(entries.length);
             for (var index:int = page * 6; index < Math.min(entries.length, page * 6 + 6); index++)
                 addAction(entries[index], 139 + index % 6 * 42);
@@ -317,21 +315,6 @@ package
                 var count:String = (page + 1) + " / " + pages;
                 label(this, count, 164 - 4.2 * count.length, 414, 1.4, MUTED);
             }
-        }
-
-        private function findAction(entries:Array, decimalId:String, hexId:String):Object
-        {
-            for each (var entry:Object in entries)
-            {
-                var category:InteractionCategory = entry as InteractionCategory;
-                if (category)
-                {
-                    var match:Object = category.LoopCategory ? null : findAction(category.items, decimalId, hexId);
-                    if (match) return match;
-                }
-                else if (entry.affordance_id == decimalId || String(entry.affordance_id).toLowerCase() == hexId) return entry;
-            }
-            return null;
         }
 
         private function openSection(category:InteractionCategory):void { screens.push(category); page = 0; draw(); }

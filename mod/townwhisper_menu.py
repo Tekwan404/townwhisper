@@ -116,7 +116,14 @@ class WhisperToSim(ContactInteraction):
         open_player_chat(actor, recipient, requires_instance=True, default_style="whisper")
 
 
+# Base-game social communication tunings from the installed 1.130.60.1030 resources.
+_STOCK_PHONE = frozenset((13790, 13791, 283136, 77765, 13784, 13795, 100855, 100859, 283140, 30769))
+_STOCK_AUTONOMOUS = frozenset((127082, 32433, 99547, 99548))
 _last_registration = None
+
+
+def filter_affordances(items, blocked):
+    return tuple(item for item in items if getattr(item, "guid64", None) not in blocked)
 
 
 def register_sim_affordance(original):
@@ -126,6 +133,11 @@ def register_sim_affordance(original):
         missing = []
         total = 0
         result = original(sim, *args, **kwargs)
+        for field in ("_phone_affordances", "_relation_panel_affordances"):
+            items = getattr(sim, field, None)
+            if items is not None:
+                setattr(sim, field, filter_affordances(items, _STOCK_PHONE))
+        sim._super_affordances = filter_affordances(sim._super_affordances, _STOCK_PHONE | _STOCK_AUTONOMOUS)
         manager = services.get_instance_manager(Types.INTERACTION)
         for field, tuning_ids in (
             ("_super_affordances", (INTERACTION_ID, PROFILE_INTERACTION_ID,

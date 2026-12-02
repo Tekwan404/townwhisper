@@ -65,7 +65,8 @@ class PieMenuTests(unittest.TestCase):
     def test_adds_one_affordance_and_passes_clicked_sim_to_dialog(self):
         class FakeSim:
             _super_affordances = ("vanilla",)
-            _phone_affordances = ("vanilla_phone",)
+            _phone_affordances = (SimpleNamespace(guid64=13790), SimpleNamespace(guid64=13791), "vanilla_phone")
+            _relation_panel_affordances = (SimpleNamespace(guid64=13784), "career")
 
             def on_add(self):
                 return "original result"
@@ -105,6 +106,7 @@ class PieMenuTests(unittest.TestCase):
             clicked.on_add()
             self.assertEqual(clicked._super_affordances, ("vanilla", "menu"))
             self.assertEqual(clicked._phone_affordances, ("vanilla_phone", "phone"))
+            self.assertEqual(clicked._relation_panel_affordances, ("career",))
             modules["services"].get_instance_manager.assert_called_with(456)
             manager.get.assert_any_call(123)
             manager.get.assert_any_call(124)
