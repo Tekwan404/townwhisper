@@ -188,7 +188,8 @@ def open_thread(actor, recipient, from_hub=False, invitation_kind=None):
 
     _thread = make_session(actor, recipient, from_hub, invitation_kind)
     if _thread is None:
-        show_reply(actor, "Переписка · Townwhisper", "Откройте сохранённую игру с настроенным локальным сервисом.")
+        log("THREAD_ERROR", "Нет сохранения или локального ключа [SMS-02]", "sim_id=" + str(recipient.sim_id))
+        show_reply(actor, "Переписка · Townwhisper", "Откройте сохранённую игру с настроенным локальным сервером [SMS-02].")
         return False
     _thread.refresh()
     return True

@@ -53,11 +53,12 @@ def phone_select(command: str = "", _connection=None):
 
     actor = services.active_sim_info()
     if actor is None:
+        log("CONTACT_REJECT", "Активный сим не выбран [TEL-00]", "sim_id=unknown")
         return
     session = _phone
 
-    def reject(reason, message):
-        log("CONTACT_REJECT", "Выбор контакта отклонён", reason)
+    def reject(reason, message, sim_id=None):
+        log("CONTACT_REJECT", message, "{} actor_id={} sim_id={}".format(reason, actor.sim_id, sim_id or "unknown"))
         show_native_notice(actor, actor, "Townwhisper · Телефон", message)
 
     if session is None or not session.is_current():
@@ -65,18 +66,24 @@ def phone_select(command: str = "", _connection=None):
         return
     choice, reason = resolve_choice(session.token, session.page, session.contacts, command)
     if reason is not None:
-        reject(reason, "Нажатие не совпало с открытой страницей. Обновляю список [TEL-02].")
+        messages = {
+            "malformed": "Игра не прочитала команду контакта [TEL-02].",
+            "session": "Открыт другой список контактов [TEL-04].",
+            "row": "Строка не относится к текущей странице [TEL-05].",
+        }
+        reject(reason, messages[reason])
         session.show(session.page)
         return
     sim_id, action = choice
     recipient = services.sim_info_manager().get(sim_id)
     if recipient is None:
-        reject("missing_sim", "Этого сима больше нет среди доступных контактов [TEL-03].")
+        reject("missing_sim", "Этого сима больше нет среди доступных контактов [TEL-03].", sim_id)
         open_contacts(actor)
         return
 
     from townwhisper_thread import open_thread
-    log("CONTACT_SELECT", "Контакт выбран", action)
+    log("CONTACT_SELECT", "Контакт выбран", "{} sim_id={}".format(action, sim_id))
+    show_native_notice(actor, recipient, "Townwhisper", "Открываем переписку.")
     if open_thread(actor, recipient, from_hub=True, invitation_kind=action if action != "message" else None):
         _phone = None
 
@@ -86,10 +93,13 @@ def open_contacts(actor):
     zone = services.current_zone()
     active = services.active_sim_info()
     if zone is None or active is None or active.sim_id != actor.sim_id:
+        log("CONTACT_REJECT", "Список контактов недоступен [TEL-06]", "actor_id=" + str(actor.sim_id))
         return False
     manager = services.sim_info_manager()
+    household = actor.household.sim_info_gen() if actor.household is not None else ()
     contacts = read_contacts(
-        actor, manager.get, RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK
+        actor, manager.get, RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK,
+        household_members=household,
     )
     _phone = ContactSession(actor, zone, [
         (sim.sim_id, sim_name(sim), friendship, romance) for sim, friendship, romance in contacts

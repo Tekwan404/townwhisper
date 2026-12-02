@@ -1,10 +1,11 @@
-def read_contacts(actor, find_sim, friendship_track, romance_track):
+def read_contacts(actor, find_sim, friendship_track, romance_track, household_members=()):
     tracker = actor.relationship_tracker
     contacts = []
-    for sim_id in set(tracker.target_sim_gen()):
+    household = {sim.sim_id: sim for sim in household_members}
+    for sim_id in set(tracker.target_sim_gen()) | set(household):
         if sim_id == actor.sim_id:
             continue
-        sim = find_sim(sim_id)
+        sim = household.get(sim_id) or find_sim(sim_id)
         if sim is None or not getattr(sim, "is_human", True):
             continue
         friendship = float(tracker.get_relationship_score(sim_id, track=friendship_track))
