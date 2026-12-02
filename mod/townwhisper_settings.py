@@ -8,11 +8,24 @@ from townwhisper_branch import local_data_path
 from townwhisper_native_speech import show_game_options
 
 
-DEFAULTS = {"bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False, "story_notes": False, "memory_panel": False, "promises": False}
-LABELS = {"bubbles": "Облачки", "autonomy": "Автономные разговоры", "actions": "Действия симов",
-          "weighted_outcomes": "Вес разговора", "story_notes": "Личность и заметки мира",
-          "memory_panel": "Панель памяти", "promises": "Исполнение обещаний"}
+DEFAULTS = {
+    "bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False,
+    "story_notes": False, "memory_panel": False, "promises": False, "contextual_autonomy": False,
+    "autonomy_limit": 3,
+}
+LABELS = {
+    "bubbles": "Облачки", "autonomy": "Автономные разговоры", "actions": "Действия симов",
+    "weighted_outcomes": "Вес разговора", "story_notes": "Личность и заметки мира",
+    "memory_panel": "Панель памяти", "promises": "Исполнение обещаний",
+    "contextual_autonomy": "Контекстная автономия", "autonomy_limit": "Автономных запросов за час",
+}
 _session = None
+
+
+def valid_value(key, value):
+    if key == "autonomy_limit":
+        return type(value) is int and 0 <= value <= 12
+    return key in DEFAULTS and type(value) is bool
 
 
 def load_settings():
@@ -23,7 +36,7 @@ def load_settings():
         saved = {}
     if not isinstance(saved, dict):
         saved = {}
-    return {key: saved[key] if type(saved.get(key)) is bool else default for key, default in DEFAULTS.items()}
+    return {key: saved[key] if valid_value(key, saved.get(key)) else default for key, default in DEFAULTS.items()}
 
 
 def get_setting(key):
@@ -32,7 +45,7 @@ def get_setting(key):
 
 def save_setting(key, value):
     path = local_data_path("settings.json")
-    if path is None or key not in DEFAULTS or type(value) is not bool:
+    if path is None or not valid_value(key, value):
         return False
     settings = load_settings()
     settings[key] = value
@@ -44,6 +57,9 @@ def save_setting(key, value):
         if key == "promises" and value:
             from townwhisper_promise_ui import install_promise_alarm
             install_promise_alarm(services.current_zone())
+        if key == "contextual_autonomy" and value:
+            from townwhisper_director import director
+            director.install_alarm(services.current_zone())
         return True
     except OSError:
         return False
@@ -58,7 +74,7 @@ def set_game_option(session: str = "", key: str = "", value: str = "", _connecti
     if _session is None or session != _session[0] or value not in ("0", "1"):
         return
     _, actor, zone = _session
-    if current(actor, zone) and not save_setting(key, value == "1"):
+    if current(actor, zone) and key in ("bubbles", "autonomy", "actions") and not save_setting(key, value == "1"):
         from phase0_dialogue import show_reply
         show_reply(actor, "Настройки Townwhisper", "Не удалось записать настройку.")
 
@@ -99,6 +115,25 @@ def show_fallback_option(actor, zone, remaining):
             offer_story_editor(actor, zone)
         return
     key = remaining[0]
+    if key == "autonomy_limit":
+        from townwhisper_forms import confirm, text_form
+
+        def set_limit(values):
+            if not current(actor, zone):
+                return
+            entered = values["limit"]
+            if entered.isascii() and entered.isdecimal():
+                save_setting(key, int(entered))
+            show_fallback_option(actor, zone, remaining[1:])
+
+        def edit_limit():
+            text_form(actor, "Настройки Townwhisper", f"{LABELS[key]}: {get_setting(key)}. Введите от 0 до 12.",
+                      (("limit", 2, LABELS[key]),), set_limit,
+                      on_cancel=lambda: show_fallback_option(actor, zone, remaining[1:]))
+
+        confirm(actor, "Настройки Townwhisper", f"{LABELS[key]}: {get_setting(key)}.",
+                "Изменить", edit_limit, on_cancel=lambda: show_fallback_option(actor, zone, remaining[1:]))
+        return
     was_enabled = get_setting(key)
     dialog = UiDialogOkCancel.TunableFactory().default(
         actor, title=localized("Настройки Townwhisper"), text=localized(LABELS[key]),

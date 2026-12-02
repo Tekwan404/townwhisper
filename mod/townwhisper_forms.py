@@ -11,7 +11,7 @@ from ui.ui_dialog_generic import UiDialogTextInputOkCancel
 from ui.ui_text_input import UiTextInput, _TextInputLengthFixed
 
 
-def text_form(actor, title, body, fields, on_submit, button="Сохранить", portrait=None):
+def text_form(actor, title, body, fields, on_submit, button="Сохранить", portrait=None, on_cancel=None):
     from phase0_dialogue import localized
 
     inputs = AttributeDict()
@@ -28,18 +28,26 @@ def text_form(actor, title, body, fields, on_submit, button="Сохранить"
     def submit(response):
         if response.accepted:
             on_submit({key: response.text_input_responses.get(key, "").strip()[:limit] for key, limit, _ in fields})
+        elif on_cancel is not None:
+            on_cancel()
 
     dialog.show_dialog(on_response=submit, icon_override=IconInfoData(obj_instance=portrait or actor))
 
 
-def confirm(actor, title, body, button, on_confirm):
+def confirm(actor, title, body, button, on_confirm, on_cancel=None):
     from phase0_dialogue import localized
 
     dialog = UiDialogOkCancel.TunableFactory().default(
         actor, title=localized(title), text=localized(body),
         text_ok=localized(button), text_cancel=localized("Отмена"),
     )
-    dialog.show_dialog(on_response=lambda response: on_confirm() if response.accepted else None)
+    def submit(response):
+        if response.accepted:
+            on_confirm()
+        elif on_cancel is not None:
+            on_cancel()
+
+    dialog.show_dialog(on_response=submit)
 
 
 def service_request(actor, path, payload, token, is_current, callback, timeout=10, transport=None):

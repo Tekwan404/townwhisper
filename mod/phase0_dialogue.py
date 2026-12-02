@@ -186,6 +186,8 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
             str(listener.sim_id), prompt, actor_sim_id=context[0], game_context=game_context,
             previous_operation_id=earlier, branch_id=context[4], style=style, scene_id=scene_id, autonomous=autonomous,
         ))
+        if autonomous:
+            turns[-1]["autonomy_limit"] = get_setting("autonomy_limit")
         if context[4] and get_setting("story_notes"):
             turns[-1]["use_story"] = True
         if context[4] and get_setting("promises"):
@@ -194,12 +196,12 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
         listeners_by_turn.append(listener_context)
     if not turns:
         show_reply(sim_info, "Контекст сима недоступен", "Выберите другого сима и повторите попытку.")
-        return
+        return False
     result = request_async(exchange_scene, turns, token) if len(turns) > 1 else request_async(exchange, turns[0], token)
     deadline = time.monotonic() + CHAT_TIMEOUT_SECONDS
 
     def check_reply(_alarm):
-        if not is_current_context(context):
+        if not is_current_context(context) or (context[4] and context[4] != current_branch(services)):
             clear_chat_alarm()
             return
         try:
@@ -224,6 +226,7 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
         sim_info, clock.interval_in_real_seconds(1), check_reply, repeating=True, cross_zone=False
     )
     _chat_context = context
+    return True
 
 
 def start_autonomous_chat(actor, recipient, opening):
@@ -242,9 +245,8 @@ def start_autonomous_chat(actor, recipient, opening):
     token = read_local_token()
     if not valid_token(token):
         return False
-    send_chat(actor, (str(actor.sim_id), zone, recipient, True, current_branch(services)),
-              token, opening, None, autonomous=True)
-    return True
+    return send_chat(actor, (str(actor.sim_id), zone, recipient, True, current_branch(services)),
+                     token, opening, None, autonomous=True)
 
 
 def show_turn(sim_info, context, turn, style="normal"):

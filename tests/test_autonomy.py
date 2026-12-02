@@ -52,7 +52,8 @@ class AutonomyTests(unittest.TestCase):
                 localized=Mock(), open_pie_chat=Mock(), show_reply=Mock(), sim_name=lambda sim: sim.full_name
             ),
             "townwhisper_branch": SimpleNamespace(local_data_path=Mock()),
-            "townwhisper_settings": SimpleNamespace(get_setting=lambda key: False),
+            "townwhisper_native_speech": SimpleNamespace(_trace=Mock()),
+            "townwhisper_settings": SimpleNamespace(get_setting=lambda key: 3 if key == "autonomy_limit" else False),
             "townwhisper_director_rules": sys.modules[InitiativeBudget.__module__],
         }
         source = Path(__file__).resolve().parents[1] / "mod" / "townwhisper_director.py"
@@ -69,3 +70,20 @@ class AutonomyTests(unittest.TestCase):
                 module.director.handle_event(active, 123, resolver)
                 notify.assert_called_once()
                 self.assertEqual(notify.call_args.args[:2], (active, contact))
+
+    def test_context_changes_require_proximity_and_use_game_time(self):
+        from mod.townwhisper_director_rules import ContactObservations
+
+        observations = ContactObservations()
+
+        def tick(minute, *contacts):
+            return list(observations.sample(minute, contacts))
+
+        self.assertEqual(tick(420, (1, (20, 0), "happy")), [])
+        self.assertEqual(tick(425, (1, (25, 0), "happy")), [(1, "relationship_shift")])
+        self.assertEqual(tick(430, (1, (25, 0), "sad")), [(1, "mood_change")])
+        self.assertEqual(tick(450, (1, (25, 0), "sad")), [(1, "long_proximity")])
+        self.assertEqual(tick(455, (1, (25, 0), "sad")), [])
+        self.assertEqual(tick(1860, (1, (25, 0), "sad")), [(1, "new_day")])
+        self.assertEqual(tick(1865), [])
+        self.assertEqual(tick(1870, (1, (25, 0), "happy")), [])

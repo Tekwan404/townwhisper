@@ -75,6 +75,7 @@ class TurnRequest(BaseModel):
     speech_style: Literal["normal", "whisper", "shout", "thought"] | None = None
     scene_id: UUID | None = None
     autonomous: Literal[True] | None = None
+    autonomy_limit: int | None = Field(default=None, strict=True, ge=0, le=12)
     game_context: CharacterContext | None = None
     use_story: Literal[True] | None = None
     allow_plans: Literal[True] | None = None
@@ -344,7 +345,7 @@ def model_turn(request, turn):
                         romance_delta=turn.get("romance_delta"), plan=plan)
 
 
-async def claim_autonomous_call(conn, operation_id):
+async def claim_autonomous_call(conn, operation_id, limit):
     async with conn.transaction():
         await conn.execute("SELECT pg_advisory_xact_lock(31459, 31457)")
         await conn.execute("DELETE FROM townwhisper_autonomy_call WHERE started_at <= now() - interval '1 hour'")
@@ -352,7 +353,7 @@ async def claim_autonomous_call(conn, operation_id):
             """INSERT INTO townwhisper_autonomy_call (operation_id)
                SELECT %s WHERE (SELECT count(*) FROM townwhisper_autonomy_call) < %s
                ON CONFLICT DO NOTHING RETURNING operation_id""",
-            (operation_id, AUTONOMOUS_CALLS_PER_HOUR),
+            (operation_id, limit),
         )
         return await cursor.fetchone() is not None
 
@@ -385,7 +386,10 @@ async def store_turns(requests: list[TurnRequest]) -> list[TurnResponse]:
                 return [known[turn.operation_id] for turn in requests]
             ids = [row[0].operation_id for row in pending]
             try:
-                if requests[0].autonomous and not await claim_autonomous_call(conn, ids[0]):
+                limit = requests[0].autonomy_limit
+                if limit is None:
+                    limit = AUTONOMOUS_CALLS_PER_HOUR
+                if requests[0].autonomous and not await claim_autonomous_call(conn, ids[0], limit):
                     raise HTTPException(status_code=429, detail="Autonomous dialogue limit reached")
                 generated = await generate_pending(pending)
             except HTTPException:
