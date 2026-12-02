@@ -155,7 +155,7 @@ class MemoryEntry(RememberedTurn):
     actor_sim_id: SimId
     channel: Literal["in_person", "phone"]
     autonomous: bool
-    promise_status: Literal["pending", "claimed", "fulfilled", "unfulfilled"] | None
+    promise_status: Literal["pending", "claimed", "fulfilled", "unfulfilled", "handed_off"] | None
     promise_subject: str | None
 
 
@@ -188,6 +188,7 @@ async def create_invitation(request: InvitationRequest, authorization: str = Hea
     require_local_token(authorization)
     try:
         async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3, autocommit=True) as conn:
+            await conn.execute("SET lock_timeout = '4s'")
             return await store_invitation(conn, request)
     except psycopg.Error as error:
         logger.warning("Invitation storage failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
@@ -343,6 +344,10 @@ def fixture_reply(request, previous_turns, memories):
         reply = ("Помню: " if request.prompt.lower().startswith("помнишь") else "I remember: ") + (
             memories[0].get("memory") or memories[0]["player_message"]
         )[:360]
+        if memories[0].get("outcome") in ("fulfilled", "unfulfilled", "handed_off"):
+            result = {"fulfilled": "Встреча состоялась.", "unfulfilled": "Встреча не состоялась.",
+                      "handed_off": "Мы передали приглашение игре."}
+            reply = (reply[:340].rstrip() + " " + result[memories[0]["outcome"]])[:400]
     plan = None
     if request.plans_allowed and memory:
         if any(word in phrase for word in ("напиш", "text you", "message you", "приду", "visit")):

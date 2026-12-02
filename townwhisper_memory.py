@@ -43,7 +43,7 @@ async def recall_events(conn, branch, actor, recipient):
         f"""SELECT request->>'prompt', response->>'reply', response->>'memory', p.status
             FROM phase0_turn AS t LEFT JOIN townwhisper_promise p USING (operation_id)
             WHERE {PAIR_SCOPE} AND response->>'memory' IS NOT NULL
-            ORDER BY (p.place IS NOT NULL) DESC, t.created_at DESC LIMIT 3""",
+            ORDER BY (p.place IS NOT NULL) DESC, (response->>'importance')::int DESC NULLS LAST, t.created_at DESC LIMIT 3""",
         (str(branch), actor, recipient),
     )
     memories = []

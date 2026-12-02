@@ -28,7 +28,7 @@ class PromisePoll(PromiseScope):
 
 class PromiseReceipt(PromiseScope):
     operation_id: UUID
-    result: Literal["message_shown", "visit_unavailable", "sim_unavailable", "arrived", "date_unavailable"]
+    result: Literal["message_shown", "visit_unavailable", "sim_unavailable", "arrived", "date_unavailable", "date_queued"]
 
 
 async def store_promise(conn, request, response):
@@ -79,12 +79,16 @@ async def record_receipt(conn, request):
            UPDATE townwhisper_promise
            SET status = CASE WHEN (kind = 'phone_message' AND receipt.result = 'message_shown')
                                    OR (place IS NOT NULL AND kind = 'visit' AND receipt.result = 'arrived')
-                             THEN 'fulfilled' ELSE 'unfulfilled' END,
+                             THEN 'fulfilled'
+                             WHEN kind = 'date' AND receipt.result = 'date_queued' THEN 'handed_off'
+                             ELSE 'unfulfilled' END,
                message = CASE WHEN kind = 'visit' AND receipt.result = 'arrived'
-                              THEN 'Уже на участке. Увидимся!' ELSE message END,
+                              THEN 'Уже на участке. Увидимся!'
+                              WHEN kind = 'date' AND receipt.result = 'date_queued'
+                              THEN 'Давай выберем место в окне игры.' ELSE message END,
                delivered_at = CASE WHEN (kind = 'phone_message' AND receipt.result = 'message_shown')
                                      OR (kind = 'visit' AND receipt.result IN ('arrived', 'visit_unavailable'))
-                                     OR (kind = 'date' AND receipt.result = 'date_unavailable')
+                                     OR (kind = 'date' AND receipt.result IN ('date_queued', 'date_unavailable'))
                                    THEN clock_timestamp() END
            FROM receipt
            WHERE branch_id = %s AND actor_sim_id = %s AND operation_id = %s AND status = 'claimed'
@@ -92,7 +96,7 @@ async def record_receipt(conn, request):
                   OR (kind = 'phone_message' AND receipt.result = 'message_shown')
                   OR (kind = 'visit' AND (receipt.result = 'visit_unavailable' OR
                                           (place IS NOT NULL AND receipt.result = 'arrived')))
-                  OR (kind = 'date' AND receipt.result = 'date_unavailable'))
+                  OR (kind = 'date' AND receipt.result IN ('date_queued', 'date_unavailable')))
            RETURNING status""",
         (request.result, request.branch_id, request.actor_sim_id, request.operation_id),
     )
