@@ -1,5 +1,6 @@
 package
 {
+    import flash.display.DisplayObject;
     import flash.display.Shape;
     import flash.display.Sprite;
     import flash.display.Stage;
@@ -7,6 +8,7 @@ package
     import flash.events.FocusEvent;
     import flash.events.KeyboardEvent;
     import flash.events.MouseEvent;
+    import flash.geom.Point;
     import flash.geom.Rectangle;
     import flash.events.TimerEvent;
     import flash.filters.DropShadowFilter;
@@ -59,9 +61,10 @@ package
         private static var typing:Shape;
         private static var typingTicks:int;
 
-        public static function Enable(stage:Stage):void
+        public static function Enable(stage:Stage, phoneButton:DisplayObject = null):void
         {
             if (!stage) return;
+            if (phoneButton) TownwhisperPhoneScreen.bindLauncher(phoneButton);
             if (!viewport)
             {
                 frames = new HudFrames("TownwhisperHudDialogue", show, clear);
@@ -513,14 +516,19 @@ package
             return field;
         }
 
-        private static function positionComposer(event:Event = null):void
+        internal static function positionComposer(event:Event = null):void
         {
-            if (!composer) return;
-            var scale:Number = Math.min(1, viewport.stageWidth * .22 / WIDTH, viewport.stageHeight * .30 / panelHeight);
+            if (!composer || threadMode || composer.parent != viewport) return;
+            var dock:Point = TownwhisperPhoneScreen.dockPoint(viewport);
+            var phone:Rectangle = TownwhisperPhoneScreen.openBounds(viewport);
+            var scale:Number = Math.min(1, viewport.stageWidth * .22 / WIDTH, viewport.stageHeight * .30 / panelHeight,
+                                        (dock.y - 12) / panelHeight);
+            if (scale <= 0) return;
+            var right:Number = viewport.stageWidth - WIDTH * scale - 12;
+            var left:Number = phone ? phone.right + 12 : dock.x;
             composer.scaleX = composer.scaleY = scale;
-            var reserve:Number = TownwhisperPhoneScreen.isOpen() ? viewport.stageWidth * .22 + 12 : 0;
-            composer.x = viewport.stageWidth - WIDTH * scale - 18 - reserve;
-            composer.y = viewport.stageHeight - panelHeight * scale - 66;
+            composer.x = Math.max(12, Math.min(left, right));
+            composer.y = dock.y - panelHeight * scale;
         }
 
         private static function bindInput():void

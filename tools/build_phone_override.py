@@ -214,7 +214,9 @@ def make_hud_hook(source):
 getlex QName(PackageNamespace(""),"HudConversation")
 getlocal0
 getproperty QName(PackageNamespace(""),"stage")
-callpropvoid QName(PackageNamespace(""),"Enable"), 1
+getlocal0
+getproperty QName(PackageNamespace(""),"btnPhone")
+callpropvoid QName(PackageNamespace(""),"Enable"), 2
 ''', 1) + "\n"
 
 

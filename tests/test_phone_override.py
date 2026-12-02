@@ -1,7 +1,7 @@
 import struct
 import unittest
 
-from tools.build_phone_override import make_hook, read_movie, read_symbols, tag_payload, transplant_phone_code
+from tools.build_phone_override import make_hook, make_hud_hook, read_movie, read_symbols, tag_payload, transplant_phone_code
 
 
 def tag(kind, payload):
@@ -70,3 +70,23 @@ protected function SetScreen(param1:int, param2:int) : void
         self.assertIn('callproperty QName(PackageNamespace(""),"Mount"), 9', result)
         self.assertIn('tw_stock_screen:', result)
         self.assertTrue(result.rstrip().endswith("end ; body"))
+
+
+    def test_hud_hook_passes_the_native_phone_button_to_the_view(self):
+        source = """
+override public function Initialize() : void
+{
+    method
+        body
+            getlocal0
+            callsupervoid QName(PackageNamespace(""),"Initialize"), 0
+            returnvoid
+        end ; body
+    end ; method
+}
+"""
+        result = make_hud_hook(source)
+        self.assertIn('getproperty QName(PackageNamespace(""),"btnPhone")', result)
+        self.assertIn('callpropvoid QName(PackageNamespace(""),"Enable"), 2', result)
+        self.assertEqual(result.count("callsupervoid"), 1)
+        self.assertIn("returnvoid", result)

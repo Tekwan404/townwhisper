@@ -17,6 +17,7 @@ package
     import flash.filters.DropShadowFilter;
     import flash.geom.Matrix;
     import flash.geom.Point;
+    import flash.geom.Rectangle;
     import flash.utils.Timer;
     import gamedata.Gameplay.InteractionMenu.InteractionCategory;
     import olympus.io.CommunicationManager;
@@ -28,7 +29,8 @@ package
         private static const WIDTH:int = 328;
         private static const HEIGHT:int = 462;
         private static const SCREEN_MARGIN:int = 18;
-        private static const HUD_MARGIN:int = 66;
+        private static const BUTTON_GAP_RATIO:Number = .009;
+        private static const FALLBACK_BAR_RATIO:Number = .11;
         private static const GOLD:uint = TownwhisperTheme.GOLD;
         private static const INK:uint = TownwhisperTheme.INK;
         private static const MUTED:uint = TownwhisperTheme.MUTED;
@@ -40,6 +42,7 @@ package
         private static const TILE_COLORS:Array = [0x3B635E, 0x535481, 0x82584F, 0x43647D, 0x6E554C, 0x69577F];
         private static var theme:int = 0;
         private static var hotkeyStage:Stage;
+        private static var launcher:DisplayObject;
         private static var mounted:TownwhisperPhoneScreen;
         private static var pendingPage:Sprite;
         private static var pendingShown:Function;
@@ -48,6 +51,27 @@ package
         private var activePage:Sprite;
         private var expanded:Boolean;
         private var categories:Array;
+
+        internal static function bindLauncher(button:DisplayObject):void
+        {
+            launcher = button;
+        }
+
+        internal static function dockPoint(stage:Stage):Point
+        {
+            if (launcher && launcher.stage == stage && launcher.visible)
+            {
+                var bounds:Rectangle = launcher.getBounds(stage);
+                if (!bounds.isEmpty() && bounds.top >= stage.stageHeight * .5 && bounds.top <= stage.stageHeight)
+                    return new Point(bounds.left, bounds.top - stage.stageHeight * BUTTON_GAP_RATIO);
+            }
+            return new Point(SCREEN_MARGIN, stage.stageHeight * (1 - FALLBACK_BAR_RATIO));
+        }
+
+        internal static function openBounds(stage:Stage):Rectangle
+        {
+            return isOpen() && mounted.stage == stage ? mounted.getBounds(stage) : null;
+        }
 
         public static function isOpen():Boolean
         {
@@ -192,8 +216,8 @@ package
             var verticalScale:Number = Math.abs(unit.y - origin.y);
             if (horizontalScale < .001 || verticalScale < .001) return;
 
-            var right:Number = stage.stageWidth - SCREEN_MARGIN;
-            var bottom:Number = stage.stageHeight - HUD_MARGIN;
+            var dock:Point = dockPoint(stage);
+            var bottom:Number = dock.y;
             var frameWidth:Number = expanded ? MessengerVisuals.WIDTH : WIDTH;
             var frameHeight:Number = expanded ? MessengerVisuals.HEIGHT : HEIGHT;
             var fit:Number = Math.min(1, stage.stageWidth * (expanded ? .30 : .22) / (frameWidth * horizontalScale),
@@ -203,17 +227,19 @@ package
             scaleX = scaleY = fit;
             var widthInStage:Number = frameWidth * fit * horizontalScale;
             var heightInStage:Number = frameHeight * fit * verticalScale;
-            var left:Number = right - widthInStage;
+            var left:Number = Math.max(SCREEN_MARGIN, Math.min(dock.x, stage.stageWidth - SCREEN_MARGIN - widthInStage));
             var top:Number = bottom - heightInStage;
             var placement:Point = parent.globalToLocal(new Point(left, top));
             x = placement.x;
             y = placement.y;
+            HudConversation.positionComposer();
         }
 
         private function onDetach(event:Event):void
         {
             if (event.target != this) return;
             if (mounted == this) mounted = null;
+            HudConversation.positionComposer();
             var content:Sprite = activePage;
             activePage = null;
             expanded = false;
