@@ -19,7 +19,7 @@ from townwhisper_local_reply import local_reply
 from townwhisper_phone_api import install_phone
 from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, claim_due, record_receipt, store_promise
 from townwhisper_provider import (
-    InvalidProviderReply, ProviderBudgetExhausted, ProviderConfig, ProviderError, request_reply, validate_plan,
+    InvalidProviderReply, ProviderBudgetExhausted, ProviderConfig, ProviderError, plan_invitation, request_reply, validate_plan,
 )
 from townwhisper_story import StoryNotes, StoryUpdate, load_story, save_story
 
@@ -189,7 +189,8 @@ async def create_invitation(request: InvitationRequest, authorization: str = Hea
     try:
         async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3, autocommit=True) as conn:
             await conn.execute("SET lock_timeout = '4s'")
-            return await store_invitation(conn, request)
+            planner = (lambda invitation: plan_invitation(PROVIDER, invitation)) if PROVIDER else None
+            return await store_invitation(conn, request, planner)
     except psycopg.Error as error:
         logger.warning("Invitation storage failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
         raise HTTPException(status_code=503, detail="Invitation storage unavailable") from None

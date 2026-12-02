@@ -168,11 +168,22 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(self.api("/v1/invitations", visit), accepted)
         self.assertEqual(self.api("/v1/phone/thread", scope)["messages"], [
             {"outgoing": True, "body": "Приходи через два часа"},
-            {"outgoing": False, "body": "Договорились. Увидимся через 2 часа!"},
+            {"outgoing": False, "body": "Договорились. Увидимся через 2 часа!\nДоговорились: сегодня, 04:00 · дома"},
         ])
         actor_scope = {key: value for key, value in scope.items() if key != "sim_id"}
         self.assertIsNone(self.api("/v1/promises/due", dict(actor_scope, game_minute=239))["promise"])
         self.assertEqual(self.api("/v1/promises/due", dict(actor_scope, game_minute=240))["promise"]["kind"], "visit")
+
+    def test_calendar_invitation_uses_fixture_fallback_without_losing_weekday(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "91", "sim_id": "92"}
+        visit = dict(scope, operation_id=self.payload()["operation_id"], game_minute=1920,
+                     kind="date", when="unspecified", place="current_lot", eligible=True, adults=True,
+                     busy=False, friendship=40, romance=40, mood="comfortable",
+                     message="В субботу вечером", channel="phone")
+        accepted = self.api("/v1/invitations", visit)
+        self.assertEqual(accepted["due_minute"], 9720)
+        self.assertEqual(accepted["plan_source"], "text")
+        self.assertIn("суббота, 18:00", accepted["summary"])
 
     def test_invitation_refuses_underage_dates_and_records_fallback(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "81", "sim_id": "82"}

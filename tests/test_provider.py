@@ -2,13 +2,28 @@ import asyncio
 import io
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from townwhisper_provider import CallBudget, ProviderConfig, ProviderError, parse_completion, parse_turn, request_reply
+from townwhisper_provider import CallBudget, ProviderConfig, ProviderError, parse_completion, parse_turn, plan_invitation, request_reply
 
 
 class ProviderTests(unittest.TestCase):
+    def test_invitation_model_plan_must_preserve_explicit_time_and_use_safe_place(self):
+        config = ProviderConfig("model", "http://127.0.0.1/v1", "test", 2)
+        invitation = SimpleNamespace(message="Приходи через два часа", kind="visit", game_minute=100, delay=120)
+        candidates = [
+            {"kind": "visit", "due_minute": 220, "place": "home"},
+            {"kind": "visit", "due_minute": 240, "place": "home"},
+            {"kind": "visit", "due_minute": 220, "place": "current_lot"},
+            {"kind": "date", "due_minute": 220, "place": "home"},
+            {"kind": "visit", "due_minute": True, "place": "home"},
+        ]
+        for body, expected in zip(candidates, [(120, "home"), None, None, None, None]):
+            with self.subTest(body=body), patch("townwhisper_provider._chat", return_value=json.dumps(body)):
+                self.assertEqual(asyncio.run(plan_invitation(config, invitation)), expected)
+
     def test_strict_reply_and_emotion_fallback(self):
         self.assertEqual(parse_completion('{"say":" Привет! ","emotion":"joy"}'), ("Привет!", "joy"))
         self.assertEqual(parse_completion('```json\n{"say":"Привет!","emotion":"wild"}\n```'),
