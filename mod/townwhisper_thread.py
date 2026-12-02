@@ -1,3 +1,5 @@
+from time import monotonic
+
 import services
 import sims4.commands
 from relationships.relationship_track import RelationshipTrack
@@ -12,7 +14,7 @@ from townwhisper_settings import current, get_setting
 from townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, encode_hud
 
 _thread = None
-_inflight = set()
+_inflight = {}
 
 
 class PhoneSession:
@@ -23,6 +25,10 @@ class PhoneSession:
         self.scope = {"branch_id": branch, "actor_sim_id": str(actor.sim_id), "sim_id": str(recipient.sim_id)}
         self.request_key = (branch, actor.sim_id, recipient.sim_id)
         self.revision = 0
+        self.messages = []
+        self.page_ends = []
+        self.older_end = 0
+        self.shown_end = 0
 
     def current(self):
         return (current(self.actor, self.zone) and get_setting("phone_messages")
@@ -35,22 +41,54 @@ class PhoneSession:
         if not result:
             show_reply(self.actor, "Переписка · Townwhisper", "Сервис переписки недоступен.")
             return
-        messages = result["messages"]
+        self.messages = result["messages"]
+        self.page_ends = []
+        self.show_page(len(self.messages))
+
+    def show_page(self, end):
+        from phase0_dialogue import sim_name
+
         self.parts = []
-        fields = []
-        for row in messages[-4:]:
-            fields.extend(("1" if row["outgoing"] else "0", row["body"][:95]))
+        self.shown_end = end
         title = sim_name(self.recipient)
-        frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread", self.key, title[:36], *fields)
+        sender_and_title = (self.key, title[:36])
+        fields = []
+        frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread", *sender_and_title, "0", "0")
+        start = end
+        for index in range(end - 1, max(-1, end - 5), -1):
+            row = self.messages[index]
+            candidate = ["1" if row["outgoing"] else "0", row["body"], *fields]
+            try:
+                frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread", *sender_and_title,
+                                   int(index > 0), int(bool(self.page_ends)), *candidate)
+            except ValueError:
+                break
+            start, fields = index, candidate
+        self.older_end = start if start < end else 0
 
         def fallback():
-            lines = [("Вы" if row["outgoing"] else title) + ": " + row["body"] for row in messages[-4:]]
+            lines = [("Вы" if row["outgoing"] else title) + ": " + row["body"] for row in self.messages[max(0, end - 4):end]]
             text_form(self.actor, "Переписка · " + title, "\n\n".join(lines) or "Напишите первое сообщение.",
                       (("message", 500, "Сообщение"),),
-                      lambda values: self.send(values["message"]), button="Отправить", portrait=self.recipient)
+                      lambda values: self.send(values["message"]), button="Отправить", portrait=self.recipient,
+                      on_cancel=self.close)
 
-        if not send_widget_frame(self.actor, frame, self.visible, HUD_DIALOGUE_PREFIX, "hud-thread-received", fallback):
+        if start == end and end > 0:
             fallback()
+        elif not send_widget_frame(self.actor, frame, self.visible, HUD_DIALOGUE_PREFIX, "hud-thread-received", fallback):
+            fallback()
+
+    def navigate(self, action):
+        if action == "older" and self.older_end:
+            self.page_ends.append(self.shown_end)
+            self.show_page(self.older_end)
+        elif action == "newer" and self.page_ends:
+            self.show_page(self.page_ends.pop())
+
+    def close(self):
+        global _thread
+        if _thread is self:
+            _thread = None
 
     def visible(self):
         return _thread is self and self.current()
@@ -64,6 +102,10 @@ class PhoneSession:
     def send(self, prompt, incoming=False):
         from phase0_dialogue import CHAT_TIMEOUT_SECONDS, show_native_notice, sim_name, turn_payload
 
+        now = monotonic()
+        for key, expires in tuple(_inflight.items()):
+            if expires <= now:
+                _inflight.pop(key, None)
         if not self.current() or (not incoming and not self.visible()) or self.request_key in _inflight:
             return False
         try:
@@ -82,21 +124,26 @@ class PhoneSession:
         if get_setting("promises"):
             from townwhisper_promise_ui import add_promise_context
             add_promise_context(turn)
-        _inflight.add(self.request_key)
+        expires = now + CHAT_TIMEOUT_SECONDS
+        _inflight[self.request_key] = expires
+
+        def release():
+            if _inflight.get(self.request_key) == expires:
+                _inflight.pop(self.request_key)
 
         def valid():
             valid_now = self.current()
             if not valid_now:
-                _inflight.discard(self.request_key)
+                release()
             return valid_now
 
         def finished(result):
-            _inflight.discard(self.request_key)
+            release()
             if result and incoming:
                 show_native_notice(self.actor, self.recipient, sim_name(self.recipient) + " · Сообщение", result["reply"])
             elif result is None and not incoming and self.visible():
                 show_native_notice(self.actor, self.recipient, "Переписка · Townwhisper", "Ответ недоступен.")
-            if _thread and _thread.request_key == self.request_key and _thread.visible():
+            if not incoming and _thread and _thread.request_key == self.request_key and _thread.visible():
                 _thread.refresh()
 
         service_request(self.actor, None, turn, self.token, valid, finished,
@@ -137,12 +184,14 @@ def start_incoming(actor, recipient, text):
 
 @sims4.commands.Command("townwhisper.phone_compose", command_type=sims4.commands.CommandType.Live)
 def phone_compose(session: str = "", action: str = "", chunk: str = "", _connection=None):
-    global _thread
     thread = _thread
     if thread is None or session != thread.key or not thread.visible():
         return
     if action == "cancel":
-        _thread = None
+        thread.close()
+        return
+    if action in ("older", "newer"):
+        thread.navigate(action)
         return
     if action == "send":
         parts, thread.parts = thread.parts, []

@@ -39,8 +39,8 @@ def open_memory_panel(actor, recipient):
                           "unfulfilled": "невыполнено"}
                 status = labels[entry["promise_status"]]
                 subtitle = f"Обещание ({status}): {entry['promise_subject'][:130]}\n"
-            lines.append(f"{number}. {subtitle}{sim_name(initiator)}: {entry['player_message'][:75]}\n"
-                         f"{sim_name(respondent)}: {entry['recipient_reply'][:100]}")
+            player_line = "" if entry["autonomous"] else f"{sim_name(initiator)}: {entry['player_message'][:75]}\n"
+            lines.append(f"{number}. {subtitle}{player_line}{sim_name(respondent)}: {entry['recipient_reply'][:100]}")
         if not entries:
             lines.append("Записей нет.")
         commands = ["Введите запрос для поиска или номер записи для удаления.", "Досье: 0."]

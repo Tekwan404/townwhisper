@@ -123,8 +123,14 @@ def show_fallback_option(actor, zone, remaining):
         return
     if not remaining:
         if get_setting("story_notes"):
-            from townwhisper_story_ui import offer_story_editor
-            offer_story_editor(actor, zone)
+            from townwhisper_forms import confirm
+
+            def edit_story():
+                if current(actor, zone):
+                    from townwhisper_story_ui import offer_story_editor
+                    offer_story_editor(actor, zone)
+
+            confirm(actor, LABELS["story_notes"], "Открыть редактор персонажей и мира?", "Открыть", edit_story)
         return
     key = remaining[0]
     if key == "ordinary_socials":

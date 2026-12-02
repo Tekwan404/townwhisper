@@ -87,7 +87,7 @@ package
                 compose(fields[1], fields[2]);
                 return;
             }
-            if (fields[0] == "thread" && fields.length >= 3 && fields.length <= 11 &&
+            if (fields[0] == "thread" && fields.length >= 5 && fields.length <= 13 &&
                 fields.length % 2 == 1 && /^[0-9a-f]{32}$/.test(fields[1]))
             {
                 thread(fields);
@@ -166,25 +166,33 @@ package
             lettering(composer, fields[2].substr(0, 32), 20, 23, 1.62, INK);
             button(composer, 364, 13, 32, "X", cancel);
 
-            for (var i:int = 3; i < fields.length; i += 2)
+            var messageHeight:int = Math.min(222, Math.floor(226 / Math.max(1, (fields.length - 5) / 2)));
+            for (var i:int = 5; i < fields.length; i += 2)
             {
                 var outgoing:Boolean = fields[i] == "1";
                 var x:int = outgoing ? 105 : 20;
-                var y:int = 58 + (i - 3) * 28;
+                var y:int = 58 + (i - 5) / 2 * messageHeight;
                 composer.graphics.beginFill(outgoing ? 0x335F60 : 0x25495F);
-                composer.graphics.drawRoundRect(x, y, 291, 51, 18);
+                composer.graphics.drawRoundRect(x, y, 291, messageHeight - 5, 18);
                 composer.graphics.endFill();
                 var message:TextField = new TextField();
                 message.x = x + 9;
                 message.y = y + 5;
                 message.width = 272;
-                message.height = 43;
-                message.multiline = message.wordWrap = true;
+                message.height = messageHeight - 12;
+                message.multiline = message.wordWrap = message.mouseWheelEnabled = true;
                 message.defaultTextFormat = new TextFormat("Arial", 14, INK);
                 message.text = fields[i + 1];
                 composer.addChild(message);
             }
-            if (fields.length == 3) lettering(composer, "Сообщений пока нет", 22, 73, 1.4, GOLD);
+            if (fields.length == 5) lettering(composer, "Сообщений пока нет", 22, 73, 1.4, GOLD);
+            var threadKey:String = session;
+            if (fields[3] == "1") button(composer, 20, 340, 86, "Раньше", function():void {
+                CommunicationManager.PostServerCommand("townwhisper.phone_compose", threadKey, "older");
+            });
+            if (fields[4] == "1") button(composer, 115, 340, 86, "Позже", function():void {
+                CommunicationManager.PostServerCommand("townwhisper.phone_compose", threadKey, "newer");
+            });
 
             input = new TextField();
             input.type = TextFieldType.INPUT;

@@ -65,4 +65,6 @@ A scoped turn with `allow_plans: true` and an integer `game_minute` accepts an o
 
 ### In-game phone chat
 
-A dialogue turn with `channel: "phone"` requires a branch and two distinct Sims. It stores a regular pair exchange with scripted world effects disabled. An autonomous phone turn stores only the reply as an incoming chat message. `POST /v1/phone/thread` takes the memory scope and returns the latest 12 messages in chronological order as `{outgoing, body}`, including delivered phone promises.
+A dialogue turn with `channel: "phone"` requires a branch and two distinct Sims. It stores a regular pair exchange with scripted world effects disabled. An autonomous phone turn stores only the reply as an incoming chat message. `POST /v1/phone/thread` takes the memory scope and returns the latest 12 messages in chronological order as `{outgoing, body}`, including delivered phone promises and visit follow-up messages.
+
+If both attempts produce invalid dialogue, or the process has used its provider call budget, the dialogue endpoint returns its local fixture with `source: "fixture"`. HTTP and transport failures retain the server error response.

@@ -11,7 +11,7 @@ from ui.ui_dialog_generic import UiDialogTextInputOkCancel
 from ui.ui_text_input import UiTextInput, _TextInputLengthFixed
 
 
-def text_form(actor, title, body, fields, on_submit, button="Сохранить", portrait=None, on_cancel=None):
+def text_form(actor, title, body, fields, on_submit, button="Сохранить", portrait=None, on_cancel=None, initial=None):
     from phase0_dialogue import localized
 
     inputs = AttributeDict()
@@ -27,11 +27,15 @@ def text_form(actor, title, body, fields, on_submit, button="Сохранить"
 
     def submit(response):
         if response.accepted:
-            on_submit({key: response.text_input_responses.get(key, "").strip()[:limit] for key, limit, _ in fields})
+            values = response.text_input_responses
+            on_submit({key: values.get(key, (initial or {}).get(key, "")).strip()[:limit] for key, limit, _ in fields})
         elif on_cancel is not None:
             on_cancel()
 
-    dialog.show_dialog(on_response=submit, icon_override=IconInfoData(obj_instance=portrait or actor))
+    options = {}
+    if initial is not None:
+        options["text_input_overrides"] = {key: localized(initial.get(key, "")) for key, _, _ in fields}
+    dialog.show_dialog(on_response=submit, icon_override=IconInfoData(obj_instance=portrait or actor), **options)
 
 
 def confirm(actor, title, body, button, on_confirm, on_cancel=None):
