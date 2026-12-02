@@ -40,7 +40,7 @@ def widget_status(state: str = "", _connection=None):
     elif state == "unloaded":
         _ready.discard(PREFIX)
     elif state not in ("received", "rejected", "phone-received", "hud-phone-received",
-                       "hud-composer-received", "hud-options-received", "hud-speech-queued",
+                       "hud-composer-received", "hud-options-received", "hud-thread-received", "hud-speech-queued",
                        "hud-speech-bound", "hud-wire-rejected"):
         return
     _trace(state)

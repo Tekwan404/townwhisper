@@ -1,0 +1,159 @@
+import services
+import sims4.commands
+from relationships.relationship_track import RelationshipTrack
+from uuid import uuid4
+
+from phase0_context import collect_context
+from phase0_wire import exchange, normalize_prompt
+from townwhisper_branch import current_branch
+from townwhisper_forms import service_request, text_form
+from townwhisper_native_speech import send_widget_frame
+from townwhisper_settings import current, get_setting
+from townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, encode_hud
+
+_thread = None
+_inflight = set()
+
+
+class PhoneSession:
+    def __init__(self, actor, recipient, token, zone, branch):
+        self.actor, self.recipient, self.token, self.zone, self.branch = actor, recipient, token, zone, branch
+        self.key = uuid4().hex
+        self.parts = []
+        self.scope = {"branch_id": branch, "actor_sim_id": str(actor.sim_id), "sim_id": str(recipient.sim_id)}
+        self.request_key = (branch, actor.sim_id, recipient.sim_id)
+        self.revision = 0
+
+    def current(self):
+        return (current(self.actor, self.zone) and get_setting("phone_messages")
+                and current_branch(services) == self.branch
+                and services.sim_info_manager().get(self.recipient.sim_id) is self.recipient)
+
+    def render(self, result):
+        from phase0_dialogue import show_reply, sim_name
+
+        if not result:
+            show_reply(self.actor, "Переписка · Townwhisper", "Сервис переписки недоступен.")
+            return
+        messages = result["messages"]
+        self.parts = []
+        fields = []
+        for row in messages[-4:]:
+            fields.extend(("1" if row["outgoing"] else "0", row["body"][:95]))
+        title = sim_name(self.recipient)
+        frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread", self.key, title[:36], *fields)
+
+        def fallback():
+            lines = [("Вы" if row["outgoing"] else title) + ": " + row["body"] for row in messages[-4:]]
+            text_form(self.actor, "Переписка · " + title, "\n\n".join(lines) or "Напишите первое сообщение.",
+                      (("message", 500, "Сообщение"),),
+                      lambda values: self.send(values["message"]), button="Отправить", portrait=self.recipient)
+
+        if not send_widget_frame(self.actor, frame, self.visible, HUD_DIALOGUE_PREFIX, "hud-thread-received", fallback):
+            fallback()
+
+    def visible(self):
+        return _thread is self and self.current()
+
+    def refresh(self):
+        self.revision += 1
+        revision = self.revision
+        service_request(self.actor, "/v1/phone/thread", self.scope, self.token,
+                        lambda: revision == self.revision and self.visible(), self.render)
+
+    def send(self, prompt, incoming=False):
+        from phase0_dialogue import CHAT_TIMEOUT_SECONDS, show_native_notice, sim_name, turn_payload
+
+        if not self.current() or (not incoming and not self.visible()) or self.request_key in _inflight:
+            return False
+        try:
+            prompt = normalize_prompt(prompt)
+            profile = collect_context(self.actor, self.recipient, RelationshipTrack.FRIENDSHIP_TRACK,
+                                      RelationshipTrack.ROMANCE_TRACK)
+        except (AttributeError, TypeError, ValueError):
+            return False
+        turn = turn_payload(self.scope["sim_id"], prompt, actor_sim_id=self.scope["actor_sim_id"],
+                            game_context=profile, branch_id=self.branch, scene_id=str(uuid4()), autonomous=incoming)
+        turn["channel"] = "phone"
+        if incoming:
+            turn["autonomy_limit"] = get_setting("autonomy_limit")
+        if get_setting("story_notes"):
+            turn["use_story"] = True
+        if get_setting("promises"):
+            from townwhisper_promise_ui import add_promise_context
+            add_promise_context(turn)
+        _inflight.add(self.request_key)
+
+        def valid():
+            valid_now = self.current()
+            if not valid_now:
+                _inflight.discard(self.request_key)
+            return valid_now
+
+        def finished(result):
+            _inflight.discard(self.request_key)
+            if result and incoming:
+                show_native_notice(self.actor, self.recipient, sim_name(self.recipient) + " · Сообщение", result["reply"])
+            elif result is None and not incoming and self.visible():
+                show_native_notice(self.actor, self.recipient, "Переписка · Townwhisper", "Ответ недоступен.")
+            if _thread and _thread.request_key == self.request_key and _thread.visible():
+                _thread.refresh()
+
+        service_request(self.actor, None, turn, self.token, valid, finished,
+                        timeout=CHAT_TIMEOUT_SECONDS, transport=exchange)
+        return True
+
+
+def make_session(actor, recipient):
+    from phase0_dialogue import read_local_token, valid_token
+
+    branch, zone, token = current_branch(services), services.current_zone(), read_local_token()
+    if branch is not None and zone is not None and valid_token(token):
+        return PhoneSession(actor, recipient, token, zone, branch)
+    return None
+
+
+def open_thread(actor, recipient):
+    global _thread
+    from phase0_dialogue import show_reply
+
+    _thread = make_session(actor, recipient)
+    if _thread is None:
+        show_reply(actor, "Переписка · Townwhisper", "Откройте сохранённую игру с настроенным локальным сервисом.")
+        return False
+    _thread.refresh()
+    return True
+
+
+def start_incoming(actor, recipient, text):
+    from townwhisper_in_person import within_talking_distance
+
+    a, b = actor.get_sim_instance(), recipient.get_sim_instance()
+    if a is None or b is None or not within_talking_distance(a, b):
+        return False
+    session = make_session(actor, recipient)
+    return bool(session and session.send(text, incoming=True))
+
+
+@sims4.commands.Command("townwhisper.phone_compose", command_type=sims4.commands.CommandType.Live)
+def phone_compose(session: str = "", action: str = "", chunk: str = "", _connection=None):
+    global _thread
+    thread = _thread
+    if thread is None or session != thread.key or not thread.visible():
+        return
+    if action == "cancel":
+        _thread = None
+        return
+    if action == "send":
+        parts, thread.parts = thread.parts, []
+        if chunk == str(len(parts)):
+            try:
+                prompt = bytes.fromhex("".join(parts)).decode("utf-16-be")
+            except ValueError:
+                return
+            if not thread.send(prompt):
+                thread.refresh()
+        return
+    if (action == str(len(thread.parts)) and len(thread.parts) < 42 and 0 < len(chunk) <= 96
+            and len(chunk) % 4 == 0 and all(char in "0123456789abcdef" for char in chunk)):
+        thread.parts.append(chunk)

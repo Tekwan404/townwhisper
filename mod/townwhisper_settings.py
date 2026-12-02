@@ -11,12 +11,13 @@ from townwhisper_native_speech import show_game_options
 DEFAULTS = {
     "bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False,
     "story_notes": False, "memory_panel": False, "promises": False, "contextual_autonomy": False,
-    "autonomy_limit": 3,
+    "phone_messages": False, "phone_initiative": False, "autonomy_limit": 3,
 }
 LABELS = {
     "bubbles": "Облачки", "autonomy": "Автономные разговоры", "actions": "Действия симов",
     "weighted_outcomes": "Вес разговора", "story_notes": "Личность и заметки мира",
     "memory_panel": "Панель памяти", "promises": "Исполнение обещаний",
+    "phone_messages": "Переписка по телефону", "phone_initiative": "Первое сообщение от сима",
     "contextual_autonomy": "Контекстная автономия", "autonomy_limit": "Автономных запросов за час",
 }
 _session = None

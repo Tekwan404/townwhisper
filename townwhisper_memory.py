@@ -54,7 +54,8 @@ async def read_memory(
     words: list[str], limit: int,
 ) -> list[dict[str, str]]:
     cursor = await conn.execute(
-        f"""SELECT request->>'prompt', response->>'reply'
+        f"""SELECT CASE WHEN request->>'channel' = 'phone' AND request->>'autonomous' = 'true'
+                         THEN '' ELSE request->>'prompt' END, response->>'reply'
             FROM phase0_turn WHERE {PAIR_SCOPE} AND (
                 cardinality(%s::text[]) = 0 OR EXISTS (
                     SELECT 1 FROM unnest(%s::text[]) AS words(word)
@@ -102,3 +103,26 @@ async def read_entries(conn, branch, actor, recipient, query, offset):
              "memory": memory, "actor_sim_id": source, "channel": channel, "autonomous": bool(autonomous),
              "promise_status": status, "promise_subject": subject}
             for operation, prompt, reply, memory, source, channel, autonomous, status, subject in await cursor.fetchall()]
+
+
+async def read_phone_thread(conn, branch, actor, recipient):
+    cursor = await conn.execute(
+        f"""WITH conversation AS (
+                SELECT operation_id, created_at AS sent_at, request->>'actor_sim_id' AS actor,
+                       request->>'sim_id' AS recipient, request->>'prompt' AS prompt,
+                       response->>'reply' AS reply, request->>'autonomous' = 'true' AS autonomous
+                FROM phase0_turn WHERE request->>'channel' = 'phone' AND (({PAIR_SCOPE}) OR ({PAIR_SCOPE}))
+            ), messages AS (
+                SELECT operation_id, sent_at, actor AS sender, prompt AS body, 0 AS position
+                FROM conversation WHERE autonomous IS DISTINCT FROM true
+                UNION ALL
+                SELECT operation_id, sent_at, recipient, reply, 1 FROM conversation
+                UNION ALL
+                SELECT operation_id, delivered_at, sim_id, message, 1
+                FROM townwhisper_promise WHERE branch_id = %s AND actor_sim_id = %s AND sim_id = %s
+                    AND status = 'fulfilled' AND delivered_at IS NOT NULL AND message IS NOT NULL
+            )
+            SELECT sender, body FROM messages ORDER BY sent_at DESC, operation_id DESC, position DESC LIMIT 12""",
+        (str(branch), actor, recipient, str(branch), recipient, actor, branch, actor, recipient),
+    )
+    return [{"outgoing": sender == actor, "body": body} for sender, body in reversed(await cursor.fetchall())]

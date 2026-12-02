@@ -60,7 +60,7 @@ def phone_select(token: str = "", contact_id: str = "", _connection=None):
             _phone = None
             recipient = services.sim_info_manager().get(sim_id)
             if recipient is not None:
-                open_phone_chat(session.actor, recipient, describe_relationship(friendship, romance))
+                open_contact(session.actor, recipient, describe_relationship(friendship, romance))
             return
 
 
@@ -109,7 +109,15 @@ def open_contacts(actor):
         sim_id = selected[0]
         recipient = services.sim_info_manager().get(sim_id)
         if recipient is not None:
-            open_phone_chat(actor, recipient, descriptions[sim_id])
+            open_contact(actor, recipient, descriptions[sim_id])
 
     picker.show_dialog(on_response=on_select)
     return True
+
+
+def open_contact(actor, recipient, description):
+    from townwhisper_settings import get_setting
+    if get_setting("phone_messages"):
+        from townwhisper_thread import open_thread
+        return open_thread(actor, recipient)
+    return open_phone_chat(actor, recipient, description)

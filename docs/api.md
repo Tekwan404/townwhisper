@@ -62,3 +62,7 @@
 A scoped turn with `allow_plans: true` and an integer `game_minute` accepts an optional validated plan. Its fields are `kind` (`visit` or `phone_message`), `with_role: "player"`, `in_minutes` (5–1440), and `subject` (1–160 characters). The server binds both participants to the turn. A private aside or autonomous turn cannot schedule a promise.
 
 `POST /v1/promises/due` takes `branch_id`, `actor_sim_id`, and `game_minute`. It claims one due promise at a time. `POST /v1/promises/receipt` takes that scope, `operation_id` and `result` (`message_shown`, `visit_unavailable` or `sim_unavailable`). A claim with no receipt expires after 15 game minutes. An unclaimed promise expires after 180 game minutes past due. An unsupported visit remains unfulfilled.
+
+### In-game phone chat
+
+A dialogue turn with `channel: "phone"` requires a branch and two distinct Sims. It stores a regular pair exchange with scripted world effects disabled. An autonomous phone turn stores only the reply as an incoming chat message. `POST /v1/phone/thread` takes the memory scope and returns the latest 12 messages in chronological order as `{outgoing, body}`, including delivered phone promises.

@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_profile, recall_events
+from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_phone_thread, read_profile, recall_events
 from townwhisper_local_reply import local_reply
 from townwhisper_phone_api import install_phone
 from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, claim_due, record_receipt, store_promise
@@ -78,6 +78,7 @@ class TurnRequest(BaseModel):
     autonomy_limit: int | None = Field(default=None, strict=True, ge=0, le=12)
     game_context: CharacterContext | None = None
     use_story: Literal[True] | None = None
+    channel: Literal["phone"] | None = None
     allow_plans: Literal[True] | None = None
     game_minute: int | None = Field(default=None, strict=True, ge=0, le=1_000_000_000)
 
@@ -152,6 +153,15 @@ class MemoryEntry(RememberedTurn):
     promise_subject: str | None
 
 
+class PhoneLine(BaseModel):
+    outgoing: bool
+    body: str
+
+
+class PhoneThread(BaseModel):
+    messages: list[PhoneLine]
+
+
 class EntriesResponse(BaseModel):
     entries: list[MemoryEntry]
     has_more: bool
@@ -216,6 +226,18 @@ async def get_memory(request: MemoryRequest, authorization: str = Header(default
     except psycopg.Error as error:
         logger.warning("Memory storage failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
         raise HTTPException(status_code=503, detail="Dialogue storage unavailable") from None
+
+
+@app.post("/v1/phone/thread", response_model=PhoneThread)
+async def phone_thread(request: MemoryRequest, authorization: str = Header(default="")):
+    require_local_token(authorization)
+    try:
+        async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
+            return PhoneThread(messages=await read_phone_thread(conn, request.branch_id,
+                                                                request.actor_sim_id, request.sim_id))
+    except psycopg.Error as error:
+        logger.warning("Phone thread failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
+        raise HTTPException(status_code=503, detail="Phone storage unavailable") from None
 
 
 @app.post("/v1/memory/entries", response_model=EntriesResponse)
@@ -296,6 +318,8 @@ async def generate(
         memory = request.prompt[:360] if any(word in phrase for word in ("обещаю", "договорились", "i promise")) else None
         action = "hug" if any(word in phrase for word in ("обним", "hug")) else (
             "high_five" if any(word in phrase for word in ("дай пять", "high five")) else "none")
+        if request.channel == "phone":
+            action = "none"
         reply = request.prompt[:400] if request.autonomous else local_reply(request.prompt, friendship, previous_turns)
         if request.scene_id and request.game_context and not memories and not request.autonomous:
             if emotion == "anger":
@@ -323,6 +347,7 @@ async def generate(
         "player_message": request.prompt,
         "speech_style": request.speech_style or "normal",
         "autonomous_opening": bool(request.autonomous),
+        "channel": request.channel or "in_person",
         "story_data": story,
         "plans_allowed": request.plans_allowed,
         "previous_turns": previous_turns,
@@ -339,10 +364,11 @@ async def generate(
 
 def model_turn(request, turn):
     plan = validate_plan(turn.get("plan")) if request.plans_allowed else None
+    phone = request.channel == "phone"
     return TurnResponse(operation_id=request.operation_id, source="model", reply=turn["say"],
-                        emotion=turn["emotion"], action=turn["action"], memory=turn["memory"],
-                        importance=turn["importance"], friendship_delta=turn.get("friendship_delta"),
-                        romance_delta=turn.get("romance_delta"), plan=plan)
+                        emotion=turn["emotion"], action="none" if phone else turn["action"], memory=turn["memory"],
+                        importance=turn["importance"], friendship_delta=0 if phone else turn.get("friendship_delta"),
+                        romance_delta=0 if phone else turn.get("romance_delta"), plan=plan)
 
 
 async def claim_autonomous_call(conn, operation_id, limit):
@@ -480,6 +506,9 @@ async def generate_pending(pending):
 @app.post("/v1/probe/turn", response_model=TurnResponse, response_model_exclude_none=True)
 async def create_turn(request: TurnRequest, authorization: str = Header(default="")) -> TurnResponse:
     require_local_token(authorization)
+    if request.channel == "phone" and (not request.branch_id or not request.actor_sim_id
+                                        or request.actor_sim_id == request.sim_id):
+        raise HTTPException(status_code=422, detail="Phone messages require a saved pair")
     return (await store_turns([request]))[0]
 
 
@@ -491,7 +520,7 @@ async def create_scene(request: SceneRequest, authorization: str = Header(defaul
     if (not first.actor_sim_id or first.scene_id is None or first.speech_style not in (None, "normal", "shout") or
             len({turn.operation_id for turn in turns}) != len(turns) or
             len({turn.sim_id for turn in turns}) != len(turns) or
-            any(turn.autonomous or turn.sim_id == first.actor_sim_id or
+            any(turn.autonomous or turn.channel or turn.sim_id == first.actor_sim_id or
                 (turn.actor_sim_id, turn.branch_id, turn.scene_id, turn.prompt, turn.speech_style) !=
                 (first.actor_sim_id, first.branch_id, first.scene_id, first.prompt, first.speech_style)
                 for turn in turns)):

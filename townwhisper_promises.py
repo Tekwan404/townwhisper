@@ -66,10 +66,11 @@ async def record_receipt(conn, request):
     cursor = await conn.execute(
         """UPDATE townwhisper_promise
            SET status = CASE WHEN kind = 'phone_message' AND %s = 'message_shown'
-                             THEN 'fulfilled' ELSE 'unfulfilled' END
+                             THEN 'fulfilled' ELSE 'unfulfilled' END,
+               delivered_at = CASE WHEN kind = 'phone_message' AND %s = 'message_shown' THEN clock_timestamp() END
            WHERE branch_id = %s AND actor_sim_id = %s AND operation_id = %s AND status = 'claimed'
            RETURNING status""",
-        (request.result, request.branch_id, request.actor_sim_id, request.operation_id),
+        (request.result, request.result, request.branch_id, request.actor_sim_id, request.operation_id),
     )
     row = await cursor.fetchone()
     return row[0] if row else None

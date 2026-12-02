@@ -62,12 +62,18 @@ class ConversationDirector:
         previous = self.budget.last
         if not self.budget.allow(now, pair, limit=get_setting("autonomy_limit")):
             return False
-        if not self.notify(actor, contact, text):
+        phone = reason == "new_day" and get_setting("phone_messages") and get_setting("phone_initiative")
+        if phone:
+            from townwhisper_thread import start_incoming
+            started = start_incoming(actor, contact, TOPICS["first_message"])
+        else:
+            started = self.notify(actor, contact, text)
+        if not started:
             self.budget.contacts.pop(pair, None)
             self.budget.last = previous
             return False
         from townwhisper_native_speech import _trace
-        _trace("director-" + reason)
+        _trace("director-" + reason + ("-phone" if phone else ""))
         return True
 
     def install_alarm(self, zone):

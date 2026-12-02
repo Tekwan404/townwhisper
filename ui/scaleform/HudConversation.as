@@ -35,6 +35,8 @@ package
         private static var input:TextField;
         private static var session:String;
         private static var styleIndex:int;
+        private static var threadMode:Boolean;
+        private static var panelHeight:int = HEIGHT;
         private static var styleButton:Sprite;
         private static const STYLES:Array = ["normal", "whisper", "shout", "thought"];
         private static const STYLE_LABELS:Array = ["Обычно", "Шёпот", "Крик", "Мысль"];
@@ -83,6 +85,12 @@ package
             if (fields[0] == "compose" && fields.length == 3 && /^[0-9a-f]{32}$/.test(fields[1]))
             {
                 compose(fields[1], fields[2]);
+                return;
+            }
+            if (fields[0] == "thread" && fields.length >= 3 && fields.length <= 11 &&
+                fields.length % 2 == 1 && /^[0-9a-f]{32}$/.test(fields[1]))
+            {
+                thread(fields);
                 return;
             }
             if (fields[0] == "settings" && fields.length == 5 && /^[0-9a-f]{32}$/.test(fields[1]))
@@ -143,6 +151,61 @@ package
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-composer-received");
         }
 
+        private static function thread(fields:Array):void
+        {
+            closeComposer();
+            session = fields[1];
+            threadMode = true;
+            panelHeight = 386;
+            composer = new Sprite();
+            viewport.addChild(composer);
+            composer.graphics.beginFill(0x183444);
+            composer.graphics.drawRoundRect(0, 0, WIDTH, panelHeight, 34);
+            composer.graphics.endFill();
+            composer.filters = [new DropShadowFilter(9, 90, 0x101626, .65, 20, 20)];
+            lettering(composer, fields[2].substr(0, 32), 20, 23, 1.62, INK);
+            button(composer, 364, 13, 32, "X", cancel);
+
+            for (var i:int = 3; i < fields.length; i += 2)
+            {
+                var outgoing:Boolean = fields[i] == "1";
+                var x:int = outgoing ? 105 : 20;
+                var y:int = 58 + (i - 3) * 28;
+                composer.graphics.beginFill(outgoing ? 0x335F60 : 0x25495F);
+                composer.graphics.drawRoundRect(x, y, 291, 51, 18);
+                composer.graphics.endFill();
+                var message:TextField = new TextField();
+                message.x = x + 9;
+                message.y = y + 5;
+                message.width = 272;
+                message.height = 43;
+                message.multiline = message.wordWrap = true;
+                message.defaultTextFormat = new TextFormat("Arial", 14, INK);
+                message.text = fields[i + 1];
+                composer.addChild(message);
+            }
+            if (fields.length == 3) lettering(composer, "Сообщений пока нет", 22, 73, 1.4, GOLD);
+
+            input = new TextField();
+            input.type = TextFieldType.INPUT;
+            input.x = 20;
+            input.y = 288;
+            input.width = 376;
+            input.height = 45;
+            input.background = true;
+            input.backgroundColor = 0x122934;
+            input.defaultTextFormat = new TextFormat("Arial", 17, INK);
+            input.maxChars = 1000;
+            input.multiline = input.wordWrap = true;
+            input.addEventListener(KeyboardEvent.KEY_DOWN, onKey);
+            composer.addChild(input);
+            button(composer, 243, 340, 153, "Отправить", send);
+            viewport.addEventListener(Event.RESIZE, positionComposer);
+            positionComposer();
+            viewport.focus = input;
+            CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-thread-received");
+        }
+
         private static function changeStyle():void
         {
             styleIndex = (styleIndex + 1) % STYLES.length;
@@ -188,10 +251,10 @@ package
         private static function positionComposer(event:Event = null):void
         {
             var scale:Number = Math.max(.25, Math.min(1, (viewport.stageWidth - 36) / WIDTH,
-                                                       (viewport.stageHeight - 90) / HEIGHT));
+                                                       (viewport.stageHeight - 90) / panelHeight));
             composer.scaleX = composer.scaleY = scale;
             composer.x = (viewport.stageWidth - WIDTH * scale) / 2;
-            composer.y = Math.max(12, viewport.stageHeight - HEIGHT * scale - 90);
+            composer.y = Math.max(12, viewport.stageHeight - panelHeight * scale - 90);
         }
 
         private static function onKey(event:KeyboardEvent):void
@@ -206,7 +269,8 @@ package
 
         private static function cancel():void
         {
-            if (session) CommunicationManager.PostServerCommand("townwhisper.compose", session, "cancel", "0");
+            if (session) CommunicationManager.PostServerCommand(
+                threadMode ? "townwhisper.phone_compose" : "townwhisper.compose", session, "cancel", "0");
             closeComposer();
         }
 
@@ -224,6 +288,8 @@ package
             styleButton = null;
             input = null;
             session = null;
+            threadMode = false;
+            panelHeight = HEIGHT;
         }
 
         private static function send():void
@@ -237,6 +303,8 @@ package
             }
             var key:String = session;
             var style:String = STYLES[styleIndex];
+            var phone:Boolean = threadMode;
+            var command:String = phone ? "townwhisper.phone_compose" : "townwhisper.compose";
             var count:int = 0;
             closeComposer();
             for (var i:int = 0; i < text.length; i += 24)
@@ -244,9 +312,10 @@ package
                 var part:String = "";
                 for (var j:int = i; j < Math.min(i + 24, text.length); j++)
                     part += ("000" + text.charCodeAt(j).toString(16)).substr(-4);
-                CommunicationManager.PostServerCommand("townwhisper.compose", key, String(count++), part);
+                CommunicationManager.PostServerCommand(command, key, String(count++), part);
             }
-            CommunicationManager.PostServerCommand("townwhisper.compose", key, "send", String(count), style);
+            if (phone) CommunicationManager.PostServerCommand(command, key, "send", String(count));
+            else CommunicationManager.PostServerCommand(command, key, "send", String(count), style);
         }
 
         private static function nextSpeech():void
