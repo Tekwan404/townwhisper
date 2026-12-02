@@ -10,6 +10,9 @@ package
     import flash.display.Stage;
     import flash.events.Event;
     import flash.events.MouseEvent;
+    import flash.events.KeyboardEvent;
+    import flash.text.TextField;
+    import flash.text.TextFieldType;
     import flash.events.TimerEvent;
     import flash.filters.DropShadowFilter;
     import flash.geom.Matrix;
@@ -36,15 +39,39 @@ package
         private static const PALETTES:Array = [[0x273953, TownwhisperTheme.SURFACE, TownwhisperTheme.PANEL], [0x493C61, 0x544364, 0x242337]];
         private static const TILE_COLORS:Array = [0x3B635E, 0x535481, 0x82584F, 0x43647D, 0x6E554C, 0x69577F];
         private static var theme:int = 0;
+        private static var hotkeyStage:Stage;
         private static var mounted:TownwhisperPhoneScreen;
         private static var pendingPage:Sprite;
         private static var pendingShown:Function;
         private var activePage:Sprite;
         private var categories:Array;
 
+        public static function isOpen():Boolean
+        {
+            return mounted != null && mounted.stage != null && mounted.parent != null && mounted.parent.visible;
+        }
+
+        public static function bindHotkey(stage:Stage):void
+        {
+            if (stage == hotkeyStage) return;
+            if (hotkeyStage) hotkeyStage.removeEventListener(KeyboardEvent.KEY_DOWN, togglePhone, true);
+            hotkeyStage = stage;
+            hotkeyStage.addEventListener(KeyboardEvent.KEY_DOWN, togglePhone, true);
+        }
+
+        private static function togglePhone(event:KeyboardEvent):void
+        {
+            var field:TextField = hotkeyStage.focus as TextField;
+            if (event.keyCode != 80 || !event.ctrlKey || !event.shiftKey || event.altKey ||
+                (field && field.type == TextFieldType.INPUT)) return;
+            event.stopImmediatePropagation();
+            if (isOpen()) mounted.closePhone();
+            else CommunicationManager.PostServerCommand("townwhisper.phone_toggle");
+        }
+
         public static function present(content:Sprite, shown:Function):void
         {
-            if (mounted && mounted.stage && mounted.parent && mounted.parent.visible)
+            if (isOpen())
             {
                 mounted.showPage(content);
                 shown();
@@ -150,8 +177,8 @@ package
 
             var right:Number = stage.stageWidth - SCREEN_MARGIN;
             var bottom:Number = stage.stageHeight - HUD_MARGIN;
-            var fit:Number = Math.min(1, stage.stageWidth * .30 / (WIDTH * horizontalScale),
-                                     stage.stageHeight * .63 / (HEIGHT * verticalScale),
+            var fit:Number = Math.min(1, stage.stageWidth * .22 / (WIDTH * horizontalScale),
+                                     stage.stageHeight * .30 / (HEIGHT * verticalScale),
                                      (bottom - SCREEN_MARGIN) / (HEIGHT * verticalScale));
             if (fit <= 0) return;
             scaleX = scaleY = fit;

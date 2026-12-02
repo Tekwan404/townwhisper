@@ -155,3 +155,9 @@ def open_inbox(actor):
     notify("Загружаем сообщения.")
     service_request(actor, "/v1/phone/inbox", {"branch_id": branch, "actor_sim_id": str(actor.sim_id)},
                     token, lambda: current(actor, zone) and current_branch(services) == branch, render)
+
+@sims4.commands.Command("townwhisper.phone_toggle", command_type=sims4.commands.CommandType.Live)
+def phone_toggle(_connection=None):
+    if services.active_sim_info() is not None:
+        log("PHONE_TOGGLE", "Запрошено открытие телефона")
+        sims4.commands.execute("interactions.phone_choices", _connection)

@@ -61,6 +61,7 @@ package
             }
             viewport = stage;
             HudPhoneContacts.enable(stage);
+            TownwhisperPhoneScreen.bindHotkey(stage);
             announce();
             if (!readyTimer)
             {
@@ -362,11 +363,11 @@ package
         private static function positionComposer(event:Event = null):void
         {
             if (!composer) return;
-            var scale:Number = Math.max(.25, Math.min(1, (viewport.stageWidth - 36) / WIDTH,
-                                                       (viewport.stageHeight - 90) / panelHeight));
+            var scale:Number = Math.min(1, viewport.stageWidth * .22 / WIDTH, viewport.stageHeight * .30 / panelHeight);
             composer.scaleX = composer.scaleY = scale;
-            composer.x = 18;
-            composer.y = Math.max(12, viewport.stageHeight - panelHeight * scale - 90);
+            var reserve:Number = TownwhisperPhoneScreen.isOpen() ? viewport.stageWidth * .22 + 12 : 0;
+            composer.x = viewport.stageWidth - WIDTH * scale - 18 - reserve;
+            composer.y = viewport.stageHeight - panelHeight * scale - 66;
         }
 
         private static function bindInput():void
