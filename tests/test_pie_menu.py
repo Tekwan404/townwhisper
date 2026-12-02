@@ -48,12 +48,12 @@ class PieMenuTests(unittest.TestCase):
         self.assertEqual(ElementTree.fromstring(resources[profile_key]).attrib["c"], "OpenSimProfile")
         self.assertEqual(ElementTree.fromstring(resources[initiative_key]).attrib["c"], "ConfigureInitiatives")
         for key, label, phone_label in (
-            (english_key, "Talk · Townwhisper", "Contacts · Townwhisper"),
-            (russian_key, "Поговорить · Townwhisper", "Контакты · Townwhisper"),
+            (english_key, "Say · Townwhisper", "Contacts · Townwhisper"),
+            (russian_key, "Сказать · Townwhisper", "Контакты · Townwhisper"),
         ):
             data = resources[key]
             self.assertEqual(data[:7], b"STBL\x05\x00\x00")
-            self.assertEqual(struct.unpack_from("<Q", data, 7)[0], 12)
+            self.assertEqual(struct.unpack_from("<Q", data, 7)[0], 13)
             offset = 21
             for entry_id, expected in ((text_id, label), (phone_id, phone_label)):
                 stored_id, flags, length = struct.unpack_from("<IBH", data, offset)
@@ -89,10 +89,12 @@ class PieMenuTests(unittest.TestCase):
                 INITIATIVES_INTERACTION_ID=126, SPEECH_TEST_INTERACTION_ID=127,
                 UNDO_INTERACTION_ID=128, ERASE_INTERACTION_ID=129, ADVANCED_INTERACTION_ID=130,
                 HUG_INTERACTION_ID=131, HIGH_FIVE_INTERACTION_ID=132, VISIT_INTERACTION_ID=133,
-                DATE_INTERACTION_ID=134, MEMORY_INTERACTION_ID=135, STORY_INTERACTION_ID=136,
+                DATE_INTERACTION_ID=134, MEMORY_INTERACTION_ID=135, STORY_INTERACTION_ID=136, GROUP_INTERACTION_ID=137, WHISPER_INTERACTION_ID=138,
             ),
             "townwhisper_phone": SimpleNamespace(open_contacts=open_contacts),
             "townwhisper_profile": SimpleNamespace(open_profile=Mock()),
+            "townwhisper_diagnostics": SimpleNamespace(log=Mock()),
+            "townwhisper_status": SimpleNamespace(),
             "townwhisper_director": SimpleNamespace(show_initiative_settings=Mock()),
         }
         spec = importlib.util.spec_from_file_location("townwhisper_menu", ROOT / "mod" / "townwhisper_menu.py")

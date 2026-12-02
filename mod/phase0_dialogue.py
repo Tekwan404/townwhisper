@@ -18,6 +18,7 @@ from phase0_context import character_name, collect_context, collect_scene
 from phase0_wire import HTTP_TIMEOUT_SECONDS, MAX_PROMPT_LENGTH, exchange, exchange_scene, normalize_prompt
 from townwhisper_branch import current_branch, local_data_path
 from townwhisper_in_person import nearby_speakers, start_conversation, try_speech_action, within_talking_distance
+from townwhisper_diagnostics import log
 from townwhisper_native_speech import show_anchored_speech, show_game_composer
 from townwhisper_settings import get_setting
 from townwhisper_outcome import apply_outcome, are_adults
@@ -82,8 +83,8 @@ def turn_payload(sim_id, prompt, actor_sim_id=None, game_context=None, previous_
 
 def dialogue_error(reason):
     if reason == "model_unavailable":
-        return "Модель не подключена. Проверьте настройки локального сервиса."
-    return "Не удалось получить ответ. Попробуйте ещё раз чуть позже."
+        return "Модель не ответила или не настроена [LLM-01]."
+    return "Нет связи с сервисом Townwhisper [NET-01]."
 
 
 def valid_token(token):
@@ -107,7 +108,7 @@ def read_local_token():
         return ""
 
 
-def open_player_chat(actor, recipient, requires_instance, description=None, invitation_kind=None):
+def open_player_chat(actor, recipient, requires_instance, description=None, invitation_kind=None, group=False, default_style="normal"):
     zone = services.current_zone()
     active = services.active_sim_info()
     if zone is None or active is None or actor.sim_id != active.sim_id or actor.sim_id == recipient.sim_id:
@@ -122,7 +123,8 @@ def open_player_chat(actor, recipient, requires_instance, description=None, invi
         return False
     branch = current_branch(services)
     return show_chat(actor, recipient, zone, token, previous_branch=branch,
-                     requires_instance=requires_instance, description=description, invitation_kind=invitation_kind)
+                     requires_instance=requires_instance, description=description, invitation_kind=invitation_kind,
+                     group=group, default_style=default_style)
 
 
 def is_current_context(context):
@@ -163,11 +165,11 @@ def clear_chat_alarm():
     _chat_context = None
 
 
-def send_chat(sim_info, context, token, prompt, previous_operation_id, style="normal", autonomous=False):
+def send_chat(sim_info, context, token, prompt, previous_operation_id, style="normal", autonomous=False, group=False):
     global _chat_alarm, _chat_context
     recipient = context[2]
     listeners = [recipient]
-    if not autonomous and context[3] and style in ("normal", "shout") and sim_info is not recipient:
+    if group and not autonomous and context[3] and style in ("normal", "shout") and sim_info is not recipient:
         actor_sim, target_sim = sim_info.get_sim_instance(), recipient.get_sim_instance()
         if actor_sim is not None and target_sim is not None:
             listeners = nearby_speakers(actor_sim, target_sim, services.sim_info_manager().instanced_sims_gen())
@@ -203,8 +205,11 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
             add_promise_context(turns[-1])
         listeners_by_turn.append(listener_context)
     if not turns:
+        log("DIALOGUE_CONTEXT_ERROR", "Не удалось собрать игровой контекст")
         show_reply(sim_info, "Контекст сима недоступен", "Выберите другого сима и повторите попытку.")
         return False
+    route = "/v1/dialogue/scene" if len(turns) > 1 else "/v1/dialogue/turn"
+    log("DIALOGUE_SEND", "Реплика отправлена, собеседников: {}".format(len(turns)), route)
     result = request_async(exchange_scene, turns, token) if len(turns) > 1 else request_async(exchange, turns[0], token)
     deadline = time.monotonic() + CHAT_TIMEOUT_SECONDS
 
@@ -218,14 +223,18 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
             if time.monotonic() >= deadline:
                 clear_chat_alarm()
                 if not autonomous:
-                    show_native_notice(sim_info, recipient, "Townwhisper", "Ответ задерживается.")
+                    log("DIALOGUE_TIMEOUT", "Истекло ожидание ответа", route)
+                    show_native_notice(sim_info, recipient, "Townwhisper",
+                                       "Ответ не пришёл за {} с [NET-02].".format(CHAT_TIMEOUT_SECONDS))
             return
         clear_chat_alarm()
         if isinstance(response, str):
+            log("DIALOGUE_ERROR", dialogue_error(response), route)
             if not autonomous:
                 show_native_notice(sim_info, recipient, "Townwhisper", dialogue_error(response))
             return
         replies = response if isinstance(response, list) else [response]
+        log("DIALOGUE_OK", "Ответов получено: {}".format(len(replies)), route)
         for listener_context, response in zip(listeners_by_turn, replies):
             if is_current_context(listener_context):
                 show_turn(sim_info, listener_context, response, style)
@@ -307,7 +316,7 @@ def show_native_notice(actor, recipient, title, text):
 
 def show_chat(
     sim_info, recipient, zone, token, previous_operation_id=None,
-    requires_instance=True, description=None, previous_branch=None, invitation_kind=None
+    requires_instance=True, description=None, previous_branch=None, invitation_kind=None, group=False, default_style="normal"
 ):
     global _composer, _route_alarm, _route_context
     if _route_alarm is not None:
@@ -327,7 +336,7 @@ def show_chat(
         previous_operation_id = None
     context = (str(sim_info.sim_id), zone, recipient, requires_instance, branch_id)
     session = uuid.uuid4().hex
-    _composer = (session, sim_info, context, token, previous_operation_id, [], invitation_kind)
+    _composer = (session, sim_info, context, token, previous_operation_id, [], invitation_kind, group, default_style)
 
     def current():
         return _composer is not None and _composer[0] == session and is_current_context(context)
@@ -335,7 +344,7 @@ def show_chat(
     def fallback():
         fallback_composer(session, sim_info, recipient, description)
 
-    if not show_game_composer(sim_info, session, sim_name(recipient), current, fallback, invitation_kind):
+    if not show_game_composer(sim_info, session, sim_name(recipient), current, fallback, invitation_kind, default_style):
         fallback()
     return True
 
@@ -356,11 +365,11 @@ def fallback_composer(session, actor, recipient, description):
         global _composer
         if _composer is None or session != _composer[0]:
             return
-        _, owner, context, token, previous_id, _, invitation_kind = _composer
+        _, owner, context, token, previous_id, _, invitation_kind, group, default_style = _composer
         _composer = None
         if response.accepted and is_current_context(context):
             submit_prompt(owner, context, token, previous_id, response.text_input_responses.get("message", ""),
-                          "normal", invitation_kind)
+                          default_style, invitation_kind, group)
 
     dialog.show_dialog(on_response=submit, icon_override=IconInfoData(obj_instance=recipient))
 
@@ -374,7 +383,7 @@ def compose_chunk(session: str = "", action: str = "", chunk: str = "", style: s
             if active is not None:
                 show_native_notice(active, active, "Townwhisper", "Разговор уже закрыт. Откройте его заново.")
         return
-    _, actor, context, token, previous_operation_id, parts, invitation_kind = _composer
+    _, actor, context, token, previous_operation_id, parts, invitation_kind, group, _ = _composer
     if not is_current_context(context) or action == "cancel":
         _composer = None
         return
@@ -393,16 +402,17 @@ def compose_chunk(session: str = "", action: str = "", chunk: str = "", style: s
     except ValueError:
         show_native_notice(actor, context[2], "Townwhisper", "Не удалось прочитать реплику. Напиши её ещё раз.")
         return
-    submit_prompt(actor, context, token, previous_operation_id, prompt, style, invitation_kind)
+    submit_prompt(actor, context, token, previous_operation_id, prompt, style, invitation_kind, group)
 
 
-def submit_prompt(actor, context, token, previous_operation_id, prompt, style, invitation_kind=None):
+def submit_prompt(actor, context, token, previous_operation_id, prompt, style, invitation_kind=None, group=False):
     global _route_alarm, _route_context
     try:
         prompt = normalize_prompt(prompt)
     except ValueError:
         show_native_notice(actor, context[2], "Townwhisper", "Введите от 1 до 500 символов.")
         return
+    log("DIALOGUE_ACCEPT", "Реплика принята", style)
     active_branch = current_branch(services)
     previous_id = previous_operation_id if context[4] == active_branch else None
     context = (*context[:4], active_branch)
@@ -417,9 +427,9 @@ def submit_prompt(actor, context, token, previous_operation_id, prompt, style, i
             from townwhisper_invitation_ui import open_invitation
             open_invitation(actor, recipient, kind, when, message=prompt, channel="live")
         else:
-            send_chat(actor, context, token, prompt, previous_id, style)
+            send_chat(actor, context, token, prompt, previous_id, style, group=group)
 
-    if not context[3] or (kind and when is None):
+    if not context[3]:
         respond()
         return
 

@@ -50,15 +50,18 @@ def pick_sim(actor, callback, nearby=False, adults_only=False):
 
 def quick_social(actor, recipient, action):
     from phase0_dialogue import show_native_notice
+    from townwhisper_diagnostics import log
     from townwhisper_in_person import try_speech_action
     from townwhisper_settings import get_setting
 
     if not get_setting("actions"):
-        show_native_notice(actor, recipient, "Townwhisper", "Включите действия симов в настройках телефона.")
+        code, message = "ACTION_DISABLED", "Включите действия симов в настройках телефона [ACT-01]."
     elif not try_speech_action(action, actor.get_sim_instance(), recipient.get_sim_instance()):
-        show_native_notice(actor, recipient, "Townwhisper", "Игра отклонила действие. Проверьте очередь и расстояние до сима.")
+        code, message = "ACTION_REJECTED", "Игра отклонила действие. Проверьте очередь и расстояние [ACT-02]."
     else:
-        show_native_notice(actor, recipient, "Townwhisper", "Действие добавлено в очередь.")
+        code, message = "ACTION_QUEUED", "Действие добавлено в очередь."
+    log(code, message, action)
+    show_native_notice(actor, recipient, "Townwhisper", message)
 
 
 @sims4.commands.Command("townwhisper.hub", command_type=sims4.commands.CommandType.Live)

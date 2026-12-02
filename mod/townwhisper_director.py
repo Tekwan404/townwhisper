@@ -65,8 +65,10 @@ class ConversationDirector:
         invitation = reason == "new_day" and get_setting("invitations") and not get_setting("phone_initiative")
         phone = reason == "new_day" and get_setting("phone_messages") and get_setting("phone_initiative")
         if invitation:
-            from townwhisper_invitation_ui import open_invitation
-            started = open_invitation(actor, contact, "visit", initiated_by="sim")
+            from townwhisper_thread import start_incoming
+            started = start_incoming(
+                actor, contact, "Напиши первым и предложи зайти к собеседнику через час. Дождись его согласия."
+            )
         elif phone:
             from townwhisper_thread import start_incoming
             started = start_incoming(actor, contact, TOPICS["first_message"])

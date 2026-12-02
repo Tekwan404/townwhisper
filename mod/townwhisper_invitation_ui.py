@@ -9,7 +9,8 @@ from relationships.relationship_track import RelationshipTrack
 
 from phase0_context import collect_context
 from townwhisper_branch import current_branch
-from townwhisper_forms import confirm, service_request
+from townwhisper_forms import service_request
+from townwhisper_diagnostics import log
 from townwhisper_native_speech import _trace
 from townwhisper_outcome import are_adults
 from townwhisper_settings import current, get_setting
@@ -25,13 +26,12 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
         show_native_notice(actor, recipient, title, text)
 
     if not get_setting("invitations"):
-        notify("Включите экспериментальные приглашения в дополнительных настройках.")
-        return True
-    if when is None and initiated_by == "player":
-        notify("Укажите время в сообщении: «сейчас», «через час» или «через два часа».")
+        log("INV_DISABLED", "Приглашения выключены")
+        notify("Включите приглашения в настройках телефона [INV-01].")
         return True
     if kind == "date" and not are_adults(actor, recipient):
-        notify("Свидания доступны только двум взрослым симам. Можно позвать в гости.")
+        log("DATE_AGE", "Свидание недоступно по возрасту")
+        notify("Свидание доступно двум взрослым симам [INV-02].")
         return True
     zone, branch, token = services.current_zone(), current_branch(services), read_local_token()
     if zone is None or branch is None or not valid_token(token) or not ensure_scheduler(zone):
@@ -68,7 +68,7 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
             payload = {
                 "branch_id": branch, "actor_sim_id": str(actor.sim_id), "sim_id": str(recipient.sim_id),
                 "operation_id": str(uuid4()), "game_minute": minute, "kind": kind,
-                "when": "later" if delay else "now", "delay_minutes": delay,
+                "when": "unspecified" if delay is None else "later" if delay else "now", "delay_minutes": delay,
                 "place": place, "eligible": eligible, "adults": are_adults(actor, recipient),
                 "busy": bool(recipient.career_tracker.currently_at_work), "mood": mood,
                 "friendship": scores.get("friendship", 0), "romance": scores.get("romance", 0),
@@ -85,11 +85,15 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
 
         def finished(result):
             if result is None:
-                notify("Не удалось отправить приглашение. Попробуйте ещё раз.")
+                log("INV_ERROR", "Приглашение не отправлено")
+                notify("Сервис не подтвердил приглашение [NET-02].")
                 return
             reply = result["reply"]
-            if kind == "date" and result["accepted"]:
-                reply += " Место встречи подтвердим в окне игры."
+            if result["accepted"]:
+                log("INV_SCHEDULED", result.get("summary", "Встреча запланирована"),
+                    "{} due={} source={}".format(kind, result["due_minute"], result.get("plan_source")))
+            else:
+                log("INV_DECLINED", reply)
             if on_result is not None:
                 on_result()
             elif channel == "live" and reply:
@@ -97,20 +101,18 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
                 fallback = lambda: notify(reply)
                 if (not get_setting("bubbles") or not show_anchored_speech(
                         actor, recipient.get_sim_instance(), sim_name(recipient), reply,
-                        "happy" if result["accepted"] else "neutral", valid, fallback=fallback)):
+                        "joy" if result["accepted"] else "neutral", valid, fallback=fallback)):
                     fallback()
             else:
                 notify(reply)
-            if result["accepted"] and delay == 0:
+            if result["accepted"] and result.get("due_minute") == minute:
                 request_due_now()
 
-        service_request(actor, "/v1/invitations", payload, token, valid, finished)
+        notify("Приглашение принято. Ждём ответа.")
+        log("INV_ACCEPT", "Приглашение принято", kind)
+        service_request(actor, "/v1/invitations", payload, token, valid, finished, timeout=24)
 
-    if initiated_by == "sim":
-        confirm(actor, title, "Можно зайти к тебе через час?", "Договорились",
-                lambda: submit(60, "home"))
-    else:
-        submit(when, "home" if kind == "visit" else "current_lot")
+    submit(when, "home" if kind == "visit" else "current_lot")
     return True
 
 

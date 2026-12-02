@@ -3,6 +3,7 @@ import clock
 import services
 
 from townwhisper_branch import current_branch
+from townwhisper_diagnostics import log
 from townwhisper_forms import service_request
 from townwhisper_native_speech import _trace
 from townwhisper_settings import current, get_setting
@@ -93,9 +94,16 @@ def poll_due(alarm):
             clear_pending()
             if not valid():
                 return
+            log("INV_DELIVERY" if kind != "phone_message" else "PROMISE_DELIVERY",
+                {"arrived": "Сим пришёл", "visit_unavailable": "Сим не смог прийти",
+                 "date_unavailable": "Свидание не запустилось", "sim_unavailable": "Сим недоступен",
+                 "message_shown": "Сообщение доставлено"}.get(outcome, "План передан игре"),
+                kind + " " + outcome)
             if recipient is not None:
                 if outcome in ("message_shown", "visit_unavailable", "date_unavailable"):
                     message = promise.get("message") or "Извини, встречу придётся перенести."
+                    if outcome == "date_unavailable":
+                        message = "Не удалось запустить свидание в игре [INV-04]."
                     try:
                         show_native_notice(actor, recipient, sim_name(recipient) + " · Townwhisper", message)
                     except (AttributeError, TypeError, ValueError, RuntimeError):
@@ -116,13 +124,8 @@ def poll_due(alarm):
         elif kind == "phone_message":
             complete("message_shown")
         elif kind == "date":
-            try:
-                from townwhisper_invitation_ui import start_native_date
-                queued = get_setting("invitations") and start_native_date(actor, recipient, promise.get("place"))
-            except (ImportError, AttributeError, TypeError, ValueError, RuntimeError):
-                queued = False
-            _trace("invitation-date-queued" if queued else "invitation-date-fallback")
-            complete("date_queued" if queued else "date_unavailable")
+            # The known date route requires the game's venue picker. Keep delivery non-modal.
+            complete("date_unavailable")
         else:
             if promise.get("place") == "home" and get_setting("invitations"):
                 try:
