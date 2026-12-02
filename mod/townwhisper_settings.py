@@ -8,9 +8,9 @@ from townwhisper_branch import local_data_path
 from townwhisper_native_speech import show_game_options
 
 
-DEFAULTS = {"bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False}
+DEFAULTS = {"bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False, "story_notes": False}
 LABELS = {"bubbles": "Облачки", "autonomy": "Автономные разговоры", "actions": "Действия симов",
-          "weighted_outcomes": "Вес разговора"}
+          "weighted_outcomes": "Вес разговора", "story_notes": "Личность и заметки мира"}
 _session = None
 
 
@@ -87,7 +87,12 @@ def show_fallback_option(actor, zone, remaining):
     from ui.ui_dialog import UiDialogOkCancel
     from phase0_dialogue import localized
 
-    if not remaining or not current(actor, zone):
+    if not current(actor, zone):
+        return
+    if not remaining:
+        if get_setting("story_notes"):
+            from townwhisper_story_ui import offer_story_editor
+            offer_story_editor(actor, zone)
         return
     key = remaining[0]
     was_enabled = get_setting(key)

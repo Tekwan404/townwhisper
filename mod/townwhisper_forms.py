@@ -1,0 +1,68 @@
+"""Native dialogs and nonblocking local-service requests for phone features."""
+import queue
+import time
+
+import alarms
+import clock
+from distributor.shared_messages import IconInfoData
+from sims4.collections import AttributeDict
+from ui.ui_dialog import UiDialogOkCancel
+from ui.ui_dialog_generic import UiDialogTextInputOkCancel
+from ui.ui_text_input import UiTextInput, _TextInputLengthFixed
+
+
+def text_form(actor, title, body, fields, on_submit, button="Сохранить", portrait=None):
+    from phase0_dialogue import localized
+
+    inputs = AttributeDict()
+    for index, (key, limit, _) in enumerate(fields):
+        length = _TextInputLengthFixed.TunableFactory(locked_args={"max_length": limit}).default
+        inputs[key] = UiTextInput.TunableFactory(locked_args={
+            "sort_order": index, "length_restriction": length,
+        }).default
+    dialog = UiDialogTextInputOkCancel.TunableFactory().default(
+        actor, title=localized(title), text=localized(body), text_inputs=inputs,
+        text_ok=localized(button), text_cancel=localized("Закрыть"),
+    )
+
+    def submit(response):
+        if response.accepted:
+            on_submit({key: response.text_input_responses.get(key, "").strip()[:limit] for key, limit, _ in fields})
+
+    dialog.show_dialog(on_response=submit, icon_override=IconInfoData(obj_instance=portrait or actor))
+
+
+def confirm(actor, title, body, button, on_confirm):
+    from phase0_dialogue import localized
+
+    dialog = UiDialogOkCancel.TunableFactory().default(
+        actor, title=localized(title), text=localized(body),
+        text_ok=localized(button), text_cancel=localized("Отмена"),
+    )
+    dialog.show_dialog(on_response=lambda response: on_confirm() if response.accepted else None)
+
+
+def service_request(actor, path, payload, token, is_current, callback, timeout=10, transport=None):
+    from phase0_dialogue import request_async
+    from phase0_wire import post_json
+
+    if not is_current():
+        return
+    pending = request_async(transport or (lambda data, auth: post_json(path, data, auth, max_response=24576)),
+                            payload, token)
+    deadline = time.monotonic() + timeout
+
+    def finish(alarm):
+        if not is_current():
+            alarms.cancel_alarm(alarm)
+            return
+        try:
+            result = pending.get_nowait()
+        except queue.Empty:
+            if time.monotonic() < deadline:
+                return
+            result = None
+        alarms.cancel_alarm(alarm)
+        callback(result if isinstance(result, dict) else None)
+
+    alarms.add_alarm_real_time(actor, clock.interval_in_real_seconds(.5), finish, repeating=True, cross_zone=False)

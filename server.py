@@ -17,6 +17,7 @@ from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_memory,
 from townwhisper_local_reply import local_reply
 from townwhisper_phone_api import install_phone
 from townwhisper_provider import ProviderConfig, ProviderError, request_reply
+from townwhisper_story import StoryNotes, StoryUpdate, load_story, save_story
 
 
 DSN = os.environ["PHASE0_DSN"]
@@ -74,6 +75,7 @@ class TurnRequest(BaseModel):
     scene_id: UUID | None = None
     autonomous: Literal[True] | None = None
     game_context: CharacterContext | None = None
+    use_story: Literal[True] | None = None
 
 
 class ModelReply(BaseModel):
@@ -132,6 +134,21 @@ def require_local_token(authorization: str) -> None:
 @app.get("/health")
 async def health():
     return {"status": "ok", "source": "model" if PROVIDER else "fixture"}
+
+
+@app.post("/v1/story", response_model=StoryNotes)
+async def edit_story(request: StoryUpdate, authorization: str = Header(default="")):
+    require_local_token(authorization)
+    if (request.mode == "write") != (request.notes is not None):
+        raise HTTPException(status_code=422, detail="Invalid story operation")
+    try:
+        async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
+            if request.notes is not None:
+                await save_story(conn, request)
+            return await load_story(conn, request.branch_id, request.sim_id)
+    except psycopg.Error as error:
+        logger.warning("Story storage failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
+        raise HTTPException(status_code=503, detail="Story storage unavailable") from None
 
 
 @app.post("/v1/memory", response_model=MemoryResponse)
@@ -193,7 +210,8 @@ async def load_previous_turns(conn: psycopg.AsyncConnection, request: TurnReques
 
 
 async def generate(
-    request: TurnRequest, previous_turns: list[dict[str, str]], memories: list[dict[str, str]] | None = None
+    request: TurnRequest, previous_turns: list[dict[str, str]], memories: list[dict[str, str]] | None = None,
+    story: dict[str, str] | None = None,
 ) -> TurnResponse:
     if not PROVIDER:
         relationship = request.game_context.relationship if request.game_context else None
@@ -228,6 +246,7 @@ async def generate(
         "player_message": request.prompt,
         "speech_style": request.speech_style or "normal",
         "autonomous_opening": bool(request.autonomous),
+        "story_data": story,
         "previous_turns": previous_turns,
         "remembered_dialogue": memories or [],
         "character_context": context.model_dump(mode="json", exclude_none=True) if context else None,
@@ -281,8 +300,8 @@ async def store_turns(requests: list[TurnRequest]) -> list[TurnResponse]:
                     if isinstance(result, TurnResponse):
                         known[request.operation_id] = result
                     else:
-                        previous, memories = result
-                        pending.append((request, payload, previous, memories))
+                        previous, memories, story = result
+                        pending.append((request, payload, previous, memories, story))
 
             if not pending:
                 return [known[turn.operation_id] for turn in requests]
@@ -298,7 +317,7 @@ async def store_turns(requests: list[TurnRequest]) -> list[TurnResponse]:
                 )
                 raise
             async with conn.transaction():
-                for (_, payload, _, _), response in zip(pending, generated, strict=True):
+                for (_, payload, _, _, _), response in zip(pending, generated, strict=True):
                     await conn.execute(
                         "INSERT INTO phase0_turn (operation_id, request, response) VALUES (%s, %s, %s)",
                         (response.operation_id, Jsonb(payload), Jsonb(response.model_dump(mode="json", exclude_none=True))),
@@ -344,12 +363,15 @@ async def prepare_turn(conn, request, payload):
     )
     if await cursor.fetchone() is None:
         raise HTTPException(status_code=409, detail="Operation ID already used")
-    return previous, memories
+    story = None
+    if request.use_story and request.branch_id and request.actor_sim_id:
+        story = (await load_story(conn, request.branch_id, request.sim_id)).model_dump()
+    return previous, memories, story
 
 
 async def generate_pending(pending):
     if not PROVIDER or len(pending) == 1:
-        return [await generate(turn, previous, memories) for turn, _, previous, memories in pending]
+        return [await generate(turn, previous, memories, story) for turn, _, previous, memories, story in pending]
     first = pending[0][0]
     model_input = {
         "player_message": first.prompt,
@@ -357,16 +379,17 @@ async def generate_pending(pending):
         "speakers": [{
             "speaker": slot,
             "character_context": turn.game_context.model_dump(mode="json", exclude_none=True) if turn.game_context else None,
+            "story_data": story,
             "previous_turns": previous,
             "remembered_dialogue": memories,
-        } for slot, (turn, _, previous, memories) in enumerate(pending, 1)],
+        } for slot, (turn, _, previous, memories, story) in enumerate(pending, 1)],
     }
     try:
         replies = await request_reply(PROVIDER, model_input, count=len(pending))
     except ProviderError as error:
         logger.warning("Scene provider failed: %s", error)
         raise HTTPException(status_code=502, detail="Dialogue provider failed") from None
-    return [model_turn(turn, row) for (turn, _, _, _), row in zip(pending, replies, strict=True)]
+    return [model_turn(turn, row) for (turn, _, _, _, _), row in zip(pending, replies, strict=True)]
 
 
 @app.post("/v1/probe/turn", response_model=TurnResponse, response_model_exclude_none=True)

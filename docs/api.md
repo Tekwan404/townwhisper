@@ -50,3 +50,7 @@
 `POST /v1/dialogue/scene` принимает `{"turns": [TurnRequest, TurnRequest]}` с двумя или тремя адресатами. У всех строк совпадают `actor_sim_id`, `scene_id`, ветка, реплика и стиль. ID адресатов и операций различаются. Шёпот и мысли остаются одиночными запросами. Ответ `{"replies": [TurnResponse, ...]}` упорядочен как запрос. Новые строки формируются одним вызовом Chat Completions и фиксируются атомарно. Повтор сохранённой сцены читает PostgreSQL без модели. При ошибке JSON допускается один исправляющий вызов. Суммарная стоимость в токенах зависит от количества собеседников и их досье.
 
 Ответ может содержать целочисленные `friendship_delta` и `romance_delta` от −2 до 2. Игровой клиент повторно проверяет диапазон, контекст, расстояние и разрешение в настройках. Романтика меняется у взрослых симов с уже существующим положительным счётом романтики. Эмоция может добавить 45-минутный временный модификатор настроения. Операция запоминается локально перед применением, чтобы повтор ответа не применил эффекты ещё раз. «Отменить последний обмен» удаляет данные диалога в PostgreSQL. Изменения, применённые в игровом сохранении, этим действием не откатываются.
+
+### Story notes
+
+`POST /v1/story` accepts `branch_id`, `sim_id`, `mode` (`read` or `write`). For writes, `notes` contains `speech_traits` (240 characters), `background` (800) and `world_notes` (1000). Both modes return the same notes object. Send an empty string to clear a field. `use_story: true` on a scoped dialogue request includes the recipient notes and world notes as structured story data.

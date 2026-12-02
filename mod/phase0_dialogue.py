@@ -186,6 +186,8 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
             str(listener.sim_id), prompt, actor_sim_id=context[0], game_context=game_context,
             previous_operation_id=earlier, branch_id=context[4], style=style, scene_id=scene_id, autonomous=autonomous,
         ))
+        if context[4] and get_setting("story_notes"):
+            turns[-1]["use_story"] = True
         listeners_by_turn.append(listener_context)
     if not turns:
         show_reply(sim_info, "Контекст сима недоступен", "Выберите другого сима и повторите попытку.")
