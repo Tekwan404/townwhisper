@@ -42,6 +42,16 @@ def pick_sim(actor, callback, nearby=False, adults_only=False):
     picker.show_dialog(on_response=select)
 
 
+def quick_social(actor, recipient, action):
+    from townwhisper_in_person import try_speech_action
+    from townwhisper_settings import get_setting
+
+    if not get_setting("actions"):
+        show_reply(actor, "Townwhisper", "Включите действия симов в настройках.")
+    elif not try_speech_action(action, actor.get_sim_instance(), recipient.get_sim_instance()):
+        show_reply(actor, "Townwhisper", "Сейчас действие недоступно. Попробуйте подойти ближе.")
+
+
 @sims4.commands.Command("townwhisper.hub", command_type=sims4.commands.CommandType.Live)
 def hub_action(action: str = "", _connection=None):
     actor = services.active_sim_info()
@@ -50,6 +60,8 @@ def hub_action(action: str = "", _connection=None):
         return
     if action == "talk":
         pick_sim(actor, open_pie_chat, nearby=True)
+    elif action in ("hug", "high_five"):
+        pick_sim(actor, lambda owner, contact: quick_social(owner, contact, action), nearby=True)
     elif action == "messages":
         from townwhisper_thread import open_thread
         pick_sim(actor, lambda owner, contact: open_thread(owner, contact, from_hub=True))

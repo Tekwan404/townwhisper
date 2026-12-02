@@ -98,6 +98,8 @@ package
                 action(20, 222, 184, "Выбрать сима", "talk");
                 action(212, 222, 180, "Позвать в гости", "visit");
                 action(400, 222, 188, "На свидание", "date");
+                action(20, 270, 184, "Обнять", "hug");
+                action(212, 270, 180, "Дать пять", "high_five");
             }
             else if (index == 1) action(20, 222, 204, "Открыть контакты", "messages");
             else if (index == 2)
