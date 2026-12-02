@@ -157,6 +157,23 @@ class ProbeTests(unittest.TestCase):
         thread = self.api("/v1/phone/thread", scope)["messages"]
         self.assertIn("Уже на участке", thread[-1]["body"])
 
+    def test_phone_invitation_retains_text_and_exact_two_hour_delay(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "91", "sim_id": "92"}
+        visit = dict(scope, operation_id=self.payload()["operation_id"], game_minute=120,
+                     kind="visit", when="later", place="home", eligible=True, adults=True,
+                     busy=False, friendship=40, romance=0, mood="comfortable",
+                     delay_minutes=120, message="Приходи через два часа", channel="phone")
+        accepted = self.api("/v1/invitations", visit)
+        self.assertEqual(accepted["due_minute"], 240)
+        self.assertEqual(self.api("/v1/invitations", visit), accepted)
+        self.assertEqual(self.api("/v1/phone/thread", scope)["messages"], [
+            {"outgoing": True, "body": "Приходи через два часа"},
+            {"outgoing": False, "body": "Договорились. Увидимся через 2 часа!"},
+        ])
+        actor_scope = {key: value for key, value in scope.items() if key != "sim_id"}
+        self.assertIsNone(self.api("/v1/promises/due", dict(actor_scope, game_minute=239))["promise"])
+        self.assertEqual(self.api("/v1/promises/due", dict(actor_scope, game_minute=240))["promise"]["kind"], "visit")
+
     def test_invitation_refuses_underage_dates_and_records_fallback(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "81", "sim_id": "82"}
         actor_scope = {key: value for key, value in scope.items() if key != "sim_id"}

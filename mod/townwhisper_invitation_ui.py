@@ -9,27 +9,13 @@ from relationships.relationship_track import RelationshipTrack
 
 from phase0_context import collect_context
 from townwhisper_branch import current_branch
-from townwhisper_forms import confirm, service_request, text_form
+from townwhisper_forms import confirm, service_request
 from townwhisper_native_speech import _trace
 from townwhisper_outcome import are_adults
 from townwhisper_settings import current, get_setting
 
 
-INVITATION_PHRASES = {
-    "приходи в гости": "visit", "приходи ко мне в гости": "visit", "come over": "visit",
-    "пойдём на свидание": "date", "пойдем на свидание": "date", "let's go on a date": "date",
-}
-
-
-def parse_invitation(prompt):
-    phrase = prompt.casefold().strip(" .!?")
-    for suffix in (" позже", " later"):
-        if phrase.endswith(suffix):
-            return INVITATION_PHRASES.get(phrase[:-len(suffix)]), "later"
-    return INVITATION_PHRASES.get(phrase), "now"
-
-
-def open_invitation(actor, recipient, kind, when=None, initiated_by="player"):
+def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *, message=None, channel=None, on_result=None):
     from phase0_dialogue import read_local_token, show_native_notice, sim_name, valid_token
     from townwhisper_promise_ui import ensure_scheduler, game_minute, request_due_now
 
@@ -40,6 +26,9 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player"):
 
     if not get_setting("invitations"):
         notify("Включите экспериментальные приглашения в дополнительных настройках.")
+        return True
+    if when is None and initiated_by == "player":
+        notify("Укажите время в сообщении: «сейчас», «через час» или «через два часа».")
         return True
     if kind == "date" and not are_adults(actor, recipient):
         notify("Свидания доступны только двум взрослым симам. Можно позвать в гости.")
@@ -78,12 +67,17 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player"):
                             and (kind == "date" or actor.household is not recipient.household))
             payload = {
                 "branch_id": branch, "actor_sim_id": str(actor.sim_id), "sim_id": str(recipient.sim_id),
-                "operation_id": str(uuid4()), "game_minute": minute, "kind": kind, "when": delay,
+                "operation_id": str(uuid4()), "game_minute": minute, "kind": kind,
+                "when": "later" if delay else "now", "delay_minutes": delay,
                 "place": place, "eligible": eligible, "adults": are_adults(actor, recipient),
                 "busy": bool(recipient.career_tracker.currently_at_work), "mood": mood,
                 "friendship": scores.get("friendship", 0), "romance": scores.get("romance", 0),
                 "initiated_by": initiated_by,
             }
+            if message is not None:
+                payload["message"] = message
+            if channel is not None:
+                payload["channel"] = channel
         except (AttributeError, TypeError, ValueError, RuntimeError):
             _trace("invitation-context-unavailable")
             notify("Не удалось проверить, свободен ли сим.")
@@ -96,34 +90,27 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player"):
             reply = result["reply"]
             if kind == "date" and result["accepted"]:
                 reply += " Место встречи подтвердим в окне игры."
-            notify(reply)
-            if result["accepted"] and delay == "now":
+            if on_result is not None:
+                on_result()
+            elif channel == "live" and reply:
+                from townwhisper_native_speech import show_anchored_speech
+                fallback = lambda: notify(reply)
+                if (not get_setting("bubbles") or not show_anchored_speech(
+                        actor, recipient.get_sim_instance(), sim_name(recipient), reply,
+                        "happy" if result["accepted"] else "neutral", valid, fallback=fallback)):
+                    fallback()
+            else:
+                notify(reply)
+            if result["accepted"] and delay == 0:
                 request_due_now()
 
         service_request(actor, "/v1/invitations", payload, token, valid, finished)
 
     if initiated_by == "sim":
         confirm(actor, title, "Можно зайти к тебе через час?", "Договорились",
-                lambda: submit("later", "home"))
-    elif when is not None:
-        submit(when, "home" if kind == "visit" else "current_lot")
+                lambda: submit(60, "home"))
     else:
-        def choose(values):
-            choice = values["choice"]
-            options = {"1": ("now", "home"), "2": ("later", "home")}
-            if kind == "date":
-                options.update({"3": ("now", "current_lot"), "4": ("later", "current_lot")})
-            if choice in options:
-                submit(*options[choice])
-            elif valid():
-                notify("Выберите один из вариантов приглашения.")
-
-        note = "1 — сейчас дома. 2 — дома через час."
-        if kind == "date":
-            note += "\n3 — сейчас на этом участке. 4 — здесь через час. Место подтвердите в окне игры."
-        text_form(actor, "В гости · Townwhisper" if kind == "visit" else "Свидание · Townwhisper",
-                  note, (("choice", 1, "Время и место"),), choose,
-                  button="Пригласить", portrait=recipient)
+        submit(when, "home" if kind == "visit" else "current_lot")
     return True
 
 

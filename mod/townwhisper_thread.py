@@ -18,9 +18,10 @@ _inflight = {}
 
 
 class PhoneSession:
-    def __init__(self, actor, recipient, token, zone, branch, from_hub=False):
+    def __init__(self, actor, recipient, token, zone, branch, from_hub=False, invitation_kind=None):
         self.actor, self.recipient, self.token, self.zone, self.branch = actor, recipient, token, zone, branch
         self.from_hub = from_hub
+        self.invitation_kind = invitation_kind
         self.key = uuid4().hex
         self.parts = []
         self.scope = {"branch_id": branch, "actor_sim_id": str(actor.sim_id), "sim_id": str(recipient.sim_id)}
@@ -54,7 +55,8 @@ class PhoneSession:
         self.parts = []
         self.shown_end = end
         title = sim_name(self.recipient)
-        sender_and_title = (self.key, title[:36])
+        invitation_title = {"visit": "В гости", "date": "Свидание"}.get(self.invitation_kind)
+        sender_and_title = (self.key, title[:24] + " · " + invitation_title if invitation_title else title[:36])
         fields = []
         frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread", *sender_and_title, "0", "0")
         start = end
@@ -119,11 +121,13 @@ class PhoneSession:
                                       RelationshipTrack.ROMANCE_TRACK)
         except (AttributeError, TypeError, ValueError):
             return False
-        if not incoming and get_setting("invitations"):
-            from townwhisper_invitation_ui import open_invitation, parse_invitation
-            kind, when = parse_invitation(prompt)
+        if not incoming:
+            from townwhisper_invitation_text import parse_invitation
+            kind, when = parse_invitation(prompt, self.invitation_kind)
             if kind:
-                return open_invitation(self.actor, self.recipient, kind, when)
+                from townwhisper_invitation_ui import open_invitation
+                return open_invitation(self.actor, self.recipient, kind, when, message=prompt, channel="phone",
+                                       on_result=lambda: self.refresh() if self.visible() else None)
         turn = turn_payload(self.scope["sim_id"], prompt, actor_sim_id=self.scope["actor_sim_id"],
                             game_context=profile, branch_id=self.branch, scene_id=str(uuid4()), autonomous=incoming)
         turn["channel"] = "phone"
@@ -168,20 +172,20 @@ class PhoneSession:
         return True
 
 
-def make_session(actor, recipient, from_hub=False):
+def make_session(actor, recipient, from_hub=False, invitation_kind=None):
     from phase0_dialogue import read_local_token, valid_token
 
     branch, zone, token = current_branch(services), services.current_zone(), read_local_token()
     if branch is not None and zone is not None and valid_token(token):
-        return PhoneSession(actor, recipient, token, zone, branch, from_hub)
+        return PhoneSession(actor, recipient, token, zone, branch, from_hub, invitation_kind)
     return None
 
 
-def open_thread(actor, recipient, from_hub=False):
+def open_thread(actor, recipient, from_hub=False, invitation_kind=None):
     global _thread
     from phase0_dialogue import show_reply
 
-    _thread = make_session(actor, recipient, from_hub)
+    _thread = make_session(actor, recipient, from_hub, invitation_kind)
     if _thread is None:
         show_reply(actor, "Переписка · Townwhisper", "Откройте сохранённую игру с настроенным локальным сервисом.")
         return False

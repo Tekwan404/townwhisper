@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class PieMenuTests(unittest.TestCase):
     def test_builds_localized_interaction_tuning(self):
         from tools.build_menu_package import (
-            build, INTERACTION_ID, PHONE_INTERACTION_ID, STRING_TABLE_ID, TOWNWHISPER_CATEGORY, PIE_CATEGORY_TYPE,
+            build, INTERACTION_ID, PHONE_INTERACTION_ID, STRING_TABLE_ID, TOWNWHISPER_CATEGORY,
         )
         from mod.townwhisper_ids import INITIATIVES_INTERACTION_ID, PROFILE_INTERACTION_ID
 
@@ -27,8 +27,7 @@ class PieMenuTests(unittest.TestCase):
         phone_key = (0xE882D22F, 0, PHONE_INTERACTION_ID)
         profile_key = (0xE882D22F, 0, PROFILE_INTERACTION_ID)
         initiative_key = (0xE882D22F, 0, INITIATIVES_INTERACTION_ID)
-        category_key = (PIE_CATEGORY_TYPE, 0, TOWNWHISPER_CATEGORY)
-        keys = {tuning_key, phone_key, profile_key, initiative_key, english_key, russian_key, category_key}
+        keys = {tuning_key, phone_key, profile_key, initiative_key, english_key, russian_key}
         resources = read_resources(io.BytesIO(build()), keys)
         self.assertEqual(resources.keys(), keys)
         tuning = ElementTree.fromstring(resources[tuning_key])
@@ -40,7 +39,7 @@ class PieMenuTests(unittest.TestCase):
         self.assertEqual(tuning.findtext("./T[@n='category']"), str(TOWNWHISPER_CATEGORY))
         self.assertEqual(ElementTree.fromstring(resources[profile_key]).findtext("./T[@n='category']"),
                          str(TOWNWHISPER_CATEGORY))
-        self.assertEqual(ElementTree.fromstring(resources[category_key]).get("c"), "PieMenuCategory")
+        self.assertEqual(TOWNWHISPER_CATEGORY, 15504)
         phone = ElementTree.fromstring(resources[phone_key])
         self.assertEqual(phone.attrib["c"], "OpenPhoneContacts")
         self.assertEqual(phone.findtext("./T[@n='category']"), "105919")
@@ -54,7 +53,7 @@ class PieMenuTests(unittest.TestCase):
         ):
             data = resources[key]
             self.assertEqual(data[:7], b"STBL\x05\x00\x00")
-            self.assertEqual(struct.unpack_from("<Q", data, 7)[0], 7)
+            self.assertEqual(struct.unpack_from("<Q", data, 7)[0], 12)
             offset = 21
             for entry_id, expected in ((text_id, label), (phone_id, phone_label)):
                 stored_id, flags, length = struct.unpack_from("<IBH", data, offset)
@@ -89,6 +88,8 @@ class PieMenuTests(unittest.TestCase):
                 INTERACTION_ID=123, PHONE_INTERACTION_ID=124, PROFILE_INTERACTION_ID=125,
                 INITIATIVES_INTERACTION_ID=126, SPEECH_TEST_INTERACTION_ID=127,
                 UNDO_INTERACTION_ID=128, ERASE_INTERACTION_ID=129, ADVANCED_INTERACTION_ID=130,
+                HUG_INTERACTION_ID=131, HIGH_FIVE_INTERACTION_ID=132, VISIT_INTERACTION_ID=133,
+                DATE_INTERACTION_ID=134, MEMORY_INTERACTION_ID=135, STORY_INTERACTION_ID=136,
             ),
             "townwhisper_phone": SimpleNamespace(open_contacts=open_contacts),
             "townwhisper_profile": SimpleNamespace(open_profile=Mock()),

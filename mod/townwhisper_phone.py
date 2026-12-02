@@ -5,7 +5,7 @@ import sims4.commands
 from relationships.relationship_track import RelationshipTrack
 from ui.ui_dialog_picker import SimPickerRow, UiSimPicker
 
-from phase0_dialogue import localized, open_phone_chat, show_reply, sim_name
+from phase0_dialogue import localized, show_reply, sim_name
 from townwhisper_contacts import describe_relationship, read_contacts
 from townwhisper_native_speech import send_widget_frame
 from townwhisper_speech_wire import CONTACTS_PER_PAGE, HUD_PHONE_PREFIX, PREFIX, encode_contacts
@@ -49,19 +49,30 @@ def phone_page(token: str = "", direction: int = 0, _connection=None):
 
 
 @sims4.commands.Command("townwhisper.phone_select", command_type=sims4.commands.CommandType.Live)
-def phone_select(token: str = "", contact_id: str = "", _connection=None):
+def phone_select(token: str = "", contact_id: str = "", action: str = "message", _connection=None):
     global _phone
+    from phase0_dialogue import show_native_notice
+
     session = _phone
-    if session is None or token != session.token or not session.is_current():
+    if session is None or token != session.token or not session.is_current() or action not in ("message", "visit", "date"):
+        actor = services.active_sim_info()
+        if actor is not None:
+            show_native_notice(actor, actor, "Townwhisper · Телефон", "Контакт недоступен. Откройте телефон заново.")
         return
     start = session.page * CONTACTS_PER_PAGE
     for sim_id, _, friendship, romance in session.contacts[start:start + CONTACTS_PER_PAGE]:
         if str(sim_id) == contact_id:
             _phone = None
             recipient = services.sim_info_manager().get(sim_id)
-            if recipient is not None:
+            if recipient is None:
+                show_native_notice(session.actor, session.actor, "Townwhisper · Телефон", "Этот контакт больше недоступен.")
+            elif action == "message":
                 open_contact(session.actor, recipient, describe_relationship(friendship, romance))
+            else:
+                from townwhisper_thread import open_thread
+                open_thread(session.actor, recipient, from_hub=True, invitation_kind=action)
             return
+    show_native_notice(session.actor, session.actor, "Townwhisper · Телефон", "Выберите контакт из открытого списка.")
 
 
 def open_contacts(actor):
@@ -116,8 +127,5 @@ def open_contacts(actor):
 
 
 def open_contact(actor, recipient, description):
-    from townwhisper_settings import get_setting
-    if get_setting("phone_messages"):
-        from townwhisper_thread import open_thread
-        return open_thread(actor, recipient)
-    return open_phone_chat(actor, recipient, description)
+    from townwhisper_thread import open_thread
+    return open_thread(actor, recipient, from_hub=True)

@@ -67,8 +67,11 @@ def show_hub_status(owner, tab, state, is_current):
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX)
 
 
-def show_game_composer(owner, session, speaker, is_current, fallback=None):
-    frame = encode_hud(HUD_DIALOGUE_PREFIX, "compose", session, speaker[:80])
+def show_game_composer(owner, session, speaker, is_current, fallback=None, invitation_kind=None):
+    fields = [session, speaker[:80]]
+    if invitation_kind:
+        fields.append(invitation_kind)
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "compose", *fields)
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-composer-received", fallback)
 
 

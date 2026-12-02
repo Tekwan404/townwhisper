@@ -55,7 +55,7 @@ package
             var scale:Number = Math.min(1, (viewport.stageHeight - 80) / PhoneContacts.HEIGHT,
                                         (viewport.stageWidth - 36) / PhoneContacts.WIDTH);
             phone.scaleX = phone.scaleY = Math.max(.25, scale);
-            phone.x = viewport.stageWidth - phone.width - 28;
+            phone.x = 18;
             phone.y = viewport.stageHeight - phone.height - 66;
         }
 

@@ -59,7 +59,6 @@ package
             }
             viewport = stage;
             HudPhoneContacts.enable(stage);
-            HudTownwhisper.enable(stage);
             announce();
             if (!readyTimer)
             {
@@ -81,12 +80,11 @@ package
             if (fields[0] == "hub_state" && fields.length == 3 &&
                 (fields[1] == "memory" || fields[1] == "messages"))
             {
-                HudTownwhisper.status(fields[1], fields[2]);
                 return;
             }
-            if (fields[0] == "compose" && fields.length == 3 && /^[0-9a-f]{32}$/.test(fields[1]))
+            if (fields[0] == "compose" && (fields.length == 3 || fields.length == 4) && /^[0-9a-f]{32}$/.test(fields[1]))
             {
-                compose(fields[1], fields[2]);
+                compose(fields[1], fields[2], fields.length == 4 ? fields[3] : "");
                 return;
             }
             if (fields[0] == "thread" && fields.length >= 5 && fields.length <= 13 &&
@@ -118,7 +116,7 @@ package
             throw new Error("Invalid dialogue frame");
         }
 
-        private static function compose(key:String, speaker:String):void
+        private static function compose(key:String, speaker:String, invitation:String):void
         {
             closeComposer();
             session = key;
@@ -126,7 +124,7 @@ package
             composer.mouseEnabled = true;
             viewport.addChild(composer);
             TownwhisperTheme.panel(composer, WIDTH, HEIGHT);
-            lettering(composer, "Разговор с", 20, 19, 1.3, GOLD);
+            lettering(composer, invitation == "visit" ? "В гости" : invitation == "date" ? "Свидание" : "Разговор с", 20, 19, 1.3, GOLD);
             lettering(composer, speaker.substr(0, 31), 20, 39, 1.85, INK);
             button(composer, 364, 16, 32, "X", cancel);
             input = new TextField();
@@ -145,10 +143,10 @@ package
             composer.addChild(input);
             styleIndex = 0;
             styleButton = button(composer, 20, 158, 114, STYLE_LABELS[styleIndex], changeStyle);
-            lettering(composer, "До 500", 149, 169, 1.2, GOLD);
+            lettering(composer, invitation == "" ? "До 500" : "Через час?", 145, 169, 1.05, GOLD);
             button(composer, 243, 158, 153, "Отправить", send);
             viewport.addEventListener(Event.RESIZE, positionComposer);
-            if (!HudTownwhisper.attach(composer, WIDTH, panelHeight, 0)) positionComposer();
+            positionComposer();
             viewport.focus = input;
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-composer-received");
         }
@@ -208,7 +206,7 @@ package
             composer.addChild(input);
             button(composer, 243, 340, 153, "Отправить", send);
             viewport.addEventListener(Event.RESIZE, positionComposer);
-            if (!HudTownwhisper.attach(composer, WIDTH, panelHeight, 1)) positionComposer();
+            positionComposer();
             viewport.focus = input;
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-thread-received");
         }
@@ -247,7 +245,7 @@ package
                 button(composer, 291, 327, 105, "Далее", function():void { options(fields, page + 1); });
             panelText((page + 1) + " / " + Math.ceil((fields.length - 2) / 12), 187, 332, 80, 28, 15);
             viewport.addEventListener(Event.RESIZE, positionComposer);
-            if (!HudTownwhisper.attach(composer, WIDTH, panelHeight, 4)) positionComposer();
+            positionComposer();
             if (page == 0) CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-options-received");
         }
 
@@ -285,7 +283,7 @@ package
             button(composer, 364, 13, 32, "X", closeComposer);
             panelText(summary, 20, 60, 376, 204, 16);
             viewport.addEventListener(Event.RESIZE, positionComposer);
-            if (!HudTownwhisper.attach(composer, WIDTH, panelHeight, 3)) positionComposer();
+            positionComposer();
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-profile-received");
         }
 
@@ -304,11 +302,11 @@ package
 
         private static function positionComposer(event:Event = null):void
         {
-            if (!composer || HudTownwhisper.owns(composer)) return;
+            if (!composer) return;
             var scale:Number = Math.max(.25, Math.min(1, (viewport.stageWidth - 36) / WIDTH,
                                                        (viewport.stageHeight - 90) / panelHeight));
             composer.scaleX = composer.scaleY = scale;
-            composer.x = (viewport.stageWidth - WIDTH * scale) / 2;
+            composer.x = 18;
             composer.y = Math.max(12, viewport.stageHeight - panelHeight * scale - 90);
         }
 
@@ -317,8 +315,7 @@ package
             if (event.keyCode == Keyboard.ESCAPE)
             {
                 event.stopImmediatePropagation();
-                if (HudTownwhisper.owns(composer)) HudTownwhisper.close();
-                else cancel();
+                cancel();
             }
             else if (event.keyCode == Keyboard.ENTER && !event.shiftKey)
             {
@@ -345,7 +342,6 @@ package
                 input.removeEventListener(KeyboardEvent.KEY_DOWN, onKey);
             }
             viewport.removeEventListener(Event.RESIZE, positionComposer);
-            HudTownwhisper.release(composer);
             if (composer.parent) composer.parent.removeChild(composer);
             composer = null;
             styleButton = null;
@@ -369,7 +365,8 @@ package
             var phone:Boolean = threadMode;
             var command:String = phone ? "townwhisper.phone_compose" : "townwhisper.compose";
             var count:int = 0;
-            closeComposer();
+            if (phone) input.text = "";
+            else closeComposer();
             for (var i:int = 0; i < text.length; i += 24)
             {
                 var part:String = "";
@@ -544,7 +541,7 @@ package
             emotionIcon = typing = null;
         }
 
-        private static function clear(ignored:Object = null):void { pending.length = 0; HudTownwhisper.close(); closeComposer(); dismissSpeech(); }
+        private static function clear(ignored:Object = null):void { pending.length = 0; closeComposer(); dismissSpeech(); }
 
         private static function lettering(owner:Sprite, text:String, x:Number, y:Number, size:Number, color:uint):void
         {

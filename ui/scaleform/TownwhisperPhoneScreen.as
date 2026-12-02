@@ -101,7 +101,7 @@ package
             var heightInStage:Number = HEIGHT * fit * verticalScale;
             var stockCorner:Point = parent.localToGlobal(stockBounds.bottomRight);
             var left:Number = Math.max(SCREEN_MARGIN, Math.min(stockCorner.x - widthInStage, right - widthInStage));
-            var top:Number = Math.max(SCREEN_MARGIN, Math.min(stockCorner.y - heightInStage, bottom - heightInStage));
+            var top:Number = bottom - heightInStage;
             var placement:Point = parent.globalToLocal(new Point(left, top));
             x = placement.x;
             y = placement.y;

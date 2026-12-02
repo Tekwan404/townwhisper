@@ -87,9 +87,10 @@ def hub_action(action: str = "", _connection=None):
         from townwhisper_settings import show_options
         show_options(actor)
     elif action in ("visit", "date"):
-        from townwhisper_invitation_ui import open_invitation
+        from townwhisper_thread import open_thread
         from townwhisper_outcome import are_adults
         if action == "date" and not are_adults(actor):
             show_reply(actor, "Townwhisper", "Для этого сима доступно приглашение в гости.")
             return
-        pick_sim(actor, lambda owner, contact: open_invitation(owner, contact, action), adults_only=action == "date")
+        pick_sim(actor, lambda owner, contact: open_thread(owner, contact, from_hub=True, invitation_kind=action),
+                 adults_only=action == "date")

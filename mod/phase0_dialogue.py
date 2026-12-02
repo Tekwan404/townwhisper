@@ -107,7 +107,7 @@ def read_local_token():
         return ""
 
 
-def open_player_chat(actor, recipient, requires_instance, description=None):
+def open_player_chat(actor, recipient, requires_instance, description=None, invitation_kind=None):
     zone = services.current_zone()
     active = services.active_sim_info()
     if zone is None or active is None or actor.sim_id != active.sim_id or actor.sim_id == recipient.sim_id:
@@ -122,7 +122,7 @@ def open_player_chat(actor, recipient, requires_instance, description=None):
         return False
     branch = current_branch(services)
     return show_chat(actor, recipient, zone, token, previous_branch=branch,
-                     requires_instance=requires_instance, description=description)
+                     requires_instance=requires_instance, description=description, invitation_kind=invitation_kind)
 
 
 def is_current_context(context):
@@ -307,7 +307,7 @@ def show_native_notice(actor, recipient, title, text):
 
 def show_chat(
     sim_info, recipient, zone, token, previous_operation_id=None,
-    requires_instance=True, description=None, previous_branch=None
+    requires_instance=True, description=None, previous_branch=None, invitation_kind=None
 ):
     global _composer, _route_alarm, _route_context
     if _route_alarm is not None:
@@ -327,7 +327,7 @@ def show_chat(
         previous_operation_id = None
     context = (str(sim_info.sim_id), zone, recipient, requires_instance, branch_id)
     session = uuid.uuid4().hex
-    _composer = (session, sim_info, context, token, previous_operation_id, [])
+    _composer = (session, sim_info, context, token, previous_operation_id, [], invitation_kind)
 
     def current():
         return _composer is not None and _composer[0] == session and is_current_context(context)
@@ -335,7 +335,7 @@ def show_chat(
     def fallback():
         fallback_composer(session, sim_info, recipient, description)
 
-    if not show_game_composer(sim_info, session, sim_name(recipient), current, fallback):
+    if not show_game_composer(sim_info, session, sim_name(recipient), current, fallback, invitation_kind):
         fallback()
     return True
 
@@ -356,10 +356,11 @@ def fallback_composer(session, actor, recipient, description):
         global _composer
         if _composer is None or session != _composer[0]:
             return
-        _, owner, context, token, previous_id, _ = _composer
+        _, owner, context, token, previous_id, _, invitation_kind = _composer
         _composer = None
         if response.accepted and is_current_context(context):
-            submit_prompt(owner, context, token, previous_id, response.text_input_responses.get("message", ""), "normal")
+            submit_prompt(owner, context, token, previous_id, response.text_input_responses.get("message", ""),
+                          "normal", invitation_kind)
 
     dialog.show_dialog(on_response=submit, icon_override=IconInfoData(obj_instance=recipient))
 
@@ -373,7 +374,7 @@ def compose_chunk(session: str = "", action: str = "", chunk: str = "", style: s
             if active is not None:
                 show_native_notice(active, active, "Townwhisper", "Разговор уже закрыт. Откройте его заново.")
         return
-    _, actor, context, token, previous_operation_id, parts = _composer
+    _, actor, context, token, previous_operation_id, parts, invitation_kind = _composer
     if not is_current_context(context) or action == "cancel":
         _composer = None
         return
@@ -392,10 +393,10 @@ def compose_chunk(session: str = "", action: str = "", chunk: str = "", style: s
     except ValueError:
         show_native_notice(actor, context[2], "Townwhisper", "Не удалось прочитать реплику. Напиши её ещё раз.")
         return
-    submit_prompt(actor, context, token, previous_operation_id, prompt, style)
+    submit_prompt(actor, context, token, previous_operation_id, prompt, style, invitation_kind)
 
 
-def submit_prompt(actor, context, token, previous_operation_id, prompt, style):
+def submit_prompt(actor, context, token, previous_operation_id, prompt, style, invitation_kind=None):
     global _route_alarm, _route_context
     try:
         prompt = normalize_prompt(prompt)
@@ -406,20 +407,27 @@ def submit_prompt(actor, context, token, previous_operation_id, prompt, style):
     previous_id = previous_operation_id if context[4] == active_branch else None
     context = (*context[:4], active_branch)
     recipient = context[2]
-    if style in ("normal", "shout") and get_setting("invitations"):
-        from townwhisper_invitation_ui import open_invitation, parse_invitation
-        kind, when = parse_invitation(prompt)
+    kind, when = None, None
+    if style in ("normal", "shout") or invitation_kind:
+        from townwhisper_invitation_text import parse_invitation
+        kind, when = parse_invitation(prompt, invitation_kind)
+
+    def respond():
         if kind:
-            open_invitation(actor, recipient, kind, when)
-            return
-    if not context[3]:
-        send_chat(actor, context, token, prompt, previous_id, style)
+            from townwhisper_invitation_ui import open_invitation
+            open_invitation(actor, recipient, kind, when, message=prompt, channel="live")
+        else:
+            send_chat(actor, context, token, prompt, previous_id, style)
+
+    if not context[3] or (kind and when is None):
+        respond()
         return
 
     def arrive():
         global _route_alarm, _route_context
         _route_alarm = _route_context = None
-        send_chat(actor, context, token, prompt, previous_id, style)
+        if is_current_context(context):
+            respond()
 
     def failed():
         global _route_alarm, _route_context

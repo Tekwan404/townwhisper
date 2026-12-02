@@ -15,7 +15,7 @@ FIELDS = (
 )
 
 
-def offer_story_editor(actor, zone, from_hub=False):
+def offer_story_editor(actor, zone, from_hub=False, subject=None):
     from phase0_dialogue import localized, read_local_token, show_reply, sim_name, valid_token
 
     branch = current_branch(services)
@@ -69,4 +69,7 @@ def offer_story_editor(actor, zone, from_hub=False):
 
         service_request(actor, "/v1/story", dict(scope, mode="read"), token, valid, show_notes)
 
-    picker.show_dialog(on_response=select)
+    if subject is not None:
+        edit(subject)
+    else:
+        picker.show_dialog(on_response=select)
