@@ -67,7 +67,9 @@ package
             panel = new Sprite();
             TownwhisperTheme.panel(panel, WIDTH, HEIGHT);
             stage.addChild(panel);
-            label(panel, "Townwhisper", 20, 18, 270, 26, TownwhisperTheme.INK);
+            var brand:Shape = new Shape();
+            SpeechLettering.draw(brand.graphics, "Townwhisper", 20, 22, 2.25, TownwhisperTheme.INK);
+            panel.addChild(brand);
             button(panel, 548, 16, 40, "×", close);
             drawTab(selected, false);
             position();

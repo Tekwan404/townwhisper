@@ -19,9 +19,9 @@ package
         public static const HOVER:uint = 0x44736A;
         public static const PRESSED:uint = 0x294841;
         public static const EMOTIONS:Object = {
-            joy:[0x9E5E36,0xF9DEC1], sadness:[0x47638A,0xDDEAF6], anger:[0x9D3A45,0xFFE0E5],
+            joy:[0x884927,0xF9DEC1], sadness:[0x47638A,0xDDEAF6], anger:[0x9D3A45,0xFFE0E5],
             flirt:[0xA13D70,0xFFE0ED], embarrassment:[0x974D48,0xFFDFD4], fear:[0x5F568D,0xE8E2FF],
-            boredom:[0x50736C,0xE0F1E9], surprise:[0x925420,0xFFF0C8], neutral:[0x54635E,0xF6EFE0]
+            boredom:[0x46645C,0xE0F1E9], surprise:[0x925420,0xFFF0C8], neutral:[0x54635E,0xF6EFE0]
         };
 
         public static function panel(owner:Sprite, width:Number, height:Number):void
