@@ -8,8 +8,9 @@ from townwhisper_branch import local_data_path
 from townwhisper_native_speech import show_game_options
 
 
-DEFAULTS = {"bubbles": True, "autonomy": False, "actions": False}
-LABELS = {"bubbles": "Облачки", "autonomy": "Автономные разговоры", "actions": "Действия симов"}
+DEFAULTS = {"bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False}
+LABELS = {"bubbles": "Облачки", "autonomy": "Автономные разговоры", "actions": "Действия симов",
+          "weighted_outcomes": "Вес разговора"}
 _session = None
 
 
@@ -56,6 +57,14 @@ def set_game_option(session: str = "", key: str = "", value: str = "", _connecti
     if current(actor, zone) and not save_setting(key, value == "1"):
         from phase0_dialogue import show_reply
         show_reply(actor, "Настройки Townwhisper", "Не удалось записать настройку.")
+
+
+@sims4.commands.Command("townwhisper.advanced", command_type=sims4.commands.CommandType.Live)
+def open_advanced(session: str = "", _connection=None):
+    if _session is None or session != _session[0]:
+        return
+    _, actor, zone = _session
+    show_fallback_option(actor, zone, tuple(DEFAULTS)[3:])
 
 
 def show_options(actor):

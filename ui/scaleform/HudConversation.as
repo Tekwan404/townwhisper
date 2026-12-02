@@ -165,6 +165,10 @@ package
             option(fields[1], "bubbles", "Облачки", 68, fields[2] == "1");
             option(fields[1], "autonomy", "Автономные разговоры", 110, fields[3] == "1");
             option(fields[1], "actions", "Действия симов", 152, fields[4] == "1");
+            button(composer, 229, 13, 117, "Ещё", function():void {
+                closeComposer();
+                CommunicationManager.PostServerCommand("townwhisper.advanced", fields[1]);
+            });
             viewport.addEventListener(Event.RESIZE, positionComposer);
             positionComposer();
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-options-received");

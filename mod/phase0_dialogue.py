@@ -243,7 +243,7 @@ def start_autonomous_chat(actor, recipient, opening):
 
 
 def show_turn(sim_info, context, turn, style="normal"):
-    _, zone, recipient, _, branch_id = context
+    _, _, recipient, _, branch_id = context
     title = sim_name(recipient)
     target = recipient.get_sim_instance()
     def can_present():
@@ -254,13 +254,16 @@ def show_turn(sim_info, context, turn, style="normal"):
         if actor is None or target is None or not within_talking_distance(actor, target):
             show_native_notice(sim_info, recipient, "Townwhisper", "Собеседник уже отошёл.")
             return
-    if context[3] and style not in ("thought", "whisper") and get_setting("actions"):
-        try_speech_action(turn.get("action"), target, actor)
-        try:
-            apply_outcome(sim_info, recipient, turn)
-        except (AttributeError, TypeError, ValueError, RuntimeError):
-            # Presentation remains independent of optional world effects.
-            pass
+    if context[3] and style not in ("thought", "whisper"):
+        actions, weighted = get_setting("actions"), get_setting("weighted_outcomes")
+        if actions:
+            try_speech_action(turn.get("action"), target, actor)
+        if actions or weighted:
+            try:
+                apply_outcome(sim_info, recipient, turn, weighted=weighted, branch=branch_id)
+            except (AttributeError, TypeError, ValueError, RuntimeError):
+                from townwhisper_native_speech import _trace
+                _trace("outcome-api-unavailable")
     moods = {"joy": "Радость", "sadness": "Грусть", "anger": "Злость", "flirt": "Флирт",
              "embarrassment": "Смущение", "fear": "Страх", "boredom": "Скука", "surprise": "Удивление"}
     label = {"whisper": "Шёпот", "shout": "Крик", "thought": "Мысль"}.get(style) or moods.get(turn.get("emotion"))

@@ -27,8 +27,8 @@ class PlayableSettingsTests(unittest.TestCase):
             settings = importlib.util.module_from_spec(spec)
             with patch.dict(sys.modules, modules):
                 spec.loader.exec_module(settings)
-            self.assertEqual(settings.load_settings(), {"bubbles": True, "autonomy": False, "actions": False})
+            self.assertEqual(settings.load_settings(), dict(settings.DEFAULTS))
             self.assertTrue(settings.save_setting("bubbles", False))
             self.assertTrue(settings.save_setting("autonomy", True))
             self.assertFalse(settings.save_setting("actions", "1"))
-            self.assertEqual(settings.load_settings(), {"bubbles": False, "autonomy": True, "actions": False})
+            self.assertEqual(settings.load_settings(), dict(settings.DEFAULTS, bubbles=False, autonomy=True))

@@ -52,3 +52,18 @@ class OutcomeTests(unittest.TestCase):
                 outcome.apply_outcome(actor, recipient, turn)
         track.add_relationship_score.assert_called_once_with(12, 2, track="friendship")
         recipient.Buffs.add_buff_from_op.assert_called_once_with(moodlet, buff_reason=None, buff_source=None)
+
+    def test_weight_decreases_and_shares_absolute_budget_across_pair_directions(self):
+        from mod.townwhisper_weight import reserve_effect
+
+        def reserve(day, pair, operation):
+            return reserve_effect(path, "branch", day, pair, operation, 2, -2, 3, "joy")
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "weights.json"
+            operation = str(uuid4())
+            self.assertEqual(reserve(1, (12, 17), operation), [6, -5])
+            self.assertIsNone(reserve(1, (17, 12), operation))
+            self.assertEqual(reserve(1, (17, 12), str(uuid4())), [1, 0])
+            self.assertEqual(reserve(1, (12, 17), str(uuid4())), [0, 0])
+            self.assertEqual(reserve(2, (12, 17), str(uuid4())), [6, -5])

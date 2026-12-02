@@ -35,7 +35,7 @@ def small_delta(turn, field):
     return value if type(value) is int and -2 <= value <= 2 else 0
 
 
-def apply_outcome(actor, recipient, turn):
+def apply_outcome(actor, recipient, turn, weighted=False, branch=None):
     import services
     from relationships.relationship_track import RelationshipTrack
     from sims4.resources import Types
@@ -49,12 +49,28 @@ def apply_outcome(actor, recipient, turn):
     if not isinstance(emotion, str):
         emotion = None
     moodlet = MOODLETS.get(emotion) if emotion != "flirt" or adults else None
-    if not ((friendship or romance or moodlet) and claim_outcome(turn["operation_id"])):
-        return
     tracker = recipient.relationship_tracker
+    if not adults or (romance and tracker.get_relationship_score(actor.sim_id, track=RelationshipTrack.ROMANCE_TRACK) <= 0):
+        romance = 0
+    if emotion == "flirt" and not adults:
+        friendship = 0
+    if not (friendship or romance or moodlet):
+        return
+    if weighted:
+        from townwhisper_weight import reserve_effect
+
+        day = int(services.game_clock_service().now().absolute_days())
+        amounts = reserve_effect(local_data_path("weighted-outcomes.json"), branch, day,
+                                 (actor.sim_id, recipient.sim_id), turn["operation_id"],
+                                 friendship, romance, turn.get("importance"), emotion)
+        if amounts is None:
+            return
+        friendship, romance = amounts
+    elif not claim_outcome(turn["operation_id"]):
+        return
     if friendship:
         tracker.add_relationship_score(actor.sim_id, friendship, track=RelationshipTrack.FRIENDSHIP_TRACK)
-    if romance and adults and tracker.get_relationship_score(actor.sim_id, track=RelationshipTrack.ROMANCE_TRACK) > 0:
+    if romance:
         tracker.add_relationship_score(actor.sim_id, romance, track=RelationshipTrack.ROMANCE_TRACK)
     if moodlet:
         buff = services.get_instance_manager(Types.BUFF).get(moodlet[0])
