@@ -62,6 +62,11 @@ def show_anchored_speech(owner, target, speaker, text, emotion, is_current, styl
     return send_widget_frame(owner, frame, is_current)
 
 
+def show_hub_status(owner, tab, state, is_current):
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "hub_state", tab, state)
+    return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX)
+
+
 def show_game_composer(owner, session, speaker, is_current, fallback=None):
     frame = encode_hud(HUD_DIALOGUE_PREFIX, "compose", session, speaker[:80])
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-composer-received", fallback)

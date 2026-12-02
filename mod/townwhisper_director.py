@@ -62,8 +62,12 @@ class ConversationDirector:
         previous = self.budget.last
         if not self.budget.allow(now, pair, limit=get_setting("autonomy_limit")):
             return False
+        invitation = reason == "new_day" and get_setting("invitations") and not get_setting("phone_initiative")
         phone = reason == "new_day" and get_setting("phone_messages") and get_setting("phone_initiative")
-        if phone:
+        if invitation:
+            from townwhisper_invitation_ui import open_invitation
+            started = open_invitation(actor, contact, "visit", initiated_by="sim")
+        elif phone:
             from townwhisper_thread import start_incoming
             started = start_incoming(actor, contact, TOPICS["first_message"])
         else:
@@ -73,7 +77,7 @@ class ConversationDirector:
             self.budget.last = previous
             return False
         from townwhisper_native_speech import _trace
-        _trace("director-" + reason + ("-phone" if phone else ""))
+        _trace("director-" + reason + ("-invitation" if invitation else "-phone" if phone else ""))
         return True
 
     def install_alarm(self, zone):
@@ -155,7 +159,7 @@ def register_on_load(original):
         from townwhisper_settings import get_setting
         if get_setting("contextual_autonomy"):
             director.install_alarm(zone)
-        if get_setting("promises"):
+        if get_setting("promises") or get_setting("invitations"):
             from townwhisper_promise_ui import install_promise_alarm
             install_promise_alarm(zone)
         return result

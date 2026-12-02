@@ -9,7 +9,7 @@ from phase0_context import collect_context
 from phase0_wire import exchange, normalize_prompt
 from townwhisper_branch import current_branch
 from townwhisper_forms import service_request, text_form
-from townwhisper_native_speech import send_widget_frame
+from townwhisper_native_speech import send_widget_frame, show_hub_status
 from townwhisper_settings import current, get_setting
 from townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, encode_hud
 
@@ -18,8 +18,9 @@ _inflight = {}
 
 
 class PhoneSession:
-    def __init__(self, actor, recipient, token, zone, branch):
+    def __init__(self, actor, recipient, token, zone, branch, from_hub=False):
         self.actor, self.recipient, self.token, self.zone, self.branch = actor, recipient, token, zone, branch
+        self.from_hub = from_hub
         self.key = uuid4().hex
         self.parts = []
         self.scope = {"branch_id": branch, "actor_sim_id": str(actor.sim_id), "sim_id": str(recipient.sim_id)}
@@ -31,13 +32,15 @@ class PhoneSession:
         self.shown_end = 0
 
     def current(self):
-        return (current(self.actor, self.zone) and get_setting("phone_messages")
+        return (current(self.actor, self.zone) and (self.from_hub or get_setting("phone_messages"))
                 and current_branch(services) == self.branch
                 and services.sim_info_manager().get(self.recipient.sim_id) is self.recipient)
 
     def render(self, result):
         from phase0_dialogue import show_reply, sim_name
 
+        if self.from_hub:
+            show_hub_status(self.actor, "messages", "idle" if result else "error", self.visible)
         if not result:
             show_reply(self.actor, "Переписка · Townwhisper", "Сервис переписки недоступен.")
             return
@@ -96,6 +99,8 @@ class PhoneSession:
     def refresh(self):
         self.revision += 1
         revision = self.revision
+        if self.from_hub:
+            show_hub_status(self.actor, "messages", "loading", self.visible)
         service_request(self.actor, "/v1/phone/thread", self.scope, self.token,
                         lambda: revision == self.revision and self.visible(), self.render)
 
@@ -114,9 +119,17 @@ class PhoneSession:
                                       RelationshipTrack.ROMANCE_TRACK)
         except (AttributeError, TypeError, ValueError):
             return False
+        if not incoming and get_setting("invitations"):
+            from townwhisper_invitation_ui import open_invitation, parse_invitation
+            kind, when = parse_invitation(prompt)
+            if kind:
+                return open_invitation(self.actor, self.recipient, kind, when)
         turn = turn_payload(self.scope["sim_id"], prompt, actor_sim_id=self.scope["actor_sim_id"],
                             game_context=profile, branch_id=self.branch, scene_id=str(uuid4()), autonomous=incoming)
         turn["channel"] = "phone"
+        language = get_setting("reply_language")
+        if language in ("ru", "en"):
+            turn["reply_language"] = language
         if incoming:
             turn["autonomy_limit"] = get_setting("autonomy_limit")
         if get_setting("story_notes"):
@@ -151,20 +164,20 @@ class PhoneSession:
         return True
 
 
-def make_session(actor, recipient):
+def make_session(actor, recipient, from_hub=False):
     from phase0_dialogue import read_local_token, valid_token
 
     branch, zone, token = current_branch(services), services.current_zone(), read_local_token()
     if branch is not None and zone is not None and valid_token(token):
-        return PhoneSession(actor, recipient, token, zone, branch)
+        return PhoneSession(actor, recipient, token, zone, branch, from_hub)
     return None
 
 
-def open_thread(actor, recipient):
+def open_thread(actor, recipient, from_hub=False):
     global _thread
     from phase0_dialogue import show_reply
 
-    _thread = make_session(actor, recipient)
+    _thread = make_session(actor, recipient, from_hub)
     if _thread is None:
         show_reply(actor, "Переписка · Townwhisper", "Откройте сохранённую игру с настроенным локальным сервисом.")
         return False

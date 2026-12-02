@@ -189,6 +189,9 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
             str(listener.sim_id), prompt, actor_sim_id=context[0], game_context=game_context,
             previous_operation_id=earlier, branch_id=context[4], style=style, scene_id=scene_id, autonomous=autonomous,
         ))
+        language = get_setting("reply_language")
+        if language in ("ru", "en"):
+            turns[-1]["reply_language"] = language
         if autonomous:
             turns[-1]["autonomy_limit"] = get_setting("autonomy_limit")
         if context[4] and get_setting("story_notes"):
@@ -396,6 +399,12 @@ def submit_prompt(actor, context, token, previous_operation_id, prompt, style):
     previous_id = previous_operation_id if context[4] == active_branch else None
     context = (*context[:4], active_branch)
     recipient = context[2]
+    if style in ("normal", "shout") and get_setting("invitations"):
+        from townwhisper_invitation_ui import open_invitation, parse_invitation
+        kind, when = parse_invitation(prompt)
+        if kind:
+            open_invitation(actor, recipient, kind, when)
+            return
     if not context[3]:
         send_chat(actor, context, token, prompt, previous_id, style)
         return

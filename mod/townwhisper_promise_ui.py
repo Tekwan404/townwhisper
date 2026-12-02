@@ -42,11 +42,25 @@ def install_promise_alarm(zone):
         _trace("promise-alarm-unavailable")
 
 
+def ensure_scheduler(zone):
+    install_promise_alarm(zone)
+    return _alarm is not None and _zone is zone
+
+
+def request_due_now():
+    if _alarm is not None:
+        poll_due(_alarm)
+
+
+def polling_enabled():
+    return get_setting("promises") or get_setting("invitations")
+
+
 def poll_due(alarm):
     global _pending
     from phase0_dialogue import read_local_token, show_native_notice, sim_name, valid_token
 
-    if alarm is not _alarm or services.current_zone() is not _zone or not get_setting("promises"):
+    if alarm is not _alarm or services.current_zone() is not _zone or not polling_enabled():
         return
     actor = services.active_sim_info()
     zone, minute, branch = _zone, game_minute(), current_branch(services)
@@ -62,34 +76,67 @@ def poll_due(alarm):
     _pending = request_key
 
     def valid():
-        still_current = current(actor, zone) and get_setting("promises") and current_branch(services) == branch
+        still_current = current(actor, zone) and polling_enabled() and current_branch(services) == branch
         if not still_current and _pending == request_key:
             clear_pending()
         return still_current
 
     def deliver(result):
-        clear_pending()
         promise = result.get("promise") if result else None
         if not promise:
+            clear_pending()
             return
         recipient = services.sim_info_manager().get(int(promise["sim_id"]))
-        outcome = "sim_unavailable"
-        try:
-            if recipient is not None and promise["kind"] == "phone_message":
-                show_native_notice(actor, recipient, sim_name(recipient) + " · Сообщение", promise["message"])
-                outcome = "message_shown"
-            elif recipient is not None:
-                message = promise.get("message") or (promise["subject"] + "\nВизит не состоялся.")
-                show_native_notice(actor, recipient, sim_name(recipient) + " · Визит не состоялся", message)
-                outcome = "visit_unavailable"
-                _trace("promise-visit-fallback")
-        except (AttributeError, TypeError, ValueError, RuntimeError):
-            _trace("promise-notification-unavailable")
-        service_request(actor, "/v1/promises/receipt",
-                        dict(scope, operation_id=promise["operation_id"], result=outcome),
-                        token, valid, lambda _: None)
+        kind = promise["kind"]
 
-    service_request(actor, "/v1/promises/due", dict(scope, game_minute=minute), token, valid, deliver)
+        def complete(outcome):
+            clear_pending()
+            if not valid():
+                return
+            if recipient is not None:
+                if outcome in ("message_shown", "visit_unavailable", "date_unavailable"):
+                    message = promise.get("message") or "Извини, встречу придётся перенести."
+                    try:
+                        show_native_notice(actor, recipient, sim_name(recipient) + " · Townwhisper", message)
+                    except (AttributeError, TypeError, ValueError, RuntimeError):
+                        if outcome == "message_shown":
+                            outcome = "sim_unavailable"
+                        _trace("promise-notification-unavailable")
+                elif outcome == "arrived":
+                    try:
+                        show_native_notice(actor, recipient, "Townwhisper", sim_name(recipient) + " уже на участке.")
+                    except (AttributeError, TypeError, ValueError, RuntimeError):
+                        _trace("invitation-arrival-notification-unavailable")
+            service_request(actor, "/v1/promises/receipt",
+                            dict(scope, operation_id=promise["operation_id"], result=outcome),
+                            token, valid, lambda _: None)
+
+        if recipient is None:
+            complete("sim_unavailable")
+        elif kind == "phone_message":
+            complete("message_shown")
+        elif kind == "date":
+            try:
+                from townwhisper_invitation_ui import start_native_date
+                queued = get_setting("invitations") and start_native_date(actor, recipient, promise.get("place"))
+            except (ImportError, AttributeError, TypeError, ValueError, RuntimeError):
+                queued = False
+            _trace("invitation-date-queued" if queued else "invitation-date-fallback")
+            complete("date_queued" if queued else "date_unavailable")
+        else:
+            if promise.get("place") == "home" and get_setting("invitations"):
+                try:
+                    from townwhisper_invitation_ui import observe_home_visit
+                    if observe_home_visit(actor, recipient, valid, complete):
+                        return
+                except (ImportError, AttributeError, TypeError, ValueError, RuntimeError):
+                    _trace("invitation-visit-engine-unavailable")
+            _trace("promise-visit-fallback")
+            complete("visit_unavailable")
+
+    service_request(actor, "/v1/promises/due",
+                    dict(scope, game_minute=minute, invitations=get_setting("invitations"),
+                         legacy=get_setting("promises")), token, valid, deliver)
 
 
 def clear_pending():

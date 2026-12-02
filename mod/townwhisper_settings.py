@@ -10,13 +10,13 @@ from townwhisper_native_speech import show_game_options
 
 DEFAULTS = {
     "bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False,
-    "story_notes": False, "memory_panel": False, "promises": False, "contextual_autonomy": False,
-    "ordinary_socials": False, "phone_messages": False, "phone_initiative": False, "autonomy_limit": 3,
+    "story_notes": False, "memory_panel": False, "promises": False, "invitations": False, "contextual_autonomy": False,
+    "ordinary_socials": False, "phone_messages": False, "phone_initiative": False, "autonomy_limit": 3, "reply_language": "auto",
 }
 LABELS = {
     "bubbles": "Облачки", "autonomy": "Автономные разговоры", "actions": "Действия симов",
     "weighted_outcomes": "Вес разговора", "story_notes": "Личность и заметки мира",
-    "memory_panel": "Панель памяти", "promises": "Исполнение обещаний",
+    "memory_panel": "Панель памяти", "promises": "Исполнение обещаний", "invitations": "Приглашения (эксперимент)",
     "ordinary_socials": "ИИ-реплики штатных действий",
     "phone_messages": "Переписка по телефону", "phone_initiative": "Первое сообщение от сима",
     "contextual_autonomy": "Контекстная автономия", "autonomy_limit": "Автономных запросов за час",
@@ -25,6 +25,8 @@ _session = None
 
 
 def valid_value(key, value):
+    if key == "reply_language":
+        return value in ("auto", "ru", "en")
     if key == "ordinary_socials":
         return value is False
     if key == "autonomy_limit":
@@ -58,7 +60,7 @@ def save_setting(key, value):
         pending = path.with_suffix(".tmp")
         pending.write_text(json.dumps(settings), encoding="utf-8")
         pending.replace(path)
-        if key == "promises" and value:
+        if key in ("promises", "invitations") and value:
             from townwhisper_promise_ui import install_promise_alarm
             install_promise_alarm(services.current_zone())
         if key == "contextual_autonomy" and value:
@@ -133,19 +135,24 @@ def show_fallback_option(actor, zone, remaining):
             confirm(actor, LABELS["story_notes"], "Открыть редактор персонажей и мира?", "Открыть", edit_story)
         return
     key = remaining[0]
+    if key == "reply_language":
+        from townwhisper_forms import text_form
+
+        def choose(values):
+            if current(actor, zone):
+                option = {"1": "auto", "2": "ru", "3": "en"}.get(values["language"])
+                if option:
+                    save_setting(key, option)
+                show_fallback_option(actor, zone, remaining[1:])
+
+        selected = {"auto": "как у игрока", "ru": "русский", "en": "английский"}[get_setting(key)]
+        text_form(actor, "Язык ответов · Townwhisper",
+                  f"Сейчас: {selected}. Выберите 1 — как у игрока, 2 — русский, 3 — английский.",
+                  (("language", 1, "Язык"),), choose,
+                  on_cancel=lambda: show_fallback_option(actor, zone, remaining[1:]))
+        return
     if key == "ordinary_socials":
-        from townwhisper_forms import confirm
-        from townwhisper_native_speech import _trace
-
-        def advance():
-            show_fallback_option(actor, zone, remaining[1:])
-
-        def explain():
-            _trace("ordinary-socials-unavailable")
-            advance()
-
-        confirm(actor, LABELS[key], "Выключено. Для этой версии игры не подтверждён безопасный вход.",
-                "Далее", explain, on_cancel=advance)
+        show_fallback_option(actor, zone, remaining[1:])
         return
     if key == "autonomy_limit":
         from townwhisper_forms import confirm, text_form
