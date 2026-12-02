@@ -11,12 +11,13 @@ from townwhisper_native_speech import show_game_options
 DEFAULTS = {
     "bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False,
     "story_notes": False, "memory_panel": False, "promises": False, "contextual_autonomy": False,
-    "phone_messages": False, "phone_initiative": False, "autonomy_limit": 3,
+    "ordinary_socials": False, "phone_messages": False, "phone_initiative": False, "autonomy_limit": 3,
 }
 LABELS = {
     "bubbles": "Облачки", "autonomy": "Автономные разговоры", "actions": "Действия симов",
     "weighted_outcomes": "Вес разговора", "story_notes": "Личность и заметки мира",
     "memory_panel": "Панель памяти", "promises": "Исполнение обещаний",
+    "ordinary_socials": "ИИ-реплики штатных действий",
     "phone_messages": "Переписка по телефону", "phone_initiative": "Первое сообщение от сима",
     "contextual_autonomy": "Контекстная автономия", "autonomy_limit": "Автономных запросов за час",
 }
@@ -24,6 +25,8 @@ _session = None
 
 
 def valid_value(key, value):
+    if key == "ordinary_socials":
+        return value is False
     if key == "autonomy_limit":
         return type(value) is int and 0 <= value <= 12
     return key in DEFAULTS and type(value) is bool
@@ -85,7 +88,15 @@ def open_advanced(session: str = "", _connection=None):
     if _session is None or session != _session[0]:
         return
     _, actor, zone = _session
+    show_advanced(actor, zone)
+
+
+def show_advanced(actor, zone=None):
+    zone = services.current_zone() if zone is None else zone
+    if zone is None or not current(actor, zone):
+        return False
     show_fallback_option(actor, zone, tuple(DEFAULTS)[3:])
+    return True
 
 
 def show_options(actor):
@@ -116,6 +127,20 @@ def show_fallback_option(actor, zone, remaining):
             offer_story_editor(actor, zone)
         return
     key = remaining[0]
+    if key == "ordinary_socials":
+        from townwhisper_forms import confirm
+        from townwhisper_native_speech import _trace
+
+        def advance():
+            show_fallback_option(actor, zone, remaining[1:])
+
+        def explain():
+            _trace("ordinary-socials-unavailable")
+            advance()
+
+        confirm(actor, LABELS[key], "Выключено. Для этой версии игры не подтверждён безопасный вход.",
+                "Далее", explain, on_cancel=advance)
+        return
     if key == "autonomy_limit":
         from townwhisper_forms import confirm, text_form
 

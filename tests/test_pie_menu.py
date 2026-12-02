@@ -49,7 +49,7 @@ class PieMenuTests(unittest.TestCase):
         ):
             data = resources[key]
             self.assertEqual(data[:7], b"STBL\x05\x00\x00")
-            self.assertEqual(struct.unpack_from("<Q", data, 7)[0], 7)
+            self.assertEqual(struct.unpack_from("<Q", data, 7)[0], 8)
             offset = 21
             for entry_id, expected in ((text_id, label), (phone_id, phone_label)):
                 stored_id, flags, length = struct.unpack_from("<IBH", data, offset)
@@ -84,7 +84,7 @@ class PieMenuTests(unittest.TestCase):
             "townwhisper_ids": SimpleNamespace(
                 INTERACTION_ID=123, PHONE_INTERACTION_ID=124, PROFILE_INTERACTION_ID=125,
                 INITIATIVES_INTERACTION_ID=126, SPEECH_TEST_INTERACTION_ID=127,
-                UNDO_INTERACTION_ID=128, ERASE_INTERACTION_ID=129,
+                UNDO_INTERACTION_ID=128, ERASE_INTERACTION_ID=129, ADVANCED_INTERACTION_ID=130,
             ),
             "townwhisper_phone": SimpleNamespace(open_contacts=open_contacts),
             "townwhisper_profile": SimpleNamespace(open_profile=Mock()),

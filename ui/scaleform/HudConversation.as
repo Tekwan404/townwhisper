@@ -217,10 +217,11 @@ package
         private static function options(fields:Array):void
         {
             closeComposer();
+            panelHeight = 246;
             composer = new Sprite();
             viewport.addChild(composer);
             composer.graphics.beginFill(0x213C50);
-            composer.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 38);
+            composer.graphics.drawRoundRect(0, 0, WIDTH, panelHeight, 38);
             composer.graphics.endFill();
             composer.filters = [new DropShadowFilter(9, 90, 0x101626, .65, 20, 20)];
             lettering(composer, "Настройки Townwhisper", 20, 22, 1.82, INK);
@@ -228,7 +229,7 @@ package
             option(fields[1], "bubbles", "Облачки", 68, fields[2] == "1");
             option(fields[1], "autonomy", "Автономные разговоры", 110, fields[3] == "1");
             option(fields[1], "actions", "Действия симов", 152, fields[4] == "1");
-            button(composer, 229, 13, 117, "Ещё", function():void {
+            button(composer, 279, 198, 117, "Ещё", function():void {
                 closeComposer();
                 CommunicationManager.PostServerCommand("townwhisper.advanced", fields[1]);
             });
