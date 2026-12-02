@@ -29,6 +29,7 @@ class PhoneSession:
         self.request_key = (branch, actor.sim_id, recipient.sim_id)
         self.revision = 0
         self.messages = []
+        self.date_ready = False
         self.page_ends = []
         self.older_end = 0
         self.shown_end = 0
@@ -48,6 +49,7 @@ class PhoneSession:
             show_reply(self.actor, "Переписка · Townwhisper", "Нет связи с сервисом переписки [NET-01].")
             return
         self.messages = result["messages"]
+        self.date_ready = bool(result.get("date_ready"))
         self.page_ends = []
         self.show_page(len(self.messages))
 
@@ -60,14 +62,14 @@ class PhoneSession:
         invitation_title = {"visit": "В гости", "date": "Свидание"}.get(self.invitation_kind)
         sender_and_title = (self.key, title[:24] + " · " + invitation_title if invitation_title else title[:36])
         fields = []
-        frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread", *sender_and_title, "0", "0")
+        frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread", *sender_and_title, "0", "0", int(self.date_ready))
         start = end
         for index in range(end - 1, max(-1, end - 5), -1):
             row = self.messages[index]
             candidate = ["1" if row["outgoing"] else "0", row["body"], *fields]
             try:
                 frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread", *sender_and_title,
-                                   int(index > 0), int(bool(self.page_ends)), *candidate)
+                                   int(index > 0), int(bool(self.page_ends)), int(self.date_ready), *candidate)
             except ValueError:
                 break
             start, fields = index, candidate
@@ -102,8 +104,51 @@ class PhoneSession:
         revision = self.revision
         if self.from_hub:
             show_hub_status(self.actor, "messages", "loading", self.visible)
-        service_request(self.actor, "/v1/phone/thread", self.scope, self.token,
+        from townwhisper_promise_ui import game_minute
+        scope = dict(self.scope, game_minute=game_minute() if get_setting("invitations") else None)
+        service_request(self.actor, "/v1/phone/thread", scope, self.token,
                         lambda: revision == self.revision and self.visible(), self.render)
+
+    def choose_date_place(self):
+        from phase0_dialogue import show_native_notice
+        from townwhisper_invitation_ui import start_native_date
+        from townwhisper_promise_ui import game_minute
+
+        def notify(text):
+            show_native_notice(self.actor, self.recipient, "Свидание Townwhisper", text)
+
+        minute = game_minute()
+        if not get_setting("invitations") or not self.date_ready or minute is None:
+            log("DATE_PLACE_ERROR", "Выбор места сейчас недоступен [INV-05]")
+            notify("Нет активного свидания или приглашения выключены [INV-05].")
+            return
+        self.date_ready = False
+        notify("Запрашиваем выбор места.")
+
+        def claimed(result):
+            date = result.get("date") if result else None
+            if not date:
+                log("DATE_PLACE_ERROR", "Сервер не подтвердил свидание [INV-06]")
+                notify("Свидание уже выбрано, истекло или сервер недоступен [INV-06].")
+                self.refresh()
+                return
+            try:
+                accepted = start_native_date(self.actor, self.recipient, date["place"])
+            except (AttributeError, TypeError, ValueError, RuntimeError) as error:
+                log("DATE_PLACE_ERROR", "Игра не открыла выбор места [INV-04]", repr(error))
+                accepted = False
+            if accepted:
+                log("DATE_PLACE_QUEUED", "Штатный выбор места передан игре")
+            else:
+                log("DATE_PLACE_ERROR", "Игра отклонила выбор места [INV-04]")
+                notify("Игра не открыла выбор места. Проверьте доступность сима [INV-04].")
+            scope = {k: v for k, v in self.scope.items() if k != "sim_id"}
+            payload = dict(scope, operation_id=date["operation_id"],
+                           result="date_queued" if accepted else "date_unavailable")
+            service_request(self.actor, "/v1/promises/receipt", payload, self.token, self.current, lambda _: None)
+
+        service_request(self.actor, "/v1/promises/date/claim", dict(self.scope, game_minute=minute),
+                        self.token, self.current, claimed)
 
     def send(self, prompt, incoming=False):
         from phase0_dialogue import CHAT_TIMEOUT_SECONDS, dialogue_error, show_native_notice, sim_name, turn_payload
@@ -220,6 +265,9 @@ def phone_compose(command: str = "", _connection=None):
             actor = services.active_sim_info()
             if actor is not None:
                 show_native_notice(actor, actor, "Переписка · Townwhisper", "СМС не принято: открыт другой контакт или сменился участок [SMS-01].")
+        return
+    if action == "dateplace":
+        thread.choose_date_place()
         return
     if action in ("profile", "memory"):
         from townwhisper_profile import open_profile

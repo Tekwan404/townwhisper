@@ -17,7 +17,7 @@ from townwhisper_invitations import InvitationRequest, store_invitation
 from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_phone_thread, read_phone_inbox, mark_phone_thread_seen, read_profile, recall_events
 from townwhisper_local_reply import local_reply
 from townwhisper_phone_api import install_phone
-from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, PromiseScope, claim_due, record_receipt, store_promise
+from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, PromiseScope, DateClaim, claim_due, due_date, record_receipt, store_promise
 from townwhisper_provider import (
     InvalidProviderReply, ProviderBudgetExhausted, ProviderConfig, ProviderError, plan_invitation, request_reply, validate_plan,
 )
@@ -164,8 +164,13 @@ class PhoneLine(BaseModel):
     body: str
 
 
+class PhoneThreadRequest(MemoryRequest):
+    game_minute: int | None = Field(default=None, strict=True, ge=0, le=1_000_000_000)
+
+
 class PhoneThread(BaseModel):
     messages: list[PhoneLine]
+    date_ready: bool = False
 
 
 class EntriesResponse(BaseModel):
@@ -253,7 +258,7 @@ async def get_memory(request: MemoryRequest, authorization: str = Header(default
 
 
 @app.post("/v1/phone/thread", response_model=PhoneThread)
-async def phone_thread(request: MemoryRequest, authorization: str = Header(default="")):
+async def phone_thread(request: PhoneThreadRequest, authorization: str = Header(default="")):
     require_local_token(authorization)
     try:
         async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
@@ -261,9 +266,22 @@ async def phone_thread(request: MemoryRequest, authorization: str = Header(defau
             await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             messages = await read_phone_thread(conn, *scope)
             await mark_phone_thread_seen(conn, *scope)
-            return PhoneThread(messages=messages)
+            ready = request.game_minute is not None and await due_date(conn, *scope, request.game_minute)
+            return PhoneThread(messages=messages, date_ready=ready)
     except psycopg.Error as error:
         logger.warning("Phone thread failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
+        raise HTTPException(status_code=503, detail="Phone storage unavailable") from None
+
+
+@app.post("/v1/promises/date/claim")
+async def claim_date(request: DateClaim, authorization: str = Header(default="")):
+    require_local_token(authorization)
+    try:
+        async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
+            return {"date": await due_date(conn, request.branch_id, request.actor_sim_id,
+                                           request.sim_id, request.game_minute, claim=True)}
+    except psycopg.Error as error:
+        logger.warning("Date claim failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
         raise HTTPException(status_code=503, detail="Phone storage unavailable") from None
 
 

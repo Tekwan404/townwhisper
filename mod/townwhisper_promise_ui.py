@@ -139,7 +139,7 @@ def poll_due(alarm):
 
     service_request(actor, "/v1/promises/due",
                     dict(scope, game_minute=minute, invitations=get_setting("invitations"),
-                         legacy=get_setting("promises")), token, valid, deliver)
+                         legacy=get_setting("promises"), include_dates=False), token, valid, deliver)
 
 
 def clear_pending():

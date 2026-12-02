@@ -24,6 +24,12 @@ class PromisePoll(PromiseScope):
 
     invitations: bool = True
     legacy: bool = True
+    include_dates: bool = True
+
+
+class DateClaim(PromiseScope):
+    sim_id: str = Field(pattern=r"^[0-9]{1,20}$")
+    game_minute: int = Field(strict=True, ge=0, le=1_000_000_000)
 
 
 class PromiseReceipt(PromiseScope):
@@ -64,13 +70,36 @@ async def claim_due(conn, request):
            WHERE operation_id = (
                SELECT operation_id FROM townwhisper_promise
                WHERE branch_id = %s AND actor_sim_id = %s AND status = 'pending' AND due_minute <= %s
+                 AND (kind <> 'date' OR %s)
                  AND ((place IS NOT NULL AND %s) OR (place IS NULL AND %s))
                ORDER BY due_minute, operation_id LIMIT 1 FOR UPDATE SKIP LOCKED
            ) RETURNING operation_id, sim_id, kind, subject, message, place""",
-        (now, branch, actor, now, request.invitations, request.legacy),
+        (now, branch, actor, now, request.include_dates, request.invitations, request.legacy),
     )
     row = await cursor.fetchone()
     return dict(zip(("operation_id", "sim_id", "kind", "subject", "message", "place"), row)) if row else None
+
+
+async def due_date(conn, branch, actor, sim_id, minute, claim=False):
+    selector = """
+        SELECT operation_id FROM townwhisper_promise
+        WHERE branch_id = %s AND actor_sim_id = %s AND sim_id = %s
+          AND kind = 'date' AND status = 'pending' AND due_minute BETWEEN %s - 180 AND %s
+        ORDER BY due_minute, operation_id LIMIT 1
+    """
+    params = (branch, actor, sim_id, minute, minute)
+    if claim:
+        cursor = await conn.execute("""
+            UPDATE townwhisper_promise SET status = 'claimed', claim_minute = %s
+            WHERE operation_id = (""" + selector + """ FOR UPDATE SKIP LOCKED)
+            RETURNING operation_id, place
+        """, (minute, *params))
+    else:
+        cursor = await conn.execute(selector, params)
+    row = await cursor.fetchone()
+    if claim:
+        return {"operation_id": row[0], "place": row[1]} if row else None
+    return row is not None
 
 
 async def record_receipt(conn, request):

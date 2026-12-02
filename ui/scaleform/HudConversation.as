@@ -91,8 +91,8 @@ package
                 compose(fields[1], fields[2], fields[3] || "", fields[4] || "normal");
                 return;
             }
-            if (fields[0] == "thread" && fields.length >= 5 && fields.length <= 13 &&
-                fields.length % 2 == 1 && /^[0-9a-f]{32}$/.test(fields[1]))
+            if (fields[0] == "thread" && fields.length >= 6 && fields.length <= 14 &&
+                fields.length % 2 == 0 && /^[0-9a-f]{32}$/.test(fields[1]))
             {
                 thread(fields);
                 return;
@@ -181,12 +181,12 @@ package
             lettering(composer, fields[2].substr(0, 32), 20, 23, 1.62, INK);
             button(composer, 364, 13, 32, "X", cancel);
 
-            var messageHeight:int = Math.min(222, Math.floor(193 / Math.max(1, (fields.length - 5) / 2)));
-            for (var i:int = 5; i < fields.length; i += 2)
+            var messageHeight:int = Math.min(222, Math.floor(193 / Math.max(1, (fields.length - 6) / 2)));
+            for (var i:int = 6; i < fields.length; i += 2)
             {
                 var outgoing:Boolean = fields[i] == "1";
                 var x:int = outgoing ? 105 : 20;
-                var y:int = 91 + (i - 5) / 2 * messageHeight;
+                var y:int = 91 + (i - 6) / 2 * messageHeight;
                 composer.graphics.beginFill(outgoing ? 0x335F60 : 0x25495F);
                 composer.graphics.drawRoundRect(x, y, 291, messageHeight - 5, 18);
                 composer.graphics.endFill();
@@ -200,13 +200,16 @@ package
                 message.text = fields[i + 1];
                 composer.addChild(message);
             }
-            if (fields.length == 5) lettering(composer, "Сообщений пока нет", 22, 103, 1.4, GOLD);
+            if (fields.length == 6) lettering(composer, "Сообщений пока нет", 22, 103, 1.4, GOLD);
             var threadKey:String = session;
             button(composer, 20, 52, 94, "Профиль", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + threadKey + "x" + "profile");
             });
             button(composer, 123, 52, 94, "Память", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + threadKey + "x" + "memory");
+            });
+            if (fields[5] == "1") button(composer, 230, 52, 166, "Выбрать место", function():void {
+                CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + threadKey + "xdateplace");
             });
             if (fields[3] == "1") button(composer, 20, 340, 86, "Раньше", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + threadKey + "x" + "older");
