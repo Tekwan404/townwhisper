@@ -154,6 +154,8 @@ class PhoneSession:
             release()
             if result and incoming:
                 show_native_notice(self.actor, self.recipient, sim_name(self.recipient) + " · Сообщение", result["reply"])
+            elif result and not incoming and self.current():
+                show_native_notice(self.actor, self.recipient, "Переписка · Townwhisper", "Ответ получен в переписке.")
             elif result is None and not incoming and self.visible():
                 show_native_notice(self.actor, self.recipient, "Переписка · Townwhisper", dialogue_error(error))
             if not incoming and _thread and _thread.request_key == self.request_key and _thread.visible():
@@ -161,6 +163,8 @@ class PhoneSession:
 
         service_request(self.actor, None, turn, self.token, valid, finished,
                         timeout=CHAT_TIMEOUT_SECONDS, transport=exchange, on_error=lambda error: finished(None, error))
+        if not incoming:
+            show_native_notice(self.actor, self.recipient, "Переписка · Townwhisper", "Сообщение отправляется. Ждём ответа.")
         return True
 
 
@@ -197,8 +201,14 @@ def start_incoming(actor, recipient, text):
 
 @sims4.commands.Command("townwhisper.phone_compose", command_type=sims4.commands.CommandType.Live)
 def phone_compose(session: str = "", action: str = "", chunk: str = "", _connection=None):
+    from phase0_dialogue import show_native_notice
+
     thread = _thread
     if thread is None or session != thread.key or not thread.visible():
+        if action == "send":
+            actor = services.active_sim_info()
+            if actor is not None:
+                show_native_notice(actor, actor, "Переписка · Townwhisper", "Переписка закрыта. Откройте контакт заново.")
         return
     if action == "cancel":
         thread.close()
@@ -208,13 +218,18 @@ def phone_compose(session: str = "", action: str = "", chunk: str = "", _connect
         return
     if action == "send":
         parts, thread.parts = thread.parts, []
+        error = "Сообщение пришло не полностью. Попробуйте отправить его ещё раз."
         if chunk == str(len(parts)):
             try:
                 prompt = bytes.fromhex("".join(parts)).decode("utf-16-be")
             except ValueError:
-                return
-            if not thread.send(prompt):
-                thread.refresh()
+                prompt = None
+            if prompt is not None:
+                if thread.send(prompt):
+                    return
+                error = "Не удалось отправить. Проверьте текст или дождитесь ответа на предыдущее сообщение."
+        show_native_notice(thread.actor, thread.recipient, "Переписка · Townwhisper", error)
+        thread.refresh()
         return
     if (action == str(len(thread.parts)) and len(thread.parts) < 42 and 0 < len(chunk) <= 96
             and len(chunk) % 4 == 0 and all(char in "0123456789abcdef" for char in chunk)):

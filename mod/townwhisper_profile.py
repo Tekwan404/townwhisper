@@ -67,11 +67,33 @@ def erase_memory(actor, recipient, mode):
 
 
 def open_profile(actor, recipient):
-    from townwhisper_settings import get_setting
-    if get_setting("memory_panel"):
-        from townwhisper_memory_ui import open_memory_panel
-        return open_memory_panel(actor, recipient)
-    return open_snapshot(actor, recipient)
+    from phase0_dialogue import show_native_notice
+    from townwhisper_native_speech import show_game_profile
+    from townwhisper_settings import current
+
+    zone = services.current_zone()
+    title = sim_name(recipient)
+    try:
+        snapshot = collect_context(actor, recipient, RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK)
+        details = []
+        scores = snapshot.get("relationship", {})
+        if "friendship" in scores and "romance" in scores:
+            details.append(describe_relationship(scores["friendship"], scores["romance"]))
+        if snapshot.get("personality_traits"):
+            details.append("Черты: " + ", ".join(snapshot["personality_traits"][:6]))
+        if snapshot.get("mood"):
+            details.append("Настроение: " + snapshot["mood"])
+        summary = "\n\n".join(details) or "У этого сима пока нет доступных сведений."
+    except (AttributeError, TypeError, ValueError, RuntimeError):
+        show_native_notice(actor, recipient, "Профиль Townwhisper", "Не удалось получить сведения об этом симе.")
+        return False
+
+    def fallback():
+        show_native_notice(actor, recipient, title, summary)
+
+    if not show_game_profile(actor, title, summary, lambda: current(actor, zone), fallback):
+        fallback()
+    return True
 
 
 def open_snapshot(actor, recipient):

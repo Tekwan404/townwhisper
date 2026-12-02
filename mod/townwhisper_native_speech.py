@@ -40,7 +40,7 @@ def widget_status(state: str = "", _connection=None):
     elif state == "unloaded":
         _ready.discard(PREFIX)
     elif state not in ("received", "rejected", "phone-received", "hud-phone-received",
-                       "hud-composer-received", "hud-options-received", "hud-thread-received", "hud-speech-queued",
+                       "hud-composer-received", "hud-options-received", "hud-profile-received", "hud-thread-received", "hud-speech-queued",
                        "hud-speech-bound", "hud-wire-rejected"):
         return
     _trace(state)
@@ -73,10 +73,17 @@ def show_game_composer(owner, session, speaker, is_current, fallback=None):
 
 
 def show_game_options(owner, session, settings, is_current, fallback=None):
-    frame = encode_hud(HUD_DIALOGUE_PREFIX, "settings", session, *(
-        int(settings[key]) for key in ("bubbles", "autonomy", "actions")
-    ))
+    fields = [session]
+    for key, value in settings.items():
+        if key != "ordinary_socials":
+            fields.extend((key, int(value) if type(value) is bool else value))
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "settings", *fields)
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-options-received", fallback)
+
+
+def show_game_profile(owner, name, summary, is_current, fallback):
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "profile", name[:80], summary[:600])
+    return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-profile-received", fallback)
 
 
 def send_widget_frame(owner, frame, is_current, prefix=PREFIX, ack=None, fallback=None):

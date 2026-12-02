@@ -4,7 +4,7 @@ import struct
 
 from mod.townwhisper_ids import (
     INITIATIVES_INTERACTION_ID, INTERACTION_ID, PHONE_INTERACTION_ID, PROFILE_INTERACTION_ID,
-    UNDO_INTERACTION_ID, ERASE_INTERACTION_ID, ADVANCED_INTERACTION_ID, MOODLETS,
+    UNDO_INTERACTION_ID, ERASE_INTERACTION_ID, MOODLETS,
 )
 from tools.build_widget_package import pack
 
@@ -14,21 +14,22 @@ BUFF_TYPE = 0x6017E896
 STRING_TABLE_TYPE = 0x220557DA
 STRING_TABLE_ID = 0x5D691A87EEC346
 PHONE_SOCIAL_CATEGORY = 105919
+PIE_CATEGORY_TYPE = 65657188
+TOWNWHISPER_CATEGORY = 0xD43CD029B54792A6
+TOWNWHISPER_CATEGORY_TEXT = 0xD91F36A4
 RUSSIAN = 0x12
 MENU_ITEMS = (
-    (INTERACTION_ID, "TalkToSim", 0xAC9160B2, 0, "Talk · Townwhisper", "Поговорить · Townwhisper"),
+    (INTERACTION_ID, "TalkToSim", 0xAC9160B2, TOWNWHISPER_CATEGORY, "Talk · Townwhisper", "Поговорить · Townwhisper"),
     (PHONE_INTERACTION_ID, "OpenPhoneContacts", 0xD11ACF3E, PHONE_SOCIAL_CATEGORY,
      "Contacts · Townwhisper", "Контакты · Townwhisper"),
-    (PROFILE_INTERACTION_ID, "OpenSimProfile", 0x9BD25D8C, 0,
+    (PROFILE_INTERACTION_ID, "OpenSimProfile", 0x9BD25D8C, TOWNWHISPER_CATEGORY,
      "Profile · Townwhisper", "Профиль · Townwhisper"),
     (INITIATIVES_INTERACTION_ID, "ConfigureInitiatives", 0x6B52F37A, PHONE_SOCIAL_CATEGORY,
      "Settings · Townwhisper", "Настройки · Townwhisper"),
-    (UNDO_INTERACTION_ID, "UndoConversation", 0x62CD7D22, 0,
+    (UNDO_INTERACTION_ID, "UndoConversation", 0x62CD7D22, TOWNWHISPER_CATEGORY,
      "Undo last exchange · Townwhisper", "Отменить последний обмен · Townwhisper"),
-    (ERASE_INTERACTION_ID, "ErasePairMemory", 0xC910EF61, 0,
+    (ERASE_INTERACTION_ID, "ErasePairMemory", 0xC910EF61, TOWNWHISPER_CATEGORY,
      "Reset pair memory · Townwhisper", "Сбросить память пары · Townwhisper"),
-    (ADVANCED_INTERACTION_ID, "ConfigureDepth", 0xF871945D, PHONE_SOCIAL_CATEGORY,
-     "Advanced settings · Townwhisper", "Дополнительные настройки · Townwhisper"),
 )
 
 
@@ -40,8 +41,9 @@ def string_table(labels):
 
 
 def interaction_tuning(tuning_id, class_name, label_id, category):
-    target_type = "ACTOR" if category else "OBJECT"
-    identity_test = "" if category else """  <L n="test_globals">
+    on_phone = category == PHONE_SOCIAL_CATEGORY
+    target_type = "ACTOR" if on_phone else "OBJECT"
+    identity_test = "" if on_phone else """  <L n="test_globals">
     <V t="identity">
       <U n="identity">
         <T n="subjects_match">False</T>
@@ -65,11 +67,16 @@ def build():
         (INTERACTION_TYPE, 0, tuning_id): interaction_tuning(tuning_id, class_name, label_id, category)
         for tuning_id, class_name, label_id, category, _, _ in MENU_ITEMS
     }
+    resources[(PIE_CATEGORY_TYPE, 0, TOWNWHISPER_CATEGORY)] = (
+        f'<I c="PieMenuCategory" i="pie_menu_category" m="interactions.pie_menu_category" '
+        f'n="Townwhisper:PieMenu" s="{TOWNWHISPER_CATEGORY}">'
+        f'<T n="_display_name">0x{TOWNWHISPER_CATEGORY_TEXT:08X}</T></I>'
+    ).encode("utf-8")
     for emotion, (tuning_id, mood_id) in MOODLETS.items():
         resources[(BUFF_TYPE, 0, tuning_id)] = moodlet_tuning(emotion, tuning_id, mood_id)
     for locale, column in ((0, 4), (RUSSIAN, 5)):
         resources[(STRING_TABLE_TYPE, 0, (locale << 56) | STRING_TABLE_ID)] = string_table(
-            (item[2], item[column]) for item in MENU_ITEMS
+            [(item[2], item[column]) for item in MENU_ITEMS] + [(TOWNWHISPER_CATEGORY_TEXT, "Townwhisper")]
         )
     return pack(resources)
 

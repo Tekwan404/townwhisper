@@ -112,8 +112,7 @@ package
             else if (index == 3) action(20, 222, 244, "Редактировать личность", "story");
             else
             {
-                action(20, 222, 196, "Основные настройки", "settings");
-                action(224, 222, 246, "Дополнительные настройки", "preferences");
+                action(20, 222, 196, "Открыть настройки", "settings");
             }
             if (transition) animate(page, 120);
         }
@@ -126,6 +125,7 @@ package
         private static function action(x:int, y:int, width:int, title:String, command:String):void
         {
             var item:Sprite = button(page, x, y, width, title, function():void {
+                if (command != "settings") close();
                 CommunicationManager.PostServerCommand("townwhisper.hub", command);
             });
             if (command == "visit" || command == "date")

@@ -32,6 +32,8 @@ package
         private static const MUTED:uint = TownwhisperTheme.MUTED;
         private static const CONTACTS_ID:String = "13694543232286540471";
         private static const CONTACTS_HEX:String = "0xbe0cca8351ab42b7";
+        private static const SETTINGS_ID:String = "11975403884092785944";
+        private static const SETTINGS_HEX:String = "0xa6312e62592f0518";
         private static const PALETTES:Array = [[0x273953, TownwhisperTheme.SURFACE, TownwhisperTheme.PANEL], [0x493C61, 0x544364, 0x242337]];
         private static const TILE_COLORS:Array = [0x3B635E, 0x535481, 0x82584F, 0x43647D, 0x6E554C, 0x69577F];
         private static var theme:int = 0;
@@ -174,11 +176,15 @@ package
 
         private function drawHome():void
         {
-            var contacts:Object = findContacts(categories.concat(tools));
+            var entries:Array = categories.concat(tools);
+            var contacts:Object = findAction(entries, CONTACTS_ID, CONTACTS_HEX);
+            var settings:Object = findAction(entries, SETTINGS_ID, SETTINGS_HEX);
             if (contacts && !contacts.bDisabled)
-                actionChip(20, 102, 138, "Контакты", function():void { selectAction(contacts); });
-            pill(contacts && !contacts.bDisabled ? 166 : 20, 102, 65, 31, quiet ? "ТИХО" : "ЗВУК", toggleSilence);
-            pill(237, 102, 70, 31, "ЦВЕТ", changeTheme);
+                actionChip(20, 102, 91, "Контакты", function():void { selectAction(contacts); });
+            if (settings && !settings.bDisabled)
+                actionChip(117, 102, 102, "Настройки", function():void { selectAction(settings); });
+            pill(225, 102, 40, 31, quiet ? "ТИХО" : "ЗВУК", toggleSilence);
+            pill(269, 102, 39, 31, "ЦВЕТ", changeTheme);
             var apps:Array = categories.slice();
             if (tools.length) apps.push(null);
             drawPager(apps.length);
@@ -244,17 +250,17 @@ package
             }
         }
 
-        private function findContacts(entries:Array):Object
+        private function findAction(entries:Array, decimalId:String, hexId:String):Object
         {
             for each (var entry:Object in entries)
             {
                 var category:InteractionCategory = entry as InteractionCategory;
                 if (category)
                 {
-                    var match:Object = category.LoopCategory ? null : findContacts(category.items);
+                    var match:Object = category.LoopCategory ? null : findAction(category.items, decimalId, hexId);
                     if (match) return match;
                 }
-                else if (entry.affordance_id == CONTACTS_ID || entry.affordance_id == CONTACTS_HEX) return entry;
+                else if (entry.affordance_id == decimalId || String(entry.affordance_id).toLowerCase() == hexId) return entry;
             }
             return null;
         }

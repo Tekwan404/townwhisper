@@ -111,12 +111,14 @@ def open_player_chat(actor, recipient, requires_instance, description=None):
     zone = services.current_zone()
     active = services.active_sim_info()
     if zone is None or active is None or actor.sim_id != active.sim_id or actor.sim_id == recipient.sim_id:
+        show_native_notice(actor, recipient, "Townwhisper", "Выберите другого сима в режиме жизни.")
         return False
     if requires_instance and recipient.get_sim_instance() is None:
+        show_native_notice(actor, recipient, "Townwhisper", "Собеседника уже нет на участке.")
         return False
     token = read_local_token()
     if not valid_token(token):
-        show_reply(actor, "Townwhisper", "Настройте подключение к локальному сервису и попробуйте снова.")
+        show_native_notice(actor, recipient, "Townwhisper", "Не найден локальный ключ подключения. Запустите сервер Townwhisper.")
         return False
     branch = current_branch(services)
     return show_chat(actor, recipient, zone, token, previous_branch=branch,
@@ -366,6 +368,10 @@ def fallback_composer(session, actor, recipient, description):
 def compose_chunk(session: str = "", action: str = "", chunk: str = "", style: str = "normal", _connection=None):
     global _composer, _route_alarm, _route_context
     if _composer is None or session != _composer[0]:
+        if action == "send":
+            active = services.active_sim_info()
+            if active is not None:
+                show_native_notice(active, active, "Townwhisper", "Разговор уже закрыт. Откройте его заново.")
         return
     _, actor, context, token, previous_operation_id, parts = _composer
     if not is_current_context(context) or action == "cancel":
@@ -379,6 +385,7 @@ def compose_chunk(session: str = "", action: str = "", chunk: str = "", style: s
         return
     _composer = None
     if chunk != str(len(parts)) or style not in ("normal", "whisper", "shout", "thought"):
+        show_native_notice(actor, context[2], "Townwhisper", "Получена неполная реплика. Попробуйте отправить её ещё раз.")
         return
     try:
         prompt = bytes.fromhex("".join(parts)).decode("utf-16-be")
@@ -420,6 +427,11 @@ def submit_prompt(actor, context, token, previous_operation_id, prompt, style):
         show_native_notice(actor, recipient, "Townwhisper", "Собеседник не смог подойти.")
 
     _route_context = context
-    _route_alarm = start_conversation(actor, recipient, lambda: is_current_context(context), arrive, failed)
+    try:
+        _route_alarm = start_conversation(actor, recipient, lambda: is_current_context(context), arrive, failed)
+    except (AttributeError, TypeError, ValueError, RuntimeError):
+        _route_alarm = None
     if _route_alarm is None:
         failed()
+    else:
+        show_native_notice(actor, recipient, "Townwhisper", "Реплика принята. Ответ появится после начала общения рядом.")

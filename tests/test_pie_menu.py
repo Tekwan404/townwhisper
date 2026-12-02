@@ -16,7 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class PieMenuTests(unittest.TestCase):
     def test_builds_localized_interaction_tuning(self):
-        from tools.build_menu_package import build, INTERACTION_ID, PHONE_INTERACTION_ID, STRING_TABLE_ID
+        from tools.build_menu_package import (
+            build, INTERACTION_ID, PHONE_INTERACTION_ID, STRING_TABLE_ID, TOWNWHISPER_CATEGORY, PIE_CATEGORY_TYPE,
+        )
         from mod.townwhisper_ids import INITIATIVES_INTERACTION_ID, PROFILE_INTERACTION_ID
 
         tuning_key = (0xE882D22F, 0, INTERACTION_ID)
@@ -25,7 +27,8 @@ class PieMenuTests(unittest.TestCase):
         phone_key = (0xE882D22F, 0, PHONE_INTERACTION_ID)
         profile_key = (0xE882D22F, 0, PROFILE_INTERACTION_ID)
         initiative_key = (0xE882D22F, 0, INITIATIVES_INTERACTION_ID)
-        keys = {tuning_key, phone_key, profile_key, initiative_key, english_key, russian_key}
+        category_key = (PIE_CATEGORY_TYPE, 0, TOWNWHISPER_CATEGORY)
+        keys = {tuning_key, phone_key, profile_key, initiative_key, english_key, russian_key, category_key}
         resources = read_resources(io.BytesIO(build()), keys)
         self.assertEqual(resources.keys(), keys)
         tuning = ElementTree.fromstring(resources[tuning_key])
@@ -34,6 +37,10 @@ class PieMenuTests(unittest.TestCase):
         self.assertEqual(int(tuning.attrib["s"]), INTERACTION_ID)
         self.assertEqual(tuning.findtext("./T[@n='allow_autonomous']"), "False")
         self.assertEqual(tuning.findtext(".//T[@n='subjects_match']"), "False")
+        self.assertEqual(tuning.findtext("./T[@n='category']"), str(TOWNWHISPER_CATEGORY))
+        self.assertEqual(ElementTree.fromstring(resources[profile_key]).findtext("./T[@n='category']"),
+                         str(TOWNWHISPER_CATEGORY))
+        self.assertEqual(ElementTree.fromstring(resources[category_key]).get("c"), "PieMenuCategory")
         phone = ElementTree.fromstring(resources[phone_key])
         self.assertEqual(phone.attrib["c"], "OpenPhoneContacts")
         self.assertEqual(phone.findtext("./T[@n='category']"), "105919")

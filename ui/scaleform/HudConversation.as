@@ -95,9 +95,15 @@ package
                 thread(fields);
                 return;
             }
-            if (fields[0] == "settings" && fields.length == 5 && /^[0-9a-f]{32}$/.test(fields[1]))
+            if (fields[0] == "settings" && fields.length >= 4 && fields.length % 2 == 0 &&
+                /^[0-9a-f]{32}$/.test(fields[1]))
             {
                 options(fields);
+                return;
+            }
+            if (fields[0] == "profile" && fields.length == 3)
+            {
+                profile(fields[1], fields[2]);
                 return;
             }
             if (fields[0] == "speech" && (fields.length == 5 || fields.length == 6) &&
@@ -215,36 +221,85 @@ package
             lettering(styleButton, title, (114 - title.length * 9) / 2, 11, 1.5, INK);
         }
 
-        private static function options(fields:Array):void
+        private static const OPTION_LABELS:Object = {
+            bubbles:"Облачки", autonomy:"Автономные разговоры", actions:"Действия симов",
+            weighted_outcomes:"Вес разговора", story_notes:"Заметки личности и мира",
+            memory_panel:"Панель памяти", promises:"Исполнение обещаний", invitations:"Приглашения",
+            phone_messages:"Переписка по телефону", phone_initiative:"Первое сообщение от сима",
+            contextual_autonomy:"Контекстная автономия", autonomy_limit:"Запросов за час",
+            reply_language:"Язык ответов"
+        };
+
+        private static function options(fields:Array, page:int = 0):void
         {
             closeComposer();
-            panelHeight = 246;
+            panelHeight = 378;
             composer = new Sprite();
             viewport.addChild(composer);
             TownwhisperTheme.panel(composer, WIDTH, panelHeight);
-            lettering(composer, "Настройки Townwhisper", 20, 22, 1.82, INK);
+            panelText("Настройки Townwhisper", 20, 20, 336, 31, 20);
             button(composer, 364, 13, 32, "X", closeComposer);
-            option(fields[1], "bubbles", "Облачки", 68, fields[2] == "1");
-            option(fields[1], "autonomy", "Автономные разговоры", 110, fields[3] == "1");
-            option(fields[1], "actions", "Действия симов", 152, fields[4] == "1");
-            button(composer, 279, 198, 117, "Ещё", function():void {
-                closeComposer();
-                CommunicationManager.PostServerCommand("townwhisper.advanced", fields[1]);
-            });
+            var start:int = 2 + page * 12;
+            for (var i:int = start; i < Math.min(start + 12, fields.length); i += 2)
+                option(fields, i, 57 + (i - start) * 21);
+            if (page > 0) button(composer, 20, 327, 105, "Назад", function():void { options(fields, page - 1); });
+            if (start + 12 < fields.length)
+                button(composer, 291, 327, 105, "Далее", function():void { options(fields, page + 1); });
+            panelText((page + 1) + " / " + Math.ceil((fields.length - 2) / 12), 187, 332, 80, 28, 15);
             viewport.addEventListener(Event.RESIZE, positionComposer);
             if (!HudTownwhisper.attach(composer, WIDTH, panelHeight, 4)) positionComposer();
-            CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-options-received");
+            if (page == 0) CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-options-received");
         }
 
-        private static function option(key:String, preference:String, title:String, y:Number, enabled:Boolean):void
+        private static function option(fields:Array, index:int, y:Number):void
         {
-            lettering(composer, title, 20, y + 11, 1.45, INK);
-            var item:Sprite = button(composer, 309, y, 87, enabled ? "ВКЛ" : "ВЫКЛ", function():void {
-                enabled = !enabled;
-                item.removeChildAt(0);
-                lettering(item, enabled ? "ВКЛ" : "ВЫКЛ", enabled ? 30 : 26, 11, 1.5, INK);
-                CommunicationManager.PostServerCommand("townwhisper.setting", key, preference, enabled ? "1" : "0");
+            var key:String = fields[index];
+            panelText(OPTION_LABELS[key] || key, 20, y + 4, 250, 30, 15);
+            var item:Sprite = TownwhisperTheme.button(composer, 278, y, 118, 33, function():void {
+                var previous:String = fields[index + 1];
+                var next:String = key == "autonomy_limit" ? String((int(previous) + 1) % 13) :
+                    key == "reply_language" ? (previous == "auto" ? "ru" : previous == "ru" ? "en" : "auto") :
+                    previous == "1" ? "0" : "1";
+                fields[index + 1] = next;
+                value.text = optionLabel(key, next);
+                CommunicationManager.PostServerCommand("townwhisper.setting", fields[1], key, next);
             });
+            var value:TextField = panelText(optionLabel(key, fields[index + 1]), 12, 4, 104, 28, 15, item);
+        }
+
+        private static function optionLabel(key:String, value:String):String
+        {
+            if (key == "reply_language") return value == "ru" ? "Русский" : value == "en" ? "English" : "Авто";
+            if (key == "autonomy_limit") return value;
+            return value == "1" ? "Включено" : "Выключено";
+        }
+
+        private static function profile(name:String, summary:String):void
+        {
+            closeComposer();
+            panelHeight = 284;
+            composer = new Sprite();
+            viewport.addChild(composer);
+            TownwhisperTheme.panel(composer, WIDTH, panelHeight);
+            panelText(name, 20, 20, 336, 32, 20);
+            button(composer, 364, 13, 32, "X", closeComposer);
+            panelText(summary, 20, 60, 376, 204, 16);
+            viewport.addEventListener(Event.RESIZE, positionComposer);
+            if (!HudTownwhisper.attach(composer, WIDTH, panelHeight, 3)) positionComposer();
+            CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-profile-received");
+        }
+
+        private static function panelText(text:String, x:Number, y:Number, width:Number, height:Number,
+                                          size:Number, owner:Sprite = null):TextField
+        {
+            var field:TextField = new TextField();
+            field.x = x; field.y = y; field.width = width; field.height = height;
+            field.multiline = field.wordWrap = height > 40;
+            TownwhisperTheme.formatText(field, size, INK);
+            field.text = text;
+            field.mouseEnabled = field.multiline;
+            (owner || composer).addChild(field);
+            return field;
         }
 
         private static function positionComposer(event:Event = null):void

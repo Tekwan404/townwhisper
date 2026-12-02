@@ -10,6 +10,7 @@ from townwhisper_settings import current
 
 
 def pick_sim(actor, callback, nearby=False, adults_only=False):
+    from phase0_dialogue import show_native_notice
     zone = services.current_zone()
     manager = services.sim_info_manager()
     if nearby:
@@ -22,7 +23,7 @@ def pick_sim(actor, callback, nearby=False, adults_only=False):
         sims = [sim for sim in sims if are_adults(sim)]
     entries = {sim.sim_id: sim for sim in sims if sim.sim_id != actor.sim_id}
     if not entries:
-        show_reply(actor, "Townwhisper", "Пока нет подходящих симов. Познакомьтесь с кем-нибудь и попробуйте снова.")
+        show_native_notice(actor, actor, "Townwhisper", "Пока нет подходящих симов. Выберите знакомого на участке.")
         return
     picker = UiSimPicker.TunableFactory().default(
         actor, title=localized("Townwhisper"), text=localized("Выберите сима"),
@@ -36,20 +37,28 @@ def pick_sim(actor, callback, nearby=False, adults_only=False):
             return
         tags = dialog.get_result_tags()
         recipient = entries.get(tags[0]) if tags else None
-        if recipient is not None and manager.get(recipient.sim_id) is recipient:
+        if recipient is None or manager.get(recipient.sim_id) is not recipient:
+            show_native_notice(actor, actor, "Townwhisper", "Этот сим больше недоступен. Выберите другого.")
+            return
+        try:
             callback(actor, recipient)
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            show_native_notice(actor, recipient, "Townwhisper", "Игра не смогла выполнить выбранное действие.")
 
     picker.show_dialog(on_response=select)
 
 
 def quick_social(actor, recipient, action):
+    from phase0_dialogue import show_native_notice
     from townwhisper_in_person import try_speech_action
     from townwhisper_settings import get_setting
 
     if not get_setting("actions"):
-        show_reply(actor, "Townwhisper", "Включите действия симов в настройках.")
+        show_native_notice(actor, recipient, "Townwhisper", "Включите действия симов в настройках телефона.")
     elif not try_speech_action(action, actor.get_sim_instance(), recipient.get_sim_instance()):
-        show_reply(actor, "Townwhisper", "Сейчас действие недоступно. Попробуйте подойти ближе.")
+        show_native_notice(actor, recipient, "Townwhisper", "Игра отклонила действие. Проверьте очередь и расстояние до сима.")
+    else:
+        show_native_notice(actor, recipient, "Townwhisper", "Действие добавлено в очередь.")
 
 
 @sims4.commands.Command("townwhisper.hub", command_type=sims4.commands.CommandType.Live)
@@ -75,8 +84,8 @@ def hub_action(action: str = "", _connection=None):
         from townwhisper_story_ui import offer_story_editor
         offer_story_editor(actor, zone, from_hub=True)
     elif action in ("settings", "preferences"):
-        from townwhisper_settings import show_advanced, show_options
-        (show_options if action == "settings" else show_advanced)(actor)
+        from townwhisper_settings import show_options
+        show_options(actor)
     elif action in ("visit", "date"):
         from townwhisper_invitation_ui import open_invitation
         from townwhisper_outcome import are_adults
