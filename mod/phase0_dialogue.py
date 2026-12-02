@@ -113,20 +113,28 @@ def read_local_token():
 def open_player_chat(actor, recipient, requires_instance, description=None, invitation_kind=None, group=False, default_style="normal"):
     zone = services.current_zone()
     active = services.active_sim_info()
+    detail = "actor={} sim_id={}".format(actor.sim_id, recipient.sim_id)
+
+    def rejected(code, message):
+        log("COMPOSE_REJECT", message + " [" + code + "]", detail)
+        show_native_notice(actor, recipient, "Townwhisper", message + " [" + code + "].")
+        return False
+
     if zone is None or active is None or actor.sim_id != active.sim_id or actor.sim_id == recipient.sim_id:
-        show_native_notice(actor, recipient, "Townwhisper", "Выберите другого сима в режиме жизни.")
-        return False
+        return rejected("CHAT-02", "Выберите другого сима в режиме жизни")
     if requires_instance and recipient.get_sim_instance() is None:
-        show_native_notice(actor, recipient, "Townwhisper", "Собеседника уже нет на участке.")
-        return False
+        return rejected("CHAT-03", "Собеседника уже нет на участке")
     token = read_local_token()
     if not valid_token(token):
-        show_native_notice(actor, recipient, "Townwhisper", "Не найден локальный ключ подключения. Запустите сервер Townwhisper.")
-        return False
+        return rejected("NET-03", "Локальный ключ подключения не найден. Запустите сервер Townwhisper")
     branch = current_branch(services)
-    return show_chat(actor, recipient, zone, token, previous_branch=branch,
-                     requires_instance=requires_instance, description=description, invitation_kind=invitation_kind,
-                     group=group, default_style=default_style)
+    result = show_chat(actor, recipient, zone, token, previous_branch=branch,
+                       requires_instance=requires_instance, description=description, invitation_kind=invitation_kind,
+                       group=group, default_style=default_style)
+    if result:
+        log("COMPOSE_OPEN", "Открываем поле для реплики", detail + " style={} group={}".format(default_style, group))
+        show_native_notice(actor, recipient, "Townwhisper", "Открываем поле для реплики.")
+    return result
 
 
 def is_current_context(context):

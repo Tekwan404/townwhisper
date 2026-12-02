@@ -2,6 +2,7 @@
 import services
 
 from townwhisper_branch import current_branch
+from townwhisper_diagnostics import log
 from townwhisper_forms import service_request
 from townwhisper_native_speech import show_game_memory
 from townwhisper_settings import current, get_setting
@@ -14,6 +15,7 @@ def open_memory_panel(actor, recipient, from_hub=False):
     title = "Память · " + sim_name(recipient)
 
     def notify(text):
+        log("MEMORY_ERROR" if "[" in text else "MEMORY_OPEN", text, "sim_id=" + str(recipient.sim_id))
         show_native_notice(actor, recipient, title, text)
 
     if not get_setting("memory_panel") and not from_hub:

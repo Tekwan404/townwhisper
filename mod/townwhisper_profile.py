@@ -81,6 +81,8 @@ def open_profile(actor, recipient):
 
     zone = services.current_zone()
     title = sim_name(recipient)
+    detail = "sim_id=" + str(recipient.sim_id)
+    show_native_notice(actor, recipient, "Townwhisper", "Открываем профиль.")
     try:
         snapshot = collect_context(actor, recipient, RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK)
         details = []
@@ -93,13 +95,15 @@ def open_profile(actor, recipient):
             details.append("Настроение: " + snapshot["mood"])
         summary = "\n\n".join(details) or "У этого сима пока нет доступных сведений."
     except (AttributeError, TypeError, ValueError, RuntimeError):
-        show_native_notice(actor, recipient, "Профиль Townwhisper", "Не удалось получить сведения об этом симе.")
+        log("PROFILE_ERROR", "Профиль сима недоступен [PF-01]", detail)
+        show_native_notice(actor, recipient, "Профиль Townwhisper", "Не удалось получить сведения об этом симе [PF-01].")
         return False
 
     def fallback():
+        log("PROFILE_ERROR", "Экран профиля недоступен [UI-01]", detail)
         show_native_notice(actor, recipient, title, "Профиль не открылся [UI-01].")
 
-    log("PROFILE_LOCAL", "Локальный профиль прочитан")
+    log("PROFILE_LOCAL", "Локальный профиль прочитан", detail)
     if not show_game_profile(actor, title, summary, lambda: current(actor, zone), fallback):
         fallback()
     return True
