@@ -180,7 +180,12 @@ def require_local_token(authorization: str) -> None:
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "source": "model" if PROVIDER else ("fixture" if DEV else "offline")}
+    return {
+        "status": "ok", "source": "model" if PROVIDER else ("fixture" if DEV else "offline"),
+        "model": PROVIDER.model if PROVIDER else None,
+        "calls_remaining": PROVIDER.budget.remaining if PROVIDER else None,
+        "fixture_enabled": DEV,
+    }
 
 
 @app.post("/v1/invitations")

@@ -44,10 +44,14 @@ def open_status(_connection=None):
     def finished(result):
         source = result.get("source") if result else None
         descriptions = {"model": "Настроена, запрос не выполнялся",
-                        "fixture": "Тестовые ответы", "offline": "Модель выключена"}
+                        "fixture": "Тестовые ответы", "offline": "Модель не подключена"}
         if source in descriptions:
             log("HEALTH_OK", "Сервер доступен", source)
-            render("На связи", descriptions[source])
+            model = descriptions[source]
+            if source == "model":
+                name, remaining = str(result.get("model") or "")[:45], result.get("calls_remaining")
+                model = "{} · осталось {}".format(name, remaining) if type(remaining) is int else name
+            render("На связи", model)
         else:
             log("HEALTH_ERROR", "Нет связи с сервером")
             render("Нет связи [NET-01]", "Статус недоступен")

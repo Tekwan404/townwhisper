@@ -45,7 +45,7 @@ def request_reply(exchange_request, payload, token, result):
         result.put(exchange_request(payload, token))
     except HTTPError as error:
         with error:
-            result.put("model_unavailable" if error.code == 424 else "service_unavailable")
+            result.put({424: "model_unavailable", 502: "model_error", 504: "model_error"}.get(error.code, "service_unavailable"))
     except Exception:
         result.put("service_unavailable")
 
@@ -83,7 +83,9 @@ def turn_payload(sim_id, prompt, actor_sim_id=None, game_context=None, previous_
 
 def dialogue_error(reason):
     if reason == "model_unavailable":
-        return "Модель не ответила или не настроена [LLM-01]."
+        return "Модель не подключена [LLM-01]."
+    if reason == "model_error":
+        return "Провайдер не вернул ответ или исчерпал лимит [LLM-02]."
     return "Нет связи с сервисом Townwhisper [NET-01]."
 
 
