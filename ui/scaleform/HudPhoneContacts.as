@@ -34,7 +34,7 @@ package
 
         private static function finish(fields:Array):void
         {
-            if (fields[0] != "contacts" || !/^[0-9a-f]{32}$/.test(fields[1]) || fields.length < 4 ||
+            if (fields[0] != "contacts" || !/^c[0-9a-f]{32}$/.test(fields[1]) || fields.length < 4 ||
                 fields.length > 28 || (fields.length - 4) % 4 != 0)
                 throw new Error("Invalid contacts");
             var contacts:Array = [];

@@ -37,7 +37,7 @@ package
             if (!data.contacts.length)
                 SpeechLettering.draw(graphics, "Здесь появятся знакомые", 25, 166, 1.65, MUTED);
             for (var index:int = 0; index < data.contacts.length; index++)
-                addContact(data.contacts[index], 146 + index * 47, data.session, close);
+                addContact(data.contacts[index], 146 + index * 47, data.session);
 
             if (data.page > 0) addPager(24, "<", data.session, -1);
             if (data.page + 1 < data.pages) addPager(302, ">", data.session, 1);
@@ -63,11 +63,10 @@ package
             return function():void { selectedAction = action; drawActions(); };
         }
 
-        private function addContact(contact:Object, top:Number, session:String, close:Function):void
+        private function addContact(contact:Object, top:Number, session:String):void
         {
             var row:Sprite = button(23, top, 314, 42, function():void {
-                close();
-                CommunicationManager.PostServerCommand("townwhisper.phone_select", session, contact.id, selectedAction);
+                CommunicationManager.PostServerCommand("townwhisper.phone_select", session + "x" + selectedAction + "x" + contact.id);
             });
             var content:Sprite = detail(row);
             capsule(content.graphics, 9, 8, 30, 30, TownwhisperTheme.SURFACE);
@@ -83,7 +82,7 @@ package
         private function addPager(left:Number, label:String, session:String, direction:int):void
         {
             var pager:Sprite = button(left, 442, 34, 30, function():void {
-                CommunicationManager.PostServerCommand("townwhisper.phone_page", session, direction);
+                CommunicationManager.PostServerCommand("townwhisper.phone_page", session + "x" + (direction == 1 ? "next" : "back"));
             });
             SpeechLettering.draw(detail(pager).graphics, label, 13, 9, 1.5, INK);
         }

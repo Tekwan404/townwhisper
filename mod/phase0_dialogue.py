@@ -374,14 +374,25 @@ def fallback_composer(session, actor, recipient, description):
     dialog.show_dialog(on_response=submit, icon_override=IconInfoData(obj_instance=recipient))
 
 
+_last_composer_send = None
+
+
 @sims4.commands.Command("townwhisper.compose", command_type=sims4.commands.CommandType.Live)
-def compose_chunk(session: str = "", action: str = "", chunk: str = "", style: str = "normal", _connection=None):
-    global _composer, _route_alarm, _route_context
+def compose_chunk(command: str = "", _connection=None):
+    global _composer, _last_composer_send
+    from townwhisper_speech_wire import decode_compose_command
+
+    decoded = decode_compose_command(command)
+    if decoded is None:
+        log("COMPOSE_REJECT", "Команда ввода не прочитана", "format")
+        return
+    session, action, chunk, style = decoded
     if _composer is None or session != _composer[0]:
-        if action == "send":
+        if action == "send" and session != _last_composer_send:
+            log("COMPOSE_REJECT", "Реплика без активного поля ввода", "session")
             active = services.active_sim_info()
             if active is not None:
-                show_native_notice(active, active, "Townwhisper", "Разговор уже закрыт. Откройте его заново.")
+                show_native_notice(active, active, "Townwhisper", "Реплика не принята: собеседник или участок изменился [CHAT-01].")
         return
     _, actor, context, token, previous_operation_id, parts, invitation_kind, group, _ = _composer
     if not is_current_context(context) or action == "cancel":
@@ -393,7 +404,6 @@ def compose_chunk(session: str = "", action: str = "", chunk: str = "", style: s
         return
     if action != "send":
         return
-    _composer = None
     if chunk != str(len(parts)) or style not in ("normal", "whisper", "shout", "thought"):
         show_native_notice(actor, context[2], "Townwhisper", "Получена неполная реплика. Попробуйте отправить её ещё раз.")
         return
@@ -402,6 +412,8 @@ def compose_chunk(session: str = "", action: str = "", chunk: str = "", style: s
     except ValueError:
         show_native_notice(actor, context[2], "Townwhisper", "Не удалось прочитать реплику. Напиши её ещё раз.")
         return
+    _last_composer_send = session
+    _composer = None
     submit_prompt(actor, context, token, previous_operation_id, prompt, style, invitation_kind, group)
 
 

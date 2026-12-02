@@ -12,7 +12,7 @@ from townwhisper_diagnostics import log
 from townwhisper_forms import service_request
 from townwhisper_native_speech import send_widget_frame, show_hub_status
 from townwhisper_settings import current, get_setting
-from townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, encode_hud
+from townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, decode_compose_command, encode_hud
 
 _thread = None
 _inflight = {}
@@ -205,15 +205,20 @@ def start_incoming(actor, recipient, text):
 
 
 @sims4.commands.Command("townwhisper.phone_compose", command_type=sims4.commands.CommandType.Live)
-def phone_compose(session: str = "", action: str = "", chunk: str = "", _connection=None):
+def phone_compose(command: str = "", _connection=None):
     from phase0_dialogue import show_native_notice
 
+    decoded = decode_compose_command(command)
+    if decoded is None:
+        log("COMPOSE_REJECT", "Команда СМС не прочитана", "format")
+        return
+    session, action, chunk, _ = decoded
     thread = _thread
     if thread is None or session != thread.key or not thread.visible():
         if action == "send":
             actor = services.active_sim_info()
             if actor is not None:
-                show_native_notice(actor, actor, "Переписка · Townwhisper", "Переписка закрыта. Откройте контакт заново.")
+                show_native_notice(actor, actor, "Переписка · Townwhisper", "СМС не принято: открыт другой контакт или сменился участок [SMS-01].")
         return
     if action in ("profile", "memory"):
         from townwhisper_profile import open_profile

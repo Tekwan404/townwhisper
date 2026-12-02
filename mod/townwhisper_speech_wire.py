@@ -1,4 +1,5 @@
 import json
+import re
 
 
 EMOTIONS = {"joy", "sadness", "anger", "flirt", "embarrassment", "fear", "boredom", "surprise", "neutral"}
@@ -25,8 +26,8 @@ def encode_contacts(session, page, contacts, prefix=PREFIX):
     displayed = contacts[start:start + CONTACTS_PER_PAGE]
     if prefix == HUD_PHONE_PREFIX:
         fields = [session, str(page), str(pages)]
-        for sim_id, name, friendship, romance in displayed:
-            fields.extend((str(sim_id), name[:35], str(round(friendship)), str(round(romance))))
+        for index, (_, name, friendship, romance) in enumerate(displayed, start):
+            fields.extend(("r" + str(index), name[:35], str(round(friendship)), str(round(romance))))
         return encode_hud(prefix, "contacts", *fields)
     return encode_payload({
         "kind": "phone", "session": session, "page": page, "pages": pages,
@@ -52,3 +53,11 @@ def frame_bytes(prefix, payload):
     if len(payload) > 2046:
         raise ValueError("Speech frame exceeds the display channel limit")
     return (prefix + "Begin",) + tuple(prefix + "Byte%02X" % byte for byte in payload) + (prefix + "End",)
+
+
+
+def decode_compose_command(command):
+    fields = command.split("x", 4)
+    if len(fields) < 2 or not re.fullmatch(r"s[0-9a-f]{32}", fields[0]):
+        return None
+    return tuple((fields[0][1:], *fields[1:], "", "", "")[:4])

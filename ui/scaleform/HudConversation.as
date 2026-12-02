@@ -4,6 +4,7 @@ package
     import flash.display.Sprite;
     import flash.display.Stage;
     import flash.events.Event;
+    import flash.events.FocusEvent;
     import flash.events.KeyboardEvent;
     import flash.events.TimerEvent;
     import flash.filters.DropShadowFilter;
@@ -25,6 +26,7 @@ package
         private static var readyTimer:Timer;
         private static var composer:Sprite;
         private static var input:TextField;
+        private static var capturedInput:TextField;
         private static var session:String;
         private static var styleIndex:int;
         private static var threadMode:Boolean;
@@ -154,7 +156,7 @@ package
             input.maxChars = 1000;
             input.multiline = true;
             input.wordWrap = true;
-            input.addEventListener(KeyboardEvent.KEY_DOWN, onKey);
+            bindInput();
             composer.addChild(input);
             styleIndex = Math.max(0, STYLES.indexOf(style));
             styleButton = button(composer, 20, 158, 114, STYLE_LABELS[styleIndex], changeStyle);
@@ -162,7 +164,7 @@ package
             button(composer, 243, 158, 153, "Отправить", send);
             viewport.addEventListener(Event.RESIZE, positionComposer);
             positionComposer();
-            viewport.focus = input;
+            focusInput();
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-composer-received");
         }
 
@@ -199,16 +201,16 @@ package
             if (fields.length == 5) lettering(composer, "Сообщений пока нет", 22, 103, 1.4, GOLD);
             var threadKey:String = session;
             button(composer, 20, 52, 94, "Профиль", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.phone_compose", threadKey, "profile");
+                CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + threadKey + "x" + "profile");
             });
             button(composer, 123, 52, 94, "Память", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.phone_compose", threadKey, "memory");
+                CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + threadKey + "x" + "memory");
             });
             if (fields[3] == "1") button(composer, 20, 340, 86, "Раньше", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.phone_compose", threadKey, "older");
+                CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + threadKey + "x" + "older");
             });
             if (fields[4] == "1") button(composer, 115, 340, 86, "Позже", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.phone_compose", threadKey, "newer");
+                CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + threadKey + "x" + "newer");
             });
 
             input = new TextField();
@@ -222,10 +224,10 @@ package
             TownwhisperTheme.formatText(input, 17, INK);
             input.maxChars = 1000;
             input.multiline = input.wordWrap = true;
-            input.addEventListener(KeyboardEvent.KEY_DOWN, onKey);
+            bindInput();
             composer.addChild(input);
             button(composer, 243, 340, 153, "Отправить", send);
-            presentPage("hud-thread-received", function():void { if (input) viewport.focus = input; });
+            presentPage("hud-thread-received", focusInput);
         }
 
         private static function changeStyle():void
@@ -367,16 +369,53 @@ package
             composer.y = Math.max(12, viewport.stageHeight - panelHeight * scale - 90);
         }
 
+        private static function bindInput():void
+        {
+            input.addEventListener(FocusEvent.FOCUS_IN, onFocus);
+            input.addEventListener(FocusEvent.FOCUS_OUT, onBlur);
+            input.addEventListener(Event.REMOVED_FROM_STAGE, onBlur);
+            input.addEventListener(KeyboardEvent.KEY_DOWN, onKey);
+            input.addEventListener(KeyboardEvent.KEY_UP, consumeKey);
+        }
+
+        private static function focusInput():void
+        {
+            if (!input || !input.stage) return;
+            viewport.focus = input;
+            if (viewport.focus == input) onFocus();
+        }
+
+        private static function onFocus(event:FocusEvent = null):void
+        {
+            if (input && capturedInput != input)
+            {
+                capturedInput = input;
+                CommunicationManager.CallGameService("SetTextFieldInput", true);
+                CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-input-locked");
+            }
+        }
+
+        private static function onBlur(event:Event = null):void
+        {
+            if (!capturedInput || (event && event.currentTarget != capturedInput)) return;
+            capturedInput = null;
+            CommunicationManager.CallGameService("SetTextFieldInput", false);
+            CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-input-released");
+        }
+
+        private static function consumeKey(event:KeyboardEvent):void { event.stopImmediatePropagation(); }
+
         private static function onKey(event:KeyboardEvent):void
         {
+            consumeKey(event);
             if (event.keyCode == Keyboard.ESCAPE)
             {
-                event.stopImmediatePropagation();
+                event.preventDefault();
                 cancel();
             }
             else if (event.keyCode == Keyboard.ENTER && !event.shiftKey)
             {
-                event.stopImmediatePropagation();
+                event.preventDefault();
                 send();
             }
         }
@@ -386,7 +425,7 @@ package
         private static function cancel():void
         {
             if (session) CommunicationManager.PostServerCommand(
-                threadMode ? "townwhisper.phone_compose" : "townwhisper.compose", session, "cancel", "0");
+                threadMode ? "townwhisper.phone_compose" : "townwhisper.compose", "s" + session + "xcancel");
             closeComposer();
         }
 
@@ -395,8 +434,13 @@ package
             if (!composer) return;
             if (input)
             {
+                onBlur();
                 if (viewport.focus == input) viewport.focus = null;
+                input.removeEventListener(FocusEvent.FOCUS_IN, onFocus);
+                input.removeEventListener(FocusEvent.FOCUS_OUT, onBlur);
+                input.removeEventListener(Event.REMOVED_FROM_STAGE, onBlur);
                 input.removeEventListener(KeyboardEvent.KEY_DOWN, onKey);
+                input.removeEventListener(KeyboardEvent.KEY_UP, consumeKey);
             }
             viewport.removeEventListener(Event.RESIZE, positionComposer);
             TownwhisperPhoneScreen.discard(composer);
@@ -430,10 +474,9 @@ package
                 var part:String = "";
                 for (var j:int = i; j < Math.min(i + 24, text.length); j++)
                     part += ("000" + text.charCodeAt(j).toString(16)).substr(-4);
-                CommunicationManager.PostServerCommand(command, key, String(count++), part);
+                CommunicationManager.PostServerCommand(command, "s" + key + "x" + String(count++) + "x" + part);
             }
-            if (phone) CommunicationManager.PostServerCommand(command, key, "send", String(count));
-            else CommunicationManager.PostServerCommand(command, key, "send", String(count), style);
+            CommunicationManager.PostServerCommand(command, "s" + key + "xsendx" + count + (phone ? "" : ("x" + style)));
         }
 
         private static function nextSpeech():void

@@ -3,7 +3,8 @@ import re
 import unittest
 from pathlib import Path
 
-from mod.townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, HUD_PHONE_PREFIX, encode_contacts, encode_frame, encode_hud
+from mod.townwhisper_contact_selection import resolve_choice, resolve_page
+from mod.townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, HUD_PHONE_PREFIX, decode_compose_command, encode_contacts, encode_frame, encode_hud
 
 
 class NativeSpeechTests(unittest.TestCase):
@@ -55,4 +56,21 @@ class NativeSpeechTests(unittest.TestCase):
     def test_hud_contacts_use_the_same_field_transport(self):
         frame = encode_contacts("a" * 32, 0, [(47, "Анна", 4.1, -2.6)], HUD_PHONE_PREFIX)
         payload = bytes(int(event[-2:], 16) for event in frame[1:-1]).decode("utf-8")
-        self.assertEqual(payload.split("|"), ["contacts", "a" * 32, "0", "1", "47", "Анна", "4", "-3"])
+        self.assertEqual(payload.split("|"), ["contacts", "a" * 32, "0", "1", "r0", "Анна", "4", "-3"])
+
+
+    def test_compose_command_has_one_non_numeric_transport_argument(self):
+        key = "0" * 32
+        self.assertEqual(decode_compose_command("s" + key + "x0x0041"), (key, "0", "0041", ""))
+        self.assertEqual(decode_compose_command("s" + key + "xsendx1xwhisper"), (key, "send", "1", "whisper"))
+        self.assertIsNone(decode_compose_command("1234"))
+
+
+    def test_contact_packet_resolves_uint64_on_current_page_only(self):
+        token = "c" + "0" * 32
+        ids = [(2 ** 64 - index - 1,) for index in range(7)]
+        self.assertEqual(resolve_choice(token, 0, ids, token + "xmessagexr0"), ((2 ** 64 - 1, "message"), None))
+        self.assertEqual(resolve_choice(token, 1, ids, token + "xdatexr0"), (None, "row"))
+        self.assertEqual(resolve_choice(token, 1, ids, "c" + "1" * 32 + "xdatexr6"), (None, "session"))
+        self.assertEqual(resolve_page(token, 0, ids, token + "xnext"), 1)
+        self.assertIsNone(resolve_page(token, 1, ids, token + "xnext"))

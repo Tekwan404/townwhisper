@@ -6,9 +6,10 @@ from relationships.relationship_track import RelationshipTrack
 
 from phase0_dialogue import sim_name
 from townwhisper_diagnostics import log
-from townwhisper_contacts import describe_relationship, read_contacts
+from townwhisper_contacts import read_contacts
+from townwhisper_contact_selection import resolve_choice, resolve_page
 from townwhisper_native_speech import send_widget_frame
-from townwhisper_speech_wire import CONTACTS_PER_PAGE, HUD_PHONE_PREFIX, PREFIX, encode_contacts
+from townwhisper_speech_wire import HUD_PHONE_PREFIX, encode_contacts
 
 
 _phone = None
@@ -19,9 +20,8 @@ class ContactSession:
         self.actor = actor
         self.zone = zone
         self.contacts = contacts
-        self.token = uuid4().hex
+        self.token = "c" + uuid4().hex
         self.page = 0
-        self.prefix = None
 
     def is_current(self):
         active = services.active_sim_info()
@@ -29,51 +29,55 @@ class ContactSession:
                 and active is not None and active.sim_id == self.actor.sim_id)
 
     def show(self, page):
-        for prefix in (self.prefix,) if self.prefix else (HUD_PHONE_PREFIX, PREFIX):
-            try:
-                frame = encode_contacts(self.token, page, self.contacts, prefix)
-            except ValueError:
-                return False
-            if send_widget_frame(self.actor, frame, self.is_current, prefix):
-                self.prefix = prefix
-                self.page = page
-                return True
+        frame = encode_contacts(self.token, page, self.contacts, HUD_PHONE_PREFIX)
+        if send_widget_frame(self.actor, frame, self.is_current, HUD_PHONE_PREFIX):
+            self.page = page
+            return True
         return False
 
 
 @sims4.commands.Command("townwhisper.phone_page", command_type=sims4.commands.CommandType.Live)
-def phone_page(token: str = "", direction: int = 0, _connection=None):
+def phone_page(command: str = "", _connection=None):
     session = _phone
-    if session is not None and token == session.token and direction in (-1, 1):
-        session.show(session.page + direction)
+    if session is not None and session.is_current():
+        page = resolve_page(session.token, session.page, session.contacts, command)
+        if page is not None:
+            session.show(page)
 
 
 @sims4.commands.Command("townwhisper.phone_select", command_type=sims4.commands.CommandType.Live)
-def phone_select(token: str = "", contact_id: str = "", action: str = "message", _connection=None):
+def phone_select(command: str = "", _connection=None):
     global _phone
     from phase0_dialogue import show_native_notice
 
-    session = _phone
-    if session is None or token != session.token or not session.is_current() or action not in ("message", "visit", "date"):
-        actor = services.active_sim_info()
-        if actor is not None:
-            show_native_notice(actor, actor, "Townwhisper · Телефон", "Контакт недоступен. Откройте телефон заново.")
+    actor = services.active_sim_info()
+    if actor is None:
         return
-    start = session.page * CONTACTS_PER_PAGE
-    for sim_id, _, friendship, romance in session.contacts[start:start + CONTACTS_PER_PAGE]:
-        if str(sim_id) == contact_id:
-            log("CONTACT_SELECT", "Контакт выбран", action)
-            _phone = None
-            recipient = services.sim_info_manager().get(sim_id)
-            if recipient is None:
-                show_native_notice(session.actor, session.actor, "Townwhisper · Телефон", "Этот контакт больше недоступен.")
-            elif action == "message":
-                open_contact(session.actor, recipient, describe_relationship(friendship, romance))
-            else:
-                from townwhisper_thread import open_thread
-                open_thread(session.actor, recipient, from_hub=True, invitation_kind=action)
-            return
-    show_native_notice(session.actor, session.actor, "Townwhisper · Телефон", "Выберите контакт из открытого списка.")
+    session = _phone
+
+    def reject(reason, message):
+        log("CONTACT_REJECT", "Выбор контакта отклонён", reason)
+        show_native_notice(actor, actor, "Townwhisper · Телефон", message)
+
+    if session is None or not session.is_current():
+        reject("inactive", "Список контактов устарел. Откройте «Общение» снова [TEL-01].")
+        return
+    choice, reason = resolve_choice(session.token, session.page, session.contacts, command)
+    if reason is not None:
+        reject(reason, "Нажатие не совпало с открытой страницей. Обновляю список [TEL-02].")
+        session.show(session.page)
+        return
+    sim_id, action = choice
+    recipient = services.sim_info_manager().get(sim_id)
+    if recipient is None:
+        reject("missing_sim", "Этого сима больше нет среди доступных контактов [TEL-03].")
+        open_contacts(actor)
+        return
+
+    from townwhisper_thread import open_thread
+    log("CONTACT_SELECT", "Контакт выбран", action)
+    if open_thread(actor, recipient, from_hub=True, invitation_kind=action if action != "message" else None):
+        _phone = None
 
 
 def open_contacts(actor):
@@ -110,8 +114,3 @@ def phone_home(page: str = "", _connection=None):
         return
     log("PHONE_OPEN", "Открыт раздел телефона", page)
     (open_contacts if page == "contacts" else show_options)(actor)
-
-
-def open_contact(actor, recipient, description):
-    from townwhisper_thread import open_thread
-    return open_thread(actor, recipient, from_hub=True)
