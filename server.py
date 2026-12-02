@@ -170,7 +170,7 @@ class PhoneThreadRequest(MemoryRequest):
 
 class PhoneThread(BaseModel):
     messages: list[PhoneLine]
-    date_ready: bool = False
+    date_ready: bool | None = None
 
 
 class EntriesResponse(BaseModel):
@@ -257,7 +257,7 @@ async def get_memory(request: MemoryRequest, authorization: str = Header(default
         raise HTTPException(status_code=503, detail="Dialogue storage unavailable") from None
 
 
-@app.post("/v1/phone/thread", response_model=PhoneThread)
+@app.post("/v1/phone/thread", response_model=PhoneThread, response_model_exclude_none=True)
 async def phone_thread(request: PhoneThreadRequest, authorization: str = Header(default="")):
     require_local_token(authorization)
     try:
@@ -266,7 +266,7 @@ async def phone_thread(request: PhoneThreadRequest, authorization: str = Header(
             await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             messages = await read_phone_thread(conn, *scope)
             await mark_phone_thread_seen(conn, *scope)
-            ready = request.game_minute is not None and await due_date(conn, *scope, request.game_minute)
+            ready = await due_date(conn, *scope, request.game_minute) if request.game_minute is not None else None
             return PhoneThread(messages=messages, date_ready=ready)
     except psycopg.Error as error:
         logger.warning("Phone thread failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
@@ -290,7 +290,10 @@ async def phone_inbox(request: PromiseScope, authorization: str = Header(default
     require_local_token(authorization)
     try:
         async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
-            return {"threads": await read_phone_inbox(conn, request.branch_id, request.actor_sim_id)}
+            return {
+                "threads": await read_phone_inbox(conn, request.branch_id, request.actor_sim_id),
+                "can_replace_stock": PROVIDER is not None and PROVIDER.budget.remaining > 0,
+            }
     except psycopg.Error as error:
         logger.warning("Phone inbox failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
         raise HTTPException(status_code=503, detail="Phone storage unavailable") from None

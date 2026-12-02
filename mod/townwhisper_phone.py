@@ -1,3 +1,4 @@
+from time import monotonic
 from uuid import uuid4
 
 import services
@@ -13,6 +14,12 @@ from townwhisper_speech_wire import HUD_PHONE_PREFIX, encode_contacts
 
 
 _phone = None
+_inbox_verified = None
+
+
+def stock_replacement_ready(actor):
+    return (_inbox_verified is not None and _inbox_verified[:2] == (services.current_zone(), actor.sim_id)
+            and monotonic() - _inbox_verified[2] < 600)
 
 
 class ContactSession:
@@ -143,8 +150,9 @@ def open_inbox(actor):
         return
 
     def render(result):
-        global _phone
+        global _phone, _inbox_verified
         if result is None:
+            _inbox_verified = None
             log("INBOX_ERROR", "Список диалогов недоступен")
             notify("Нет связи с сервисом переписки [NET-01].")
             return
@@ -158,7 +166,10 @@ def open_inbox(actor):
             else:
                 log("CONTACT_REJECT", "Сим из переписки отсутствует", "missing_sim sim_id=" + str(sim_id))
         _phone = ContactSession(actor, zone, contacts, inbox=True)
-        if not _phone.show(0):
+        if _phone.show(0):
+            _inbox_verified = (zone, actor.sim_id, monotonic()) if result.get("can_replace_stock") else None
+        else:
+            _inbox_verified = None
             log("INBOX_ERROR", "Интерфейс телефона недоступен")
             notify("Экран сообщений не загрузился [UI-01].")
 

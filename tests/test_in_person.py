@@ -11,37 +11,48 @@ class InPersonTests(unittest.TestCase):
         source = Path(__file__).resolve().parents[1] / "mod" / "townwhisper_in_person.py"
         spec = importlib.util.spec_from_file_location("in_person_test", source)
         self.module = importlib.util.module_from_spec(spec)
-        self.chat = object()
+        self.chat = SimpleNamespace(guid64=13998)
+        self.met = object()
+        self.enqueued = SimpleNamespace(affordance=self.chat, social_group=None)
+        self.mixer = SimpleNamespace(potential_interactions=Mock(side_effect=lambda *args: iter((self.aop,))))
+        self.aop = SimpleNamespace(test_and_execute=Mock(return_value=SimpleNamespace(interaction=self.enqueued)))
         self.timer = Mock()
         self.alarms = SimpleNamespace(add_alarm_real_time=Mock(return_value=self.timer), cancel_alarm=Mock())
         self.context = Mock()
-        self.context.SOURCE_SCRIPT = object()
+        self.context.SOURCE_PIE_MENU = object()
         modules = {
             "alarms": self.alarms,
             "clock": SimpleNamespace(interval_in_real_seconds=lambda seconds: seconds),
-            "services": SimpleNamespace(get_instance_manager=lambda kind: {13998: self.chat}),
-            "interactions.context": SimpleNamespace(InteractionContext=self.context),
+            "services": SimpleNamespace(get_instance_manager=lambda kind: {13998: self.chat, 26909: self.mixer,
+                                                                               26177: self.mixer, 15803: self.met}),
+            "interactions.context": SimpleNamespace(InteractionContext=self.context, QueueInsertStrategy=SimpleNamespace(NEXT=1)),
             "interactions.priority": SimpleNamespace(Priority=SimpleNamespace(High=1)),
-            "sims4.resources": SimpleNamespace(Types=SimpleNamespace(INTERACTION=1)),
+            "sims4.resources": SimpleNamespace(Types=SimpleNamespace(INTERACTION=1, RELATIONSHIP_BIT=2)),
+            "townwhisper_diagnostics": SimpleNamespace(log=Mock()),
         }
         with patch.dict(sys.modules, modules):
             spec.loader.exec_module(self.module)
 
-    def test_waits_until_npc_is_near_and_running_the_pair_chat(self):
-        actor = SimpleNamespace(position=SimpleNamespace(x=0, y=0, z=0))
-        recipient = SimpleNamespace(
-            position=SimpleNamespace(x=9, y=0, z=0),
-            push_super_affordance=Mock(return_value=True),
-            running_interactions_with_target_gen=Mock(return_value=()),
-        )
+    def start_route(self, known):
+        tracker = SimpleNamespace(has_bit=Mock(return_value=known))
+        actor = SimpleNamespace(position=SimpleNamespace(x=0, y=0, z=0), queue=[self.enqueued],
+                                sim_info=SimpleNamespace(sim_id=7), running_interactions_with_target_gen=Mock(return_value=()))
+        recipient = SimpleNamespace(position=SimpleNamespace(x=9, y=0, z=0), queue=[],
+                                    sim_info=SimpleNamespace(sim_id=8))
         arrived = Mock()
-        self.module.start_conversation(SimpleNamespace(get_sim_instance=lambda: actor),
-                                       SimpleNamespace(get_sim_instance=lambda: recipient),
+        actor_info = SimpleNamespace(sim_id=7, relationship_tracker=tracker, get_sim_instance=lambda: actor)
+        self.module.start_conversation(actor_info, SimpleNamespace(sim_id=8, get_sim_instance=lambda: recipient),
                                        lambda: True, arrived, Mock())
-        recipient.push_super_affordance.assert_called_once_with(self.chat, actor, self.context.return_value)
-        tick = self.alarms.add_alarm_real_time.call_args.args[2]
+        self.context.assert_called_once_with(actor, self.context.SOURCE_PIE_MENU, 1, insert_strategy=1,
+                                             cancel_if_incompatible_in_queue=False)
+        self.mixer.potential_interactions.assert_called_once_with(recipient, self.chat, None)
+        self.aop.test_and_execute.assert_called_once_with(self.context.return_value)
+        return actor, recipient, arrived, tracker, self.alarms.add_alarm_real_time.call_args.args[2]
+
+    def test_waits_until_actor_has_a_nearby_running_social(self):
+        actor, recipient, arrived, _, tick = self.start_route(known=True)
         tick(self.timer)
-        recipient.running_interactions_with_target_gen.return_value = (
+        actor.running_interactions_with_target_gen.return_value = (
             SimpleNamespace(affordance=self.chat, social_group=object()),
         )
         tick(self.timer)
@@ -50,6 +61,15 @@ class InPersonTests(unittest.TestCase):
         tick(self.timer)
         arrived.assert_called_once_with()
         self.alarms.cancel_alarm.assert_called_once_with(self.timer)
+
+    def test_introduction_waits_for_the_game_relationship_bit(self):
+        _, recipient, arrived, tracker, tick = self.start_route(known=False)
+        recipient.position.x = 2
+        tick(self.timer)
+        arrived.assert_not_called()
+        tracker.has_bit.return_value = True
+        tick(self.timer)
+        arrived.assert_called_once_with()
 
     def test_nearby_sims_on_different_floors_are_not_in_talking_distance(self):
         a = SimpleNamespace(position=SimpleNamespace(x=0, y=0, z=0))

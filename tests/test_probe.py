@@ -174,6 +174,35 @@ class ProbeTests(unittest.TestCase):
         self.assertIsNone(self.api("/v1/promises/due", dict(actor_scope, game_minute=239))["promise"])
         self.assertEqual(self.api("/v1/promises/due", dict(actor_scope, game_minute=240))["promise"]["kind"], "visit")
 
+    def test_phone_inbox_marks_only_opened_thread_and_sorts_latest(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "71"}
+        for sim_id in ("72", "73"):
+            self.api("/v1/dialogue/turn", dict(self.payload(), **scope, sim_id=sim_id, channel="phone"))
+        inbox = "/v1/phone/inbox"
+        self.assertEqual(self.api(inbox, scope)["threads"], [
+            {"sim_id": "73", "unread": True}, {"sim_id": "72", "unread": True},
+        ])
+        self.api("/v1/phone/thread", dict(scope, sim_id="73"))
+        self.assertEqual(self.api(inbox, scope)["threads"], [
+            {"sim_id": "73", "unread": False}, {"sim_id": "72", "unread": True},
+        ])
+
+    def test_due_date_stays_in_phone_until_player_claims_it(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "81", "sim_id": "82"}
+        actor = {key: value for key, value in scope.items() if key != "sim_id"}
+        date = dict(scope, operation_id=self.payload()["operation_id"], game_minute=100,
+                    kind="date", when="later", place="current_lot", eligible=True, adults=True,
+                    busy=False, friendship=40, romance=40, mood="comfortable")
+        self.assertTrue(self.api("/v1/invitations", date)["accepted"])
+        self.assertFalse(self.api("/v1/phone/thread", dict(scope, game_minute=159))["date_ready"])
+        self.assertIsNone(self.api("/v1/promises/due", dict(actor, game_minute=160, include_dates=False))["promise"])
+        ready = dict(scope, game_minute=160)
+        self.assertTrue(self.api("/v1/phone/thread", ready)["date_ready"])
+        claim = self.api("/v1/promises/date/claim", ready)["date"]
+        self.assertEqual(claim["operation_id"], date["operation_id"])
+        self.assertIsNone(self.api("/v1/promises/date/claim", ready)["date"])
+        self.assertFalse(self.api("/v1/phone/thread", ready)["date_ready"])
+
     def test_calendar_invitation_uses_fixture_fallback_without_losing_weekday(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "91", "sim_id": "92"}
         visit = dict(scope, operation_id=self.payload()["operation_id"], game_minute=1920,

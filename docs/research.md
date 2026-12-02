@@ -84,7 +84,7 @@ EA требует бесплатного некоммерческого расп
 
 ## 1.130.60.1030 · очередь разговора
 
-`server/client.pyc` строит контекст клика через `create_interaction_context`, исходные значения `SOURCE_PIE_MENU` и `Priority.High`. `sims/sim.pyc:push_super_affordance` возвращает `EnqueueResult`; в `event_testing/results.pyc` проверены поля результата и его строковое представление. `interactions/context.pyc` содержит `QueueInsertStrategy.NEXT` и параметр `cancel_if_incompatible_in_queue`. Townwhisper ставит `sim_Chat (13998)` следующей командой активному симу, оставляя очередь движку. Сценарий с текущим действием и рукопожатием социальной группы ждёт прогона.
+`server/client.pyc` строит контекст клика через `create_interaction_context`, исходные значения `SOURCE_PIE_MENU` и `Priority.High`. `sims/sim.pyc:push_super_affordance` возвращает `EnqueueResult`; в `event_testing/results.pyc` проверены поля результата и его строковое представление. `interactions/context.pyc` содержит `QueueInsertStrategy.NEXT` и параметр `cancel_if_incompatible_in_queue`. В `sim_Chat (13998)` найдено `allow_user_directed=False`. Для знакомых Townwhisper строит пользовательский AOP через `mixer_social_AskAboutDay_targeted_Friendly_alwaysOn (26909)` с `sim_Chat` в роли супервзаимодействия. Сценарий с текущим действием и рукопожатием социальной группы ждёт прогона.
 
 ## 1.130.60.1030 · фокус текста
 
@@ -92,4 +92,4 @@ EA требует бесплатного некоммерческого расп
 
 ## 1.130.60.1030 · знакомство
 
-`mixer_social_FriendlyIntroduction_greetings (26177)` в распакованном тюнинге является `SocialMixerInteraction`, тогда как `Sim.push_super_affordance` принимает супервзаимодействие. В байткоде подтверждён `RelationshipTracker.has_relationship`, который проверяет наличие записи, а не бит знакомства. При отклонении «Чата» для пары без записи мод сообщает о штатном знакомстве. Автоматический выбор и запуск mixer не подтверждён и не подключён.
+`mixer_social_FriendlyIntroduction_greetings (26177)` в распакованном тюнинге является `SocialMixerInteraction`, тогда как `Sim.push_super_affordance` принимает супервзаимодействие. Подтверждён вызов `MixerInteraction.potential_interactions(target, sa, si)`, создающий AOP, и `AffordanceObjectPair.test_and_execute`. У mixer найдено `allow_user_directed=True`. Из `testSet_HasMetAndGreeted` подтверждён бит `has_met (15803)`. Для незнакомых ставится AOP дружеского знакомства, реплика отправляется после появления этого бита и сближения. При отказе предлагается штатное знакомство. Ждёт прогона.

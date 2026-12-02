@@ -131,6 +131,8 @@ async def store_invitation(conn, request, planner=None):
         history_reply = reply
         if request.channel == "phone" and due is not None:
             history_reply += "\n" + result["summary"]
+            if request.kind == "date":
+                history_reply += "\nВ назначенный час открой переписку и нажми «Выбрать место»."
         response = {"reply": history_reply, "importance": 2 if accepted else 1,
                     "memory": subject + " " + place + (" · договорились" if accepted else " · отказ"),
                     "invitation": result}
