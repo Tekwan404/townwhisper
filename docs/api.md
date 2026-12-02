@@ -54,3 +54,5 @@
 ### Story notes
 
 `POST /v1/story` accepts `branch_id`, `sim_id`, `mode` (`read` or `write`). For writes, `notes` contains `speech_traits` (240 characters), `background` (800) and `world_notes` (1000). Both modes return the same notes object. Send an empty string to clear a field. `use_story: true` on a scoped dialogue request includes the recipient notes and world notes as structured story data.
+
+`POST /v1/memory/entries` accepts the memory scope, a literal substring `query` and optional `offset`. It returns up to six recent `entries` with operation IDs and `has_more`. Both participant directions are visible. `POST /v1/memory/erase` also accepts `mode: "entry"` with `operation_id`. Erasure removes the exchange and associated memory, and retains a content-free replay tombstone.

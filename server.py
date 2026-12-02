@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_memory, read_profile, recall_events
+from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_profile, recall_events
 from townwhisper_local_reply import local_reply
 from townwhisper_phone_api import install_phone
 from townwhisper_provider import ProviderConfig, ProviderError, request_reply
@@ -123,7 +123,25 @@ class MemoryResponse(BaseModel):
 
 
 class EraseRequest(MemoryRequest):
-    mode: Literal["last", "pair"]
+    mode: Literal["last", "pair", "entry"]
+    operation_id: UUID | None = None
+
+
+class EntryRequest(MemoryRequest):
+    offset: int = Field(default=0, ge=0, le=6000)
+
+
+class MemoryEntry(RememberedTurn):
+    operation_id: UUID
+    memory: str | None
+    actor_sim_id: SimId
+    channel: Literal["in_person", "phone"]
+    autonomous: bool
+
+
+class EntriesResponse(BaseModel):
+    entries: list[MemoryEntry]
+    has_more: bool
 
 
 def require_local_token(authorization: str) -> None:
@@ -165,14 +183,30 @@ async def get_memory(request: MemoryRequest, authorization: str = Header(default
         raise HTTPException(status_code=503, detail="Dialogue storage unavailable") from None
 
 
+@app.post("/v1/memory/entries", response_model=EntriesResponse)
+async def list_memory(request: EntryRequest, authorization: str = Header(default="")):
+    require_local_token(authorization)
+    try:
+        async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
+            rows = await read_entries(conn, request.branch_id, request.actor_sim_id, request.sim_id,
+                                      request.query, request.offset)
+        return EntriesResponse(entries=rows[:6], has_more=len(rows) > 6 and request.offset < 6000)
+    except psycopg.Error as error:
+        logger.warning("Memory listing failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
+        raise HTTPException(status_code=503, detail="Dialogue storage unavailable") from None
+
+
 @app.post("/v1/memory/erase")
 async def forget_memory(request: EraseRequest, authorization: str = Header(default="")):
     require_local_token(authorization)
+    if (request.mode == "entry") != (request.operation_id is not None):
+        raise HTTPException(status_code=422, detail="Invalid memory erase operation")
     try:
         async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3, autocommit=True) as conn:
             await conn.execute("SET lock_timeout = '4s'")
             await lock_pair(conn, request.branch_id, request.actor_sim_id, request.sim_id)
-            return {"erased": await erase_pair(conn, request.branch_id, request.actor_sim_id, request.sim_id, request.mode)}
+            return {"erased": await erase_pair(conn, request.branch_id, request.actor_sim_id, request.sim_id,
+                                               request.mode, request.operation_id)}
     except psycopg.Error as error:
         logger.warning("Memory erase failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
         raise HTTPException(status_code=503, detail="Dialogue storage unavailable") from None
@@ -201,6 +235,9 @@ async def load_previous_turns(conn: psycopg.AsyncConnection, request: TurnReques
         )
         row = await cursor.fetchone()
         if row is None:
+            if turns:
+                # Deleting an older exchange truncates the surviving continuation.
+                break
             raise HTTPException(status_code=409, detail="Invalid dialogue continuation")
         player_message, recipient_reply, parent = row
         turns.append({"player_message": player_message, "recipient_reply": recipient_reply})

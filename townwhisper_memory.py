@@ -12,11 +12,14 @@ async def lock_pair(conn, branch, actor, recipient):
     await conn.execute("SELECT pg_advisory_lock(hashtext(%s), 31459)", (pair,))
 
 
-async def erase_pair(conn, branch, actor, recipient, mode):
+async def erase_pair(conn, branch, actor, recipient, mode, operation_id=None):
     key = str(branch), actor, recipient, str(branch), recipient, actor
     pair_scope = f"({PAIR_SCOPE}) OR ({PAIR_SCOPE})"
     if mode == "last":
         scope = f"operation_id = (SELECT operation_id FROM phase0_turn WHERE {pair_scope} ORDER BY created_at DESC, operation_id DESC LIMIT 1)"
+    elif mode == "entry":
+        scope = f"({pair_scope}) AND operation_id = %s"
+        key = (*key, operation_id)
     else:
         scope = pair_scope
     async with conn.transaction():
@@ -80,3 +83,20 @@ def memory_terms(message: str) -> list[str]:
     stop_words = {"привет", "давай", "почему", "когда", "можешь", "расскажи", "помнишь", "hello", "about", "remember"}
     words = re.findall(r"[^\W\d_]{4,}", message.casefold())
     return [word for word in dict.fromkeys(words) if word not in stop_words][:4]
+
+
+async def read_entries(conn, branch, actor, recipient, query, offset):
+    cursor = await conn.execute(
+        f"""SELECT t.operation_id, request->>'prompt', response->>'reply', response->>'memory',
+                   request->>'actor_sim_id', COALESCE(request->>'channel', 'in_person'),
+                   request->>'autonomous' = 'true'
+            FROM phase0_turn AS t WHERE (({PAIR_SCOPE}) OR ({PAIR_SCOPE})) AND (
+                %s = '' OR strpos(lower(request->>'prompt'), lower(%s)) > 0
+                    OR strpos(lower(response->>'reply'), lower(%s)) > 0
+                    OR strpos(lower(response->>'memory'), lower(%s)) > 0
+            ) ORDER BY created_at DESC, t.operation_id DESC LIMIT 7 OFFSET %s""",
+        (str(branch), actor, recipient, str(branch), recipient, actor, query, query, query, query, offset),
+    )
+    return [{"operation_id": operation, "player_message": prompt, "recipient_reply": reply,
+             "memory": memory, "actor_sim_id": source, "channel": channel, "autonomous": bool(autonomous)}
+            for operation, prompt, reply, memory, source, channel, autonomous in await cursor.fetchall()]

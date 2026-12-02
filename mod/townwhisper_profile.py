@@ -67,6 +67,14 @@ def erase_memory(actor, recipient, mode):
 
 
 def open_profile(actor, recipient):
+    from townwhisper_settings import get_setting
+    if get_setting("memory_panel"):
+        from townwhisper_memory_ui import open_memory_panel
+        return open_memory_panel(actor, recipient)
+    return open_snapshot(actor, recipient)
+
+
+def open_snapshot(actor, recipient):
     zone = services.current_zone()
     token = read_local_token()
     branch = current_branch(services)
