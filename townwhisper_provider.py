@@ -26,7 +26,10 @@ SYSTEM_PROMPT = (
     '"friendship_delta" and "romance_delta" (-2 to 2). Use zero for routine talk and '
     'use a romance delta only for an explicitly romantic exchange in an established romance. Pick at most one action. '
     'Honor speech_style and keep a thought private. With autonomous_opening, treat player_message '
-    'as a topic seed and start the conversation instead of answering it.'
+    'as a topic seed and start the conversation instead of answering it. '
+    'Only when plans_allowed is true and the recipient explicitly promises something, optionally include '
+    'plan: {"kind":"phone_message" or "visit","with_role":"player","in_minutes":5 to 1440 integer,'
+    '"subject":"one short description of the agreement"}; otherwise omit plan.' 
 )
 
 
@@ -141,9 +144,25 @@ def validate_turn(body):
     memory = memory.strip()[:360] if isinstance(memory, str) else None
     if type(importance) is not int or importance not in (1, 2, 3) or not memory or not safe_text(memory):
         memory, importance = None, 0
-    return {"say": say, "emotion": emotion if emotion in EMOTIONS else "neutral",
+    fields = {"say": say, "emotion": emotion if emotion in EMOTIONS else "neutral",
             "action": action if action in ACTIONS else "none", "memory": memory, "importance": importance,
             **{name: small_delta(body.get(name)) for name in ("friendship_delta", "romance_delta")}}
+
+    plan = validate_plan(body.get("plan"))
+    if plan is not None:
+        fields["plan"] = plan
+    return fields
+
+
+def validate_plan(value):
+    if not isinstance(value, dict):
+        return None
+    kind, role, delay, subject = (value.get(key) for key in ("kind", "with_role", "in_minutes", "subject"))
+    if (kind not in ("visit", "phone_message") or role != "player" or type(delay) is not int
+            or not 5 <= delay <= 1440 or not isinstance(subject, str)
+            or not 1 <= len(subject.strip()) <= 160 or not safe_text(subject)):
+        return None
+    return {"kind": kind, "with_role": role, "in_minutes": delay, "subject": subject.strip()}
 
 
 def safe_text(value):

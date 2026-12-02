@@ -65,6 +65,10 @@ def register_on_load(original):
         manager = services.get_event_manager()
         if manager is not None:
             manager.register_single_event(director, TestEvent.InteractionComplete)
+        from townwhisper_settings import get_setting
+        if get_setting("promises"):
+            from townwhisper_promise_ui import install_promise_alarm
+            install_promise_alarm(zone)
         return result
     return on_load
 

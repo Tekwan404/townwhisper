@@ -33,7 +33,12 @@ def open_memory_panel(actor, recipient):
             initiator = actor if entry["actor_sim_id"] == scope["actor_sim_id"] else recipient
             respondent = recipient if initiator is actor else actor
             summary = entry.get("memory")
-            subtitle = "Воспоминание или обещание: " + summary[:130] + "\n" if summary else ""
+            subtitle = "Воспоминание: " + summary[:130] + "\n" if summary else ""
+            if entry.get("promise_status"):
+                labels = {"pending": "запланировано", "claimed": "доставка", "fulfilled": "выполнено",
+                          "unfulfilled": "невыполнено"}
+                status = labels[entry["promise_status"]]
+                subtitle = f"Обещание ({status}): {entry['promise_subject'][:130]}\n"
             lines.append(f"{number}. {subtitle}{sim_name(initiator)}: {entry['player_message'][:75]}\n"
                          f"{sim_name(respondent)}: {entry['recipient_reply'][:100]}")
         if not entries:

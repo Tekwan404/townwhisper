@@ -51,7 +51,7 @@ def exchange_scene(turns, token, port=8765):
 def validate_reply(data, payload):
     if (
         not isinstance(data, dict)
-        or set(data) - {"emotion", "action", "memory", "importance", "friendship_delta", "romance_delta"}
+        or set(data) - {"emotion", "action", "memory", "importance", "friendship_delta", "romance_delta", "plan"}
         != {"schema_version", "operation_id", "source", "reply"}
         or data["operation_id"] != payload["operation_id"]
         or data["schema_version"] != 1

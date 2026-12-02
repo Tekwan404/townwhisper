@@ -1,0 +1,75 @@
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class PromisePlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["visit", "phone_message"]
+    with_role: Literal["player"]
+    in_minutes: int = Field(strict=True, ge=5, le=1440)
+    subject: str = Field(min_length=1, max_length=160)
+
+
+class PromiseScope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    branch_id: UUID
+    actor_sim_id: str = Field(pattern=r"^[0-9]{1,20}$")
+
+
+class PromisePoll(PromiseScope):
+    game_minute: int = Field(strict=True, ge=0, le=1_000_000_000)
+
+
+class PromiseReceipt(PromiseScope):
+    operation_id: UUID
+    result: Literal["message_shown", "visit_unavailable", "sim_unavailable"]
+
+
+async def store_promise(conn, request, response):
+    plan = response.plan
+    await conn.execute(
+        """INSERT INTO townwhisper_promise
+           (operation_id, branch_id, actor_sim_id, sim_id, kind, subject, due_minute, message)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+        (request.operation_id, request.branch_id, request.actor_sim_id, request.sim_id, plan.kind,
+         plan.subject, request.game_minute + plan.in_minutes,
+         "Помню наш уговор. Давай вернёмся к нему: " + plan.subject if plan.kind == "phone_message" else None),
+    )
+
+
+async def claim_due(conn, request):
+    branch, actor, now = request.branch_id, request.actor_sim_id, request.game_minute
+    # A lost claim or a large game-time jump is recorded without replaying the notification.
+    await conn.execute(
+        """UPDATE townwhisper_promise SET status = 'unfulfilled'
+           WHERE branch_id = %s AND actor_sim_id = %s
+             AND ((status = 'pending' AND due_minute < %s - 180)
+                  OR (status = 'claimed' AND claim_minute < %s - 15))""",
+        (branch, actor, now, now),
+    )
+    cursor = await conn.execute(
+        """UPDATE townwhisper_promise SET status = 'claimed', claim_minute = %s
+           WHERE operation_id = (
+               SELECT operation_id FROM townwhisper_promise
+               WHERE branch_id = %s AND actor_sim_id = %s AND status = 'pending' AND due_minute <= %s
+               ORDER BY due_minute, operation_id LIMIT 1 FOR UPDATE SKIP LOCKED
+           ) RETURNING operation_id, sim_id, kind, subject, message""",
+        (now, branch, actor, now),
+    )
+    row = await cursor.fetchone()
+    return dict(zip(("operation_id", "sim_id", "kind", "subject", "message"), row)) if row else None
+
+
+async def record_receipt(conn, request):
+    cursor = await conn.execute(
+        """UPDATE townwhisper_promise
+           SET status = CASE WHEN kind = 'phone_message' AND %s = 'message_shown'
+                             THEN 'fulfilled' ELSE 'unfulfilled' END
+           WHERE branch_id = %s AND actor_sim_id = %s AND operation_id = %s AND status = 'claimed'
+           RETURNING status""",
+        (request.result, request.branch_id, request.actor_sim_id, request.operation_id),
+    )
+    row = await cursor.fetchone()
+    return row[0] if row else None

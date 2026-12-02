@@ -89,14 +89,16 @@ async def read_entries(conn, branch, actor, recipient, query, offset):
     cursor = await conn.execute(
         f"""SELECT t.operation_id, request->>'prompt', response->>'reply', response->>'memory',
                    request->>'actor_sim_id', COALESCE(request->>'channel', 'in_person'),
-                   request->>'autonomous' = 'true'
-            FROM phase0_turn AS t WHERE (({PAIR_SCOPE}) OR ({PAIR_SCOPE})) AND (
+                   request->>'autonomous' = 'true', p.status, p.subject
+            FROM phase0_turn AS t LEFT JOIN townwhisper_promise p USING (operation_id) WHERE (({PAIR_SCOPE}) OR ({PAIR_SCOPE})) AND (
                 %s = '' OR strpos(lower(request->>'prompt'), lower(%s)) > 0
                     OR strpos(lower(response->>'reply'), lower(%s)) > 0
                     OR strpos(lower(response->>'memory'), lower(%s)) > 0
+                    OR strpos(lower(p.subject), lower(%s)) > 0
             ) ORDER BY created_at DESC, t.operation_id DESC LIMIT 7 OFFSET %s""",
-        (str(branch), actor, recipient, str(branch), recipient, actor, query, query, query, query, offset),
+        (str(branch), actor, recipient, str(branch), recipient, actor, query, query, query, query, query, offset),
     )
     return [{"operation_id": operation, "player_message": prompt, "recipient_reply": reply,
-             "memory": memory, "actor_sim_id": source, "channel": channel, "autonomous": bool(autonomous)}
-            for operation, prompt, reply, memory, source, channel, autonomous in await cursor.fetchall()]
+             "memory": memory, "actor_sim_id": source, "channel": channel, "autonomous": bool(autonomous),
+             "promise_status": status, "promise_subject": subject}
+            for operation, prompt, reply, memory, source, channel, autonomous, status, subject in await cursor.fetchall()]

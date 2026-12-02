@@ -52,6 +52,7 @@ class AutonomyTests(unittest.TestCase):
                 localized=Mock(), open_pie_chat=Mock(), show_reply=Mock(), sim_name=lambda sim: sim.full_name
             ),
             "townwhisper_branch": SimpleNamespace(local_data_path=Mock()),
+            "townwhisper_settings": SimpleNamespace(get_setting=lambda key: False),
             "townwhisper_director_rules": sys.modules[InitiativeBudget.__module__],
         }
         source = Path(__file__).resolve().parents[1] / "mod" / "townwhisper_director.py"

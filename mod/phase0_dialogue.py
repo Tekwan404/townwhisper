@@ -188,6 +188,9 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
         ))
         if context[4] and get_setting("story_notes"):
             turns[-1]["use_story"] = True
+        if context[4] and get_setting("promises"):
+            from townwhisper_promise_ui import add_promise_context
+            add_promise_context(turns[-1])
         listeners_by_turn.append(listener_context)
     if not turns:
         show_reply(sim_info, "Контекст сима недоступен", "Выберите другого сима и повторите попытку.")

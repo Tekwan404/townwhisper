@@ -16,7 +16,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_profile, recall_events
 from townwhisper_local_reply import local_reply
 from townwhisper_phone_api import install_phone
-from townwhisper_provider import ProviderConfig, ProviderError, request_reply
+from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, claim_due, record_receipt, store_promise
+from townwhisper_provider import ProviderConfig, ProviderError, request_reply, validate_plan
 from townwhisper_story import StoryNotes, StoryUpdate, load_story, save_story
 
 
@@ -76,6 +77,14 @@ class TurnRequest(BaseModel):
     autonomous: Literal[True] | None = None
     game_context: CharacterContext | None = None
     use_story: Literal[True] | None = None
+    allow_plans: Literal[True] | None = None
+    game_minute: int | None = Field(default=None, strict=True, ge=0, le=1_000_000_000)
+
+    @property
+    def plans_allowed(self):
+        return bool(self.allow_plans and self.branch_id and self.actor_sim_id
+                    and self.actor_sim_id != self.sim_id and self.game_minute is not None
+                    and not self.autonomous and self.speech_style not in ("thought", "whisper"))
 
 
 class ModelReply(BaseModel):
@@ -93,6 +102,7 @@ class TurnResponse(ModelReply):
     importance: int | None = Field(default=None, ge=0, le=3)
     friendship_delta: int | None = Field(default=None, ge=-2, le=2, strict=True)
     romance_delta: int | None = Field(default=None, ge=-2, le=2, strict=True)
+    plan: PromisePlan | None = None
 
 
 class SceneRequest(BaseModel):
@@ -137,6 +147,8 @@ class MemoryEntry(RememberedTurn):
     actor_sim_id: SimId
     channel: Literal["in_person", "phone"]
     autonomous: bool
+    promise_status: Literal["pending", "claimed", "fulfilled", "unfulfilled"] | None
+    promise_subject: str | None
 
 
 class EntriesResponse(BaseModel):
@@ -152,6 +164,28 @@ def require_local_token(authorization: str) -> None:
 @app.get("/health")
 async def health():
     return {"status": "ok", "source": "model" if PROVIDER else "fixture"}
+
+
+@app.post("/v1/promises/due")
+async def due_promises(request: PromisePoll, authorization: str = Header(default="")):
+    require_local_token(authorization)
+    try:
+        async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
+            return {"promise": await claim_due(conn, request)}
+    except psycopg.Error as error:
+        logger.warning("Promise poll failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
+        raise HTTPException(status_code=503, detail="Promise storage unavailable") from None
+
+
+@app.post("/v1/promises/receipt")
+async def complete_promise(request: PromiseReceipt, authorization: str = Header(default="")):
+    require_local_token(authorization)
+    try:
+        async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
+            return {"status": await record_receipt(conn, request)}
+    except psycopg.Error as error:
+        logger.warning("Promise receipt failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
+        raise HTTPException(status_code=503, detail="Promise storage unavailable") from None
 
 
 @app.post("/v1/story", response_model=StoryNotes)
@@ -271,11 +305,16 @@ async def generate(
             reply = ("Помню: " if request.prompt.lower().startswith("помнишь") else "I remember: ") + (
                 memories[0].get("memory") or memories[0]["player_message"]
             )[:360]
+        plan = None
+        if request.plans_allowed and memory:
+            if any(word in phrase for word in ("напиш", "text you", "message you", "приду", "visit")):
+                kind = "visit" if "приду" in phrase or "visit" in phrase else "phone_message"
+                plan = PromisePlan(kind=kind, with_role="player", in_minutes=10, subject=memory[:160])
         return TurnResponse(
             operation_id=request.operation_id,
             source="fixture",
             reply=reply, emotion=emotion, action=action, memory=memory, importance=2 if memory else 0,
-            friendship_delta=1 if action != "none" else 0, romance_delta=0,
+            friendship_delta=1 if action != "none" else 0, romance_delta=0, plan=plan,
         )
 
     context = request.game_context
@@ -284,6 +323,7 @@ async def generate(
         "speech_style": request.speech_style or "normal",
         "autonomous_opening": bool(request.autonomous),
         "story_data": story,
+        "plans_allowed": request.plans_allowed,
         "previous_turns": previous_turns,
         "remembered_dialogue": memories or [],
         "character_context": context.model_dump(mode="json", exclude_none=True) if context else None,
@@ -297,10 +337,11 @@ async def generate(
 
 
 def model_turn(request, turn):
+    plan = validate_plan(turn.get("plan")) if request.plans_allowed else None
     return TurnResponse(operation_id=request.operation_id, source="model", reply=turn["say"],
                         emotion=turn["emotion"], action=turn["action"], memory=turn["memory"],
                         importance=turn["importance"], friendship_delta=turn.get("friendship_delta"),
-                        romance_delta=turn.get("romance_delta"))
+                        romance_delta=turn.get("romance_delta"), plan=plan)
 
 
 async def claim_autonomous_call(conn, operation_id):
@@ -354,11 +395,13 @@ async def store_turns(requests: list[TurnRequest]) -> list[TurnResponse]:
                 )
                 raise
             async with conn.transaction():
-                for (_, payload, _, _, _), response in zip(pending, generated, strict=True):
+                for (request, payload, _, _, _), response in zip(pending, generated, strict=True):
                     await conn.execute(
                         "INSERT INTO phase0_turn (operation_id, request, response) VALUES (%s, %s, %s)",
                         (response.operation_id, Jsonb(payload), Jsonb(response.model_dump(mode="json", exclude_none=True))),
                     )
+                    if response.plan is not None:
+                        await store_promise(conn, request, response)
                     known[response.operation_id] = response
                 await conn.execute(
                     "UPDATE townwhisper_turn_job SET status = 'done', updated_at = clock_timestamp() WHERE operation_id = ANY(%s)",
@@ -417,6 +460,7 @@ async def generate_pending(pending):
             "speaker": slot,
             "character_context": turn.game_context.model_dump(mode="json", exclude_none=True) if turn.game_context else None,
             "story_data": story,
+            "plans_allowed": turn.plans_allowed,
             "previous_turns": previous,
             "remembered_dialogue": memories,
         } for slot, (turn, _, previous, memories, story) in enumerate(pending, 1)],

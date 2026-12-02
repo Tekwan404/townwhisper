@@ -56,3 +56,9 @@
 `POST /v1/story` accepts `branch_id`, `sim_id`, `mode` (`read` or `write`). For writes, `notes` contains `speech_traits` (240 characters), `background` (800) and `world_notes` (1000). Both modes return the same notes object. Send an empty string to clear a field. `use_story: true` on a scoped dialogue request includes the recipient notes and world notes as structured story data.
 
 `POST /v1/memory/entries` accepts the memory scope, a literal substring `query` and optional `offset`. It returns up to six recent `entries` with operation IDs and `has_more`. Both participant directions are visible. `POST /v1/memory/erase` also accepts `mode: "entry"` with `operation_id`. Erasure removes the exchange and associated memory, and retains a content-free replay tombstone.
+
+### Promises
+
+A scoped turn with `allow_plans: true` and an integer `game_minute` accepts an optional validated plan. Its fields are `kind` (`visit` or `phone_message`), `with_role: "player"`, `in_minutes` (5–1440), and `subject` (1–160 characters). The server binds both participants to the turn. A private aside or autonomous turn cannot schedule a promise.
+
+`POST /v1/promises/due` takes `branch_id`, `actor_sim_id`, and `game_minute`. It claims one due promise at a time. `POST /v1/promises/receipt` takes that scope, `operation_id` and `result` (`message_shown`, `visit_unavailable` or `sim_unavailable`). A claim with no receipt expires after 15 game minutes. An unclaimed promise expires after 180 game minutes past due. An unsupported visit remains unfulfilled.

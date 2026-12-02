@@ -8,10 +8,10 @@ from townwhisper_branch import local_data_path
 from townwhisper_native_speech import show_game_options
 
 
-DEFAULTS = {"bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False, "story_notes": False, "memory_panel": False}
+DEFAULTS = {"bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False, "story_notes": False, "memory_panel": False, "promises": False}
 LABELS = {"bubbles": "Облачки", "autonomy": "Автономные разговоры", "actions": "Действия симов",
           "weighted_outcomes": "Вес разговора", "story_notes": "Личность и заметки мира",
-          "memory_panel": "Панель памяти"}
+          "memory_panel": "Панель памяти", "promises": "Исполнение обещаний"}
 _session = None
 
 
@@ -41,6 +41,9 @@ def save_setting(key, value):
         pending = path.with_suffix(".tmp")
         pending.write_text(json.dumps(settings), encoding="utf-8")
         pending.replace(path)
+        if key == "promises" and value:
+            from townwhisper_promise_ui import install_promise_alarm
+            install_promise_alarm(services.current_zone())
         return True
     except OSError:
         return False
