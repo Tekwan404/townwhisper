@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from townwhisper_invitations import InvitationRequest, store_invitation
 from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_phone_thread, read_profile, recall_events
 from townwhisper_local_reply import local_reply
 from townwhisper_phone_api import install_phone
@@ -82,6 +83,7 @@ class TurnRequest(BaseModel):
     autonomy_limit: int | None = Field(default=None, strict=True, ge=0, le=12)
     game_context: CharacterContext | None = None
     use_story: Literal[True] | None = None
+    reply_language: Literal["ru", "en"] | None = None
     channel: Literal["phone"] | None = None
     allow_plans: Literal[True] | None = None
     game_minute: int | None = Field(default=None, strict=True, ge=0, le=1_000_000_000)
@@ -179,6 +181,17 @@ def require_local_token(authorization: str) -> None:
 @app.get("/health")
 async def health():
     return {"status": "ok", "source": "model" if PROVIDER else ("fixture" if DEV else "offline")}
+
+
+@app.post("/v1/invitations")
+async def create_invitation(request: InvitationRequest, authorization: str = Header(default="")):
+    require_local_token(authorization)
+    try:
+        async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3, autocommit=True) as conn:
+            return await store_invitation(conn, request)
+    except psycopg.Error as error:
+        logger.warning("Invitation storage failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
+        raise HTTPException(status_code=503, detail="Invitation storage unavailable") from None
 
 
 @app.post("/v1/promises/due")
@@ -364,6 +377,7 @@ async def generate(
         "speech_style": request.speech_style or "normal",
         "autonomous_opening": bool(request.autonomous),
         "channel": request.channel or "in_person",
+        "reply_language": request.reply_language,
         "story_data": story,
         "plans_allowed": request.plans_allowed,
         "previous_turns": previous_turns,
@@ -512,6 +526,7 @@ async def generate_pending(pending):
             "character_context": turn.game_context.model_dump(mode="json", exclude_none=True) if turn.game_context else None,
             "story_data": story,
             "plans_allowed": turn.plans_allowed,
+            "reply_language": turn.reply_language,
             "previous_turns": previous,
             "remembered_dialogue": memories,
         } for slot, (turn, _, previous, memories, story) in enumerate(pending, 1)],

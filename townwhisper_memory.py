@@ -40,13 +40,19 @@ async def erase_pair(conn, branch, actor, recipient, mode, operation_id=None):
 
 async def recall_events(conn, branch, actor, recipient):
     cursor = await conn.execute(
-        f"""SELECT request->>'prompt', response->>'reply', response->>'memory'
-            FROM phase0_turn WHERE {PAIR_SCOPE} AND response->>'memory' IS NOT NULL
-            ORDER BY (response->>'importance')::int DESC NULLS LAST, created_at DESC LIMIT 3""",
+        f"""SELECT request->>'prompt', response->>'reply', response->>'memory', p.status
+            FROM phase0_turn AS t LEFT JOIN townwhisper_promise p USING (operation_id)
+            WHERE {PAIR_SCOPE} AND response->>'memory' IS NOT NULL
+            ORDER BY (p.place IS NOT NULL) DESC, t.created_at DESC LIMIT 3""",
         (str(branch), actor, recipient),
     )
-    return [{"player_message": prompt, "recipient_reply": reply, "memory": summary}
-            for prompt, reply, summary in await cursor.fetchall()]
+    memories = []
+    for prompt, reply, summary, status in await cursor.fetchall():
+        memory = {"player_message": prompt, "recipient_reply": reply, "memory": summary}
+        if status:
+            memory["outcome"] = status
+        memories.append(memory)
+    return memories
 
 
 async def read_memory(

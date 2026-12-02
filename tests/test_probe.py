@@ -134,6 +134,45 @@ class ProbeTests(unittest.TestCase):
                 self.send(self.payload())
             self.assertEqual(error.exception.code, 424)
 
+    def test_invitation_whitelists_and_confirmed_arrival_are_persistent(self):
+        branch = str(uuid.uuid4())
+        scope = {"branch_id": branch, "actor_sim_id": "81", "sim_id": "82"}
+        actor_scope = {key: value for key, value in scope.items() if key != "sim_id"}
+        visit = dict(self.payload(), **scope)
+        visit = {"operation_id": visit["operation_id"], **scope, "kind": "visit", "when": "later",
+                 "place": "home", "game_minute": 120, "eligible": True, "adults": False,
+                 "busy": False, "friendship": 35, "romance": 20, "mood": "comfortable"}
+        self.assertEqual(self.api("/v1/invitations", visit)["due_minute"], 180)
+        self.assertEqual(self.api("/v1/invitations", visit)["due_minute"], 180)
+        self.assertIsNone(self.api("/v1/promises/due", dict(actor_scope, game_minute=179))["promise"])
+        self.assertIsNone(self.api("/v1/promises/due", dict(actor_scope, game_minute=180, invitations=False))["promise"])
+        claim = self.api("/v1/promises/due", dict(actor_scope, game_minute=180))["promise"]
+        self.assertEqual((claim["kind"], claim["place"]), ("visit", "home"))
+        receipt = dict(actor_scope, operation_id=visit["operation_id"], result="arrived")
+        self.assertEqual(self.api("/v1/promises/receipt", receipt)["status"], "fulfilled")
+        self.assertIsNone(self.api("/v1/promises/receipt", receipt)["status"])
+        with self.assertRaises(HTTPError) as error:
+            self.api("/v1/invitations", dict(visit, place="arbitrary_venue"))
+        self.assertEqual(error.exception.code, 422)
+        thread = self.api("/v1/phone/thread", scope)["messages"]
+        self.assertIn("Уже на участке", thread[-1]["body"])
+
+    def test_invitation_refuses_underage_dates_and_records_fallback(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "81", "sim_id": "82"}
+        actor_scope = {key: value for key, value in scope.items() if key != "sim_id"}
+        base = dict(scope, kind="date", when="now", place="current_lot", game_minute=120, eligible=True,
+                    adults=False, busy=False, friendship=40, romance=35, mood="comfortable")
+        self.assertFalse(self.api("/v1/invitations", dict(base, operation_id=self.payload()["operation_id"]))["accepted"])
+        self.assertIsNone(self.api("/v1/promises/due", dict(actor_scope, game_minute=120))["promise"])
+        operation = self.payload()["operation_id"]
+        self.assertTrue(self.api("/v1/invitations", dict(base, operation_id=operation, adults=True))["accepted"])
+        self.api("/v1/promises/due", dict(actor_scope, game_minute=120))
+        receipt = dict(actor_scope, operation_id=operation, result="date_unavailable")
+        self.assertEqual(self.api("/v1/promises/receipt", receipt)["status"], "unfulfilled")
+        entries = self.api("/v1/memory/entries", scope)["entries"]
+        self.assertEqual(entries[0]["promise_status"], "unfulfilled")
+        self.assertEqual(self.api("/v1/phone/thread", scope)["messages"][0]["outgoing"], False)
+
     def test_fixture_promises_claim_once_report_visits_and_feed_phone_memory(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "51", "sim_id": "52"}
         actor_scope = {key: value for key, value in scope.items() if key != "sim_id"}

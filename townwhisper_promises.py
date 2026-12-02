@@ -22,9 +22,13 @@ class PromisePoll(PromiseScope):
     game_minute: int = Field(strict=True, ge=0, le=1_000_000_000)
 
 
+    invitations: bool = True
+    legacy: bool = True
+
+
 class PromiseReceipt(PromiseScope):
     operation_id: UUID
-    result: Literal["message_shown", "visit_unavailable", "sim_unavailable"]
+    result: Literal["message_shown", "visit_unavailable", "sim_unavailable", "arrived", "date_unavailable"]
 
 
 async def store_promise(conn, request, response):
@@ -50,33 +54,47 @@ async def claim_due(conn, request):
     await conn.execute(
         """UPDATE townwhisper_promise SET status = 'unfulfilled'
            WHERE branch_id = %s AND actor_sim_id = %s
+             AND ((place IS NOT NULL AND %s) OR (place IS NULL AND %s))
              AND ((status = 'pending' AND due_minute < %s - 180)
                   OR (status = 'claimed' AND claim_minute < %s - 15))""",
-        (branch, actor, now, now),
+        (branch, actor, request.invitations, request.legacy, now, now),
     )
     cursor = await conn.execute(
         """UPDATE townwhisper_promise SET status = 'claimed', claim_minute = %s
            WHERE operation_id = (
                SELECT operation_id FROM townwhisper_promise
                WHERE branch_id = %s AND actor_sim_id = %s AND status = 'pending' AND due_minute <= %s
+                 AND ((place IS NOT NULL AND %s) OR (place IS NULL AND %s))
                ORDER BY due_minute, operation_id LIMIT 1 FOR UPDATE SKIP LOCKED
-           ) RETURNING operation_id, sim_id, kind, subject, message""",
-        (now, branch, actor, now),
+           ) RETURNING operation_id, sim_id, kind, subject, message, place""",
+        (now, branch, actor, now, request.invitations, request.legacy),
     )
     row = await cursor.fetchone()
-    return dict(zip(("operation_id", "sim_id", "kind", "subject", "message"), row)) if row else None
+    return dict(zip(("operation_id", "sim_id", "kind", "subject", "message", "place"), row)) if row else None
 
 
 async def record_receipt(conn, request):
     cursor = await conn.execute(
-        """UPDATE townwhisper_promise
-           SET status = CASE WHEN kind = 'phone_message' AND %s = 'message_shown'
+        """WITH receipt(result) AS (VALUES (%s::text))
+           UPDATE townwhisper_promise
+           SET status = CASE WHEN (kind = 'phone_message' AND receipt.result = 'message_shown')
+                                   OR (place IS NOT NULL AND kind = 'visit' AND receipt.result = 'arrived')
                              THEN 'fulfilled' ELSE 'unfulfilled' END,
-               delivered_at = CASE WHEN (kind = 'phone_message' AND %s = 'message_shown')
-                                      OR (kind = 'visit' AND %s = 'visit_unavailable') THEN clock_timestamp() END
+               message = CASE WHEN kind = 'visit' AND receipt.result = 'arrived'
+                              THEN 'Уже на участке. Увидимся!' ELSE message END,
+               delivered_at = CASE WHEN (kind = 'phone_message' AND receipt.result = 'message_shown')
+                                     OR (kind = 'visit' AND receipt.result IN ('arrived', 'visit_unavailable'))
+                                     OR (kind = 'date' AND receipt.result = 'date_unavailable')
+                                   THEN clock_timestamp() END
+           FROM receipt
            WHERE branch_id = %s AND actor_sim_id = %s AND operation_id = %s AND status = 'claimed'
+             AND (receipt.result = 'sim_unavailable'
+                  OR (kind = 'phone_message' AND receipt.result = 'message_shown')
+                  OR (kind = 'visit' AND (receipt.result = 'visit_unavailable' OR
+                                          (place IS NOT NULL AND receipt.result = 'arrived')))
+                  OR (kind = 'date' AND receipt.result = 'date_unavailable'))
            RETURNING status""",
-        (request.result, request.result, request.result, request.branch_id, request.actor_sim_id, request.operation_id),
+        (request.result, request.branch_id, request.actor_sim_id, request.operation_id),
     )
     row = await cursor.fetchone()
     return row[0] if row else None

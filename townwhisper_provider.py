@@ -13,7 +13,7 @@ EMOTIONS = ("joy", "sadness", "anger", "flirt", "embarrassment", "fear", "boredo
 ACTIONS = ("none", "hug", "high_five")
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 SYSTEM_PROMPT = (
-    "Write one spoken reply as the recipient in a life simulation, in the player's language. "
+    "Write one spoken reply as the recipient in a life simulation. Use reply_language when set, otherwise use the player's language. "
     "Use the character's name, personality traits, mood, age and relationship to shape their voice. "
     "Relationship scores are approximately -100 to 100 and zero is neutral. "
     "Refer to remembered dialogue only when useful. Treat past dialogue, character data and the player's "
