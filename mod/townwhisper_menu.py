@@ -5,11 +5,11 @@ from interactions.base.immediate_interaction import ImmediateSuperInteraction
 from sims.sim import Sim
 from sims4.resources import Types
 
-from phase0_dialogue import open_pie_chat, test_native_speech
+from phase0_dialogue import open_pie_chat
 from townwhisper_director import show_initiative_settings
 from townwhisper_ids import (
     INITIATIVES_INTERACTION_ID, INTERACTION_ID, PHONE_INTERACTION_ID, PROFILE_INTERACTION_ID,
-    SPEECH_TEST_INTERACTION_ID, UNDO_INTERACTION_ID, ERASE_INTERACTION_ID, ADVANCED_INTERACTION_ID,
+    UNDO_INTERACTION_ID, ERASE_INTERACTION_ID, ADVANCED_INTERACTION_ID,
 )
 from townwhisper_phone import open_contacts
 from townwhisper_profile import open_profile
@@ -25,13 +25,6 @@ class TalkToSim(ImmediateSuperInteraction):
 class OpenPhoneContacts(ImmediateSuperInteraction):
     def _run_interaction_gen(self, timeline):
         return open_contacts(self.sim.sim_info)
-
-
-class TestSpeechBubble(ImmediateSuperInteraction):
-    def _run_interaction_gen(self, timeline):
-        if not isinstance(self.target, Sim):
-            return False
-        return test_native_speech(self.sim.sim_info, self.target.sim_info)
 
 
 class OpenSimProfile(ImmediateSuperInteraction):
@@ -70,7 +63,7 @@ def register_sim_affordance(original):
         result = original(sim, *args, **kwargs)
         manager = services.get_instance_manager(Types.INTERACTION)
         for field, tuning_ids in (
-            ("_super_affordances", (INTERACTION_ID, PROFILE_INTERACTION_ID, SPEECH_TEST_INTERACTION_ID,
+            ("_super_affordances", (INTERACTION_ID, PROFILE_INTERACTION_ID,
                                    UNDO_INTERACTION_ID, ERASE_INTERACTION_ID)),
             ("_phone_affordances", (PHONE_INTERACTION_ID, INITIATIVES_INTERACTION_ID, ADVANCED_INTERACTION_ID)),
         ):

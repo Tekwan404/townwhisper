@@ -29,7 +29,9 @@ PROVIDER = ProviderConfig.from_environment(os.environ)
 if len(TOKEN) != 64 or any(ch not in "0123456789abcdef" for ch in TOKEN):
     raise RuntimeError("PHASE0_TOKEN must contain 64 lowercase hexadecimal characters")
 
-app = FastAPI(title="Dialogue feasibility probe", docs_url=None, redoc_url=None)
+DEV = os.environ.get("TOWNWHISPER_DEV") == "1"
+
+app = FastAPI(title="Townwhisper", docs_url=None, redoc_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 logger = logging.getLogger("uvicorn.error")
 
@@ -176,7 +178,7 @@ def require_local_token(authorization: str) -> None:
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "source": "model" if PROVIDER else "fixture"}
+    return {"status": "ok", "source": "model" if PROVIDER else ("fixture" if DEV else "offline")}
 
 
 @app.post("/v1/promises/due")
@@ -352,6 +354,8 @@ async def generate(
     story: dict[str, str] | None = None,
 ) -> TurnResponse:
     if not PROVIDER:
+        if not DEV:
+            raise HTTPException(status_code=424, detail="Model not configured")
         return fixture_reply(request, previous_turns, memories)
 
     context = request.game_context
@@ -370,6 +374,8 @@ async def generate(
         turn = await request_reply(PROVIDER, model_input)
         return model_turn(request, turn)
     except (ProviderBudgetExhausted, InvalidProviderReply) as error:
+        if not DEV:
+            raise HTTPException(status_code=502, detail="Dialogue unavailable") from None
         logger.warning("Using dialogue fixture: %s", error)
         return fixture_reply(request, previous_turns, memories)
     except ProviderError as error:
@@ -513,6 +519,8 @@ async def generate_pending(pending):
     try:
         replies = await request_reply(PROVIDER, model_input, count=len(pending))
     except (ProviderBudgetExhausted, InvalidProviderReply) as error:
+        if not DEV:
+            raise HTTPException(status_code=502, detail="Dialogue unavailable") from None
         logger.warning("Using scene fixture: %s", error)
         return [fixture_reply(turn, previous, memories) for turn, _, previous, memories, _ in pending]
     except ProviderError as error:
@@ -521,7 +529,7 @@ async def generate_pending(pending):
     return [model_turn(turn, row) for (turn, _, _, _, _), row in zip(pending, replies, strict=True)]
 
 
-@app.post("/v1/probe/turn", response_model=TurnResponse, response_model_exclude_none=True)
+@app.post("/v1/dialogue/turn", response_model=TurnResponse, response_model_exclude_none=True)
 async def create_turn(request: TurnRequest, authorization: str = Header(default="")) -> TurnResponse:
     require_local_token(authorization)
     if request.channel == "phone" and (not request.branch_id or not request.actor_sim_id

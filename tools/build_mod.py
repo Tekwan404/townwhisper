@@ -1,4 +1,5 @@
 import importlib.util
+import os
 from pathlib import Path
 import py_compile
 import sys
@@ -16,6 +17,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         compiled_files = []
         for source in sorted(source_dir.glob("*.py")):
+            if source.stem == "townwhisper_gfx_probe" and os.environ.get("TOWNWHISPER_DEV") != "1":
+                continue
             compiled = Path(tmp) / (source.stem + ".pyc")
             py_compile.compile(str(source), str(compiled), dfile=source.name, doraise=True)
             compiled_files.append(compiled)

@@ -1,6 +1,6 @@
 # Townwhisper · играбельный прототип
 
-Townwhisper добавляет в The Sims 4 разговоры из кругового меню, собственный телефон, облачка и память в пределах ветки сохранения. Рабочий режим по умолчанию — локальный fixture. [Игровая проверка](docs/playtest.md) · [Состояние этапов](PROGRESS.md) · [Сборка интерфейса](docs/scaleform-workshop.md).
+Townwhisper добавляет в The Sims 4 разговоры из кругового меню, собственный телефон, облачка и память в пределах ветки сохранения. В игровом режиме Townwhisper показывает состояние подключения модели. [Игровая проверка](docs/playtest.md) · [Состояние этапов](PROGRESS.md) · [Сборка интерфейса](docs/scaleform-workshop.md).
 
 ## Запуск
 
@@ -16,12 +16,12 @@ Townwhisper добавляет в The Sims 4 разговоры из круго�
 Invoke-RestMethod http://127.0.0.1:8765/health
 ```
 
-Для игрового прогона скопируй `DialogueProbe.ts4script`, `Townwhisper.package` и локально собранный `TownwhisperPhoneHUD.package` в папку `Mods`. Включи пользовательский контент и сценарные моды, затем перезапусти игру. Открой временную игру или копию сохранения и выбери **«Поговорить · Townwhisper»**. Пакет `TownwhisperNativeUI.package` нужен только для старого отдельного виджета. Его можно убрать, если он остался от предыдущей сборки.
+Для игрового прогона скопируй `Townwhisper.ts4script`, `Townwhisper.package` и локально собранный `TownwhisperPhoneHUD.package` в папку `Mods`. Включи пользовательский контент и сценарные моды, затем перезапусти игру. Открой временную игру или копию сохранения и выбери **«Поговорить · Townwhisper»**. Пакет `TownwhisperNativeUI.package` нужен только для старого отдельного виджета. Его можно убрать, если он остался от предыдущей сборки.
 
 ## Сборка и тесты
 
 ```powershell
-& $python37 tools/build_mod.py DialogueProbe.ts4script
+& $python37 tools/build_mod.py Townwhisper.ts4script
 python -m tools.build_menu_package Townwhisper.package
 ```
 
@@ -36,4 +36,4 @@ ruff check --select E9,F63,F7,F82 .
 
 ## Подключение модели
 
-Провайдер и ключ задаются только в окружении Compose или локальном `.env`, который исключён из Git. Для Tooken Club заданы `TOWNWHISPER_BASE_URL=https://tooken.club/v1`, `TOWNWHISPER_MODEL=deepseek-v4-pro` и `TOWNWHISPER_ALLOW_PAID=1`. Значение `TOWNWHISPER_API_KEY` задаёт владелец. `TOWNWHISPER_MODEL_TIMEOUT` задаёт таймаут в секундах. `TOWNWHISPER_MODEL_CALL_LIMIT` задаёт максимум 50 HTTP-вызовов за один запуск процесса, включая повтор без JSON-режима. Пустое `TOWNWHISPER_MODEL` включает fixture. [Контракт](docs/api.md).
+Провайдер и ключ задаются только в окружении Compose или локальном `.env`, который исключён из Git. Для Tooken Club заданы `TOWNWHISPER_BASE_URL=https://tooken.club/v1`, `TOWNWHISPER_MODEL=deepseek-v4-pro` и `TOWNWHISPER_ALLOW_PAID=1`. Значение `TOWNWHISPER_API_KEY` задаёт владелец. `TOWNWHISPER_MODEL_TIMEOUT` задаёт таймаут в секундах. `TOWNWHISPER_MODEL_CALL_LIMIT` задаёт максимум 50 HTTP-вызовов за один запуск процесса, включая повтор без JSON-режима. Локальные тестовые реплики доступны при `TOWNWHISPER_DEV=1`. [Контракт](docs/api.md).

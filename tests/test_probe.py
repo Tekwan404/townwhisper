@@ -22,6 +22,8 @@ from phase0_wire import exchange
 if os.environ.get("PHASE0_OPENAI_MODEL") or os.environ.get("TOWNWHISPER_MODEL"):
     raise RuntimeError("Unset TOWNWHISPER_MODEL and PHASE0_OPENAI_MODEL to run fixture tests")
 
+os.environ["TOWNWHISPER_DEV"] = "1"
+
 from server import DSN, TurnRequest, app, generate, run
 from townwhisper_local_reply import local_reply
 
@@ -125,6 +127,12 @@ class ProbeTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as erased:
             self.send(first)
         self.assertEqual(erased.exception.code, 409)
+
+    def test_player_mode_returns_model_setup_status_without_fixture(self):
+        with patch("server.DEV", False):
+            with self.assertRaises(HTTPError) as error:
+                self.send(self.payload())
+            self.assertEqual(error.exception.code, 424)
 
     def test_fixture_promises_claim_once_report_visits_and_feed_phone_memory(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "51", "sim_id": "52"}

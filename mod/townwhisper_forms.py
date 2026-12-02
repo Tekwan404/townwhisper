@@ -54,7 +54,7 @@ def confirm(actor, title, body, button, on_confirm, on_cancel=None):
     dialog.show_dialog(on_response=submit)
 
 
-def service_request(actor, path, payload, token, is_current, callback, timeout=10, transport=None):
+def service_request(actor, path, payload, token, is_current, callback, timeout=10, transport=None, on_error=None):
     from phase0_dialogue import request_async
     from phase0_wire import post_json
 
@@ -75,6 +75,9 @@ def service_request(actor, path, payload, token, is_current, callback, timeout=1
                 return
             result = None
         alarms.cancel_alarm(alarm)
-        callback(result if isinstance(result, dict) else None)
+        if not isinstance(result, dict) and on_error is not None:
+            on_error(result)
+        else:
+            callback(result if isinstance(result, dict) else None)
 
     alarms.add_alarm_real_time(actor, clock.interval_in_real_seconds(.5), finish, repeating=True, cross_zone=False)

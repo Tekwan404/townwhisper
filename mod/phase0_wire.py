@@ -35,7 +35,7 @@ def post_json(path, payload, token, port=8765, max_response=8192):
 
 
 def exchange(payload, token, port=8765):
-    return validate_reply(post_json("/v1/probe/turn", payload, token, port), payload)
+    return validate_reply(post_json("/v1/dialogue/turn", payload, token, port), payload)
 
 
 def exchange_scene(turns, token, port=8765):

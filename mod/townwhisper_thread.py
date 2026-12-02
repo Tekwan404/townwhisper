@@ -100,7 +100,7 @@ class PhoneSession:
                         lambda: revision == self.revision and self.visible(), self.render)
 
     def send(self, prompt, incoming=False):
-        from phase0_dialogue import CHAT_TIMEOUT_SECONDS, show_native_notice, sim_name, turn_payload
+        from phase0_dialogue import CHAT_TIMEOUT_SECONDS, dialogue_error, show_native_notice, sim_name, turn_payload
 
         now = monotonic()
         for key, expires in tuple(_inflight.items()):
@@ -137,17 +137,17 @@ class PhoneSession:
                 release()
             return valid_now
 
-        def finished(result):
+        def finished(result, error=None):
             release()
             if result and incoming:
                 show_native_notice(self.actor, self.recipient, sim_name(self.recipient) + " · Сообщение", result["reply"])
             elif result is None and not incoming and self.visible():
-                show_native_notice(self.actor, self.recipient, "Переписка · Townwhisper", "Ответ недоступен.")
+                show_native_notice(self.actor, self.recipient, "Переписка · Townwhisper", dialogue_error(error))
             if not incoming and _thread and _thread.request_key == self.request_key and _thread.visible():
                 _thread.refresh()
 
         service_request(self.actor, None, turn, self.token, valid, finished,
-                        timeout=CHAT_TIMEOUT_SECONDS, transport=exchange)
+                        timeout=CHAT_TIMEOUT_SECONDS, transport=exchange, on_error=lambda error: finished(None, error))
         return True
 
 

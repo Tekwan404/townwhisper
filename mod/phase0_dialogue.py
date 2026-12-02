@@ -1,9 +1,9 @@
 import queue
-import sys
 import threading
 import time
 import uuid
 from html import escape
+from urllib.error import HTTPError
 
 import alarms
 import clock
@@ -23,7 +23,6 @@ from townwhisper_settings import get_setting
 from townwhisper_outcome import apply_outcome, are_adults
 
 
-_pending = None
 _chat_alarm = None
 _chat_context = None
 _composer = None
@@ -43,9 +42,11 @@ def active_context():
 def request_reply(exchange_request, payload, token, result):
     try:
         result.put(exchange_request(payload, token))
-    except Exception as error:
-        # No request contents, URL or token in the game log.
-        result.put(type(error).__name__)
+    except HTTPError as error:
+        with error:
+            result.put("model_unavailable" if error.code == 424 else "service_unavailable")
+    except Exception:
+        result.put("service_unavailable")
 
 
 def request_async(exchange_request, payload, token):
@@ -79,8 +80,10 @@ def turn_payload(sim_id, prompt, actor_sim_id=None, game_context=None, previous_
     return payload
 
 
-def enqueue(sim_id, token, prompt):
-    return request_async(exchange, turn_payload(sim_id, prompt), token)
+def dialogue_error(reason):
+    if reason == "model_unavailable":
+        return "Модель не подключена. Проверьте настройки локального сервиса."
+    return "Не удалось получить ответ. Попробуйте ещё раз чуть позже."
 
 
 def valid_token(token):
@@ -215,7 +218,7 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
         clear_chat_alarm()
         if isinstance(response, str):
             if not autonomous:
-                show_native_notice(sim_info, recipient, "Townwhisper", "Ответ недоступен.")
+                show_native_notice(sim_info, recipient, "Townwhisper", dialogue_error(response))
             return
         replies = response if isinstance(response, list) else [response]
         for listener_context, response in zip(listeners_by_turn, replies):
@@ -295,48 +298,6 @@ def show_native_notice(actor, recipient, title, text):
         auto_delete_reason=UiDialogNotification.UiDialogNotificationAutoDeleteReason.LEAVE_LIVE_MODE,
     )
     notification.show_dialog(icon_override=IconInfoData(obj_instance=recipient))
-
-
-def test_native_speech(actor, recipient):
-    zone = services.current_zone()
-    sim = recipient.get_sim_instance()
-    context = (str(actor.sim_id), zone, recipient, True, None)
-    text = ("Привет! Это облачко Townwhisper. Поверни камеру и проверь, что реплика остаётся над симом. "
-            "Эта длинная строка должна переноситься.")
-    title = sim_name(recipient)
-
-    def fallback():
-        show_native_notice(actor, recipient, title + " · Радость", text)
-
-    if not show_anchored_speech(actor, sim, title, text, "joy",
-                                lambda: is_current_context(context), fallback=fallback):
-        fallback()
-    return True
-
-
-@sims4.commands.Command("dialogueprobe.chat", command_type=sims4.commands.CommandType.Live)
-def open_chat(token: str = "", target_id: str = "", _connection=None):
-    output = sims4.commands.CheatOutput(_connection)
-    if not valid_token(token):
-        output("Expected a 64-character local token")
-        return
-    try:
-        _, zone = active_context()
-    except ValueError as error:
-        output(str(error))
-        return
-    sim_info = services.active_sim_info()
-    recipient = sim_info
-    if target_id:
-        if len(target_id) > 20 or not target_id.isascii() or not target_id.isdecimal():
-            output("Expected a numeric Sim ID. Run dialogueprobe.sims")
-            return
-        recipient = services.sim_info_manager().get(int(target_id))
-        if recipient is None or recipient.get_sim_instance() is None:
-            output("Sim is not on the active lot. Run dialogueprobe.sims")
-            return
-    if not show_chat(sim_info, recipient, zone, token):
-        output("A reply is already pending")
 
 
 def show_chat(
@@ -453,78 +414,3 @@ def submit_prompt(actor, context, token, previous_operation_id, prompt, style):
     _route_alarm = start_conversation(actor, recipient, lambda: is_current_context(context), arrive, failed)
     if _route_alarm is None:
         failed()
-
-
-@sims4.commands.Command("dialogueprobe.sims", command_type=sims4.commands.CommandType.Live)
-def list_sims(_connection=None):
-    output = sims4.commands.CheatOutput(_connection)
-    try:
-        active_id, _ = active_context()
-    except ValueError as error:
-        output(str(error))
-        return
-    sims = services.sim_info_manager().instanced_sims_gen()
-    for sim in sorted(sims, key=lambda sim: sim_name(sim.sim_info).lower()):
-        info = sim.sim_info
-        sim_id = str(info.sim_id)
-        suffix = " (active)" if sim_id == active_id else ""
-        output("{}  {}{}".format(sim_id, sim_name(info), suffix))
-
-
-@sims4.commands.Command("dialogueprobe.info", command_type=sims4.commands.CommandType.Live)
-def show_info(_connection=None):
-    output = sims4.commands.CheatOutput(_connection)
-    output("Dialogue probe loaded. Python: " + sys.version.split()[0])
-    try:
-        sim_id, _ = active_context()
-        output("Active Sim ID: " + sim_id)
-    except ValueError as error:
-        output(str(error))
-
-
-@sims4.commands.Command("dialogueprobe.start", command_type=sims4.commands.CommandType.Live)
-def start_probe(token: str = "", _connection=None):
-    global _pending
-    output = sims4.commands.CheatOutput(_connection)
-    if _pending is not None:
-        output("Run dialogueprobe.poll for the pending request")
-        return
-    if not valid_token(token):
-        output("Expected a disposable 64-character local token")
-        return
-    try:
-        sim_id, zone = active_context()
-    except ValueError as error:
-        output(str(error))
-        return
-
-    _pending = (sim_id, zone, enqueue(sim_id, token, "Say hello in one sentence."))
-    output("Request queued. Run dialogueprobe.poll")
-
-
-@sims4.commands.Command("dialogueprobe.poll", command_type=sims4.commands.CommandType.Live)
-def poll_probe(_connection=None):
-    global _pending
-    output = sims4.commands.CheatOutput(_connection)
-    if _pending is None:
-        output("No pending request")
-        return
-    sim_id, zone, result = _pending
-    try:
-        response = result.get_nowait()
-    except queue.Empty:
-        output("Still waiting")
-        return
-
-    _pending = None
-    try:
-        current_sim_id, current_zone = active_context()
-    except ValueError:
-        output("Active context changed, reply discarded")
-        return
-    if current_sim_id != sim_id or current_zone is not zone:
-        output("Active context changed, reply discarded")
-    elif isinstance(response, str):
-        output("Probe failed: " + response)
-    else:
-        output("{} [{}] {}".format(response["operation_id"], response["source"], response["reply"]))
