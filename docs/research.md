@@ -85,3 +85,7 @@ EA требует бесплатного некоммерческого расп
 ## 1.130.60.1030 · очередь разговора
 
 `server/client.pyc` строит контекст клика через `create_interaction_context`, исходные значения `SOURCE_PIE_MENU` и `Priority.High`. `sims/sim.pyc:push_super_affordance` возвращает `EnqueueResult`; в `event_testing/results.pyc` проверены поля результата и его строковое представление. `interactions/context.pyc` содержит `QueueInsertStrategy.NEXT` и параметр `cancel_if_incompatible_in_queue`. Townwhisper ставит `sim_Chat (13998)` следующей командой активному симу, оставляя очередь движку. Сценарий с текущим действием и рукопожатием социальной группы ждёт прогона.
+
+## 1.130.60.1030 · фокус текста
+
+В распакованном UI `scaleform/clik/controls/TextInput.as` переключает тип поля на `INPUT`. Общий `scaleform/clik/managers/FocusHandler.as:setFocus` включает `SetTextFieldInput(true)` только для поля с родителем `UIComponent` или `ExtendableComponent`; при уходе из поля включает `false`. У поля Townwhisper родитель `Sprite`. Мод сам включает режим на фокусе, подтверждает его после обработки фокуса клиентом и отпускает, когда фокус не перешёл другому текстовому полю. Распакованный `olympus/input/InputMap.as` подтверждает C/V для снимка и записи. Конкретные виджеты поиска Buy и имени CAS отдельно не распаковывались; проверен общий обработчик CLIK из ресурса клиента. Штатное поле остаётся запасным для личной реплики, если GFx не открылся.

@@ -12,6 +12,7 @@ package
     import flash.text.TextFieldType;
     import flash.ui.Keyboard;
     import flash.utils.Timer;
+    import flash.utils.setTimeout;
     import olympus.io.CommunicationManager;
 
     public final class HudConversation
@@ -392,6 +393,11 @@ package
             {
                 capturedInput = input;
                 CommunicationManager.CallGameService("SetTextFieldInput", true);
+                var focused:TextField = capturedInput;
+                setTimeout(function():void {
+                    if (capturedInput == focused && viewport.focus == focused)
+                        CommunicationManager.CallGameService("SetTextFieldInput", true);
+                }, 0);
                 CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-input-locked");
             }
         }
@@ -400,7 +406,11 @@ package
         {
             if (!capturedInput || (event && event.currentTarget != capturedInput)) return;
             capturedInput = null;
-            CommunicationManager.CallGameService("SetTextFieldInput", false);
+            setTimeout(function():void {
+                var field:TextField = viewport.focus as TextField;
+                if (!capturedInput && (!field || field.type != TextFieldType.INPUT))
+                    CommunicationManager.CallGameService("SetTextFieldInput", false);
+            }, 0);
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-input-released");
         }
 
