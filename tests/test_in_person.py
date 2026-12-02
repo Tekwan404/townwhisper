@@ -20,10 +20,11 @@ class InPersonTests(unittest.TestCase):
         self.alarms = SimpleNamespace(add_alarm_real_time=Mock(return_value=self.timer), cancel_alarm=Mock())
         self.context = Mock()
         self.context.SOURCE_PIE_MENU = object()
+        self.context.SOURCE_SCRIPT = object()
         modules = {
             "alarms": self.alarms,
             "clock": SimpleNamespace(interval_in_real_seconds=lambda seconds: seconds),
-            "services": SimpleNamespace(get_instance_manager=lambda kind: {13998: self.chat, 26909: self.mixer,
+            "services": SimpleNamespace(get_instance_manager=lambda kind: {13998: self.chat,
                                                                                26177: self.mixer, 15803: self.met}),
             "interactions.context": SimpleNamespace(InteractionContext=self.context, QueueInsertStrategy=SimpleNamespace(NEXT=1)),
             "interactions.priority": SimpleNamespace(Priority=SimpleNamespace(High=1)),
@@ -36,17 +37,18 @@ class InPersonTests(unittest.TestCase):
     def start_route(self, known):
         tracker = SimpleNamespace(has_bit=Mock(return_value=known))
         actor = SimpleNamespace(position=SimpleNamespace(x=0, y=0, z=0), queue=[self.enqueued],
-                                sim_info=SimpleNamespace(sim_id=7), running_interactions_with_target_gen=Mock(return_value=()))
+                                sim_info=SimpleNamespace(sim_id=7), running_interactions_with_target_gen=Mock(return_value=()),
+                                push_super_affordance=Mock(return_value=SimpleNamespace(interaction=self.enqueued)))
         recipient = SimpleNamespace(position=SimpleNamespace(x=9, y=0, z=0), queue=[],
                                     sim_info=SimpleNamespace(sim_id=8))
         arrived = Mock()
         actor_info = SimpleNamespace(sim_id=7, relationship_tracker=tracker, get_sim_instance=lambda: actor)
         self.module.start_conversation(actor_info, SimpleNamespace(sim_id=8, get_sim_instance=lambda: recipient),
                                        lambda: True, arrived, Mock())
-        self.context.assert_called_once_with(actor, self.context.SOURCE_PIE_MENU, 1, insert_strategy=1,
+        self.context.assert_called_once_with(actor, self.context.SOURCE_SCRIPT, 1, insert_strategy=1,
                                              cancel_if_incompatible_in_queue=False)
-        self.mixer.potential_interactions.assert_called_once_with(recipient, self.chat, None)
-        self.aop.test_and_execute.assert_called_once_with(self.context.return_value)
+        actor.push_super_affordance.assert_called_once_with(self.chat, recipient, self.context.return_value)
+        self.mixer.potential_interactions.assert_not_called()
         return actor, recipient, arrived, tracker, self.alarms.add_alarm_real_time.call_args.args[2]
 
     def test_waits_until_actor_has_a_nearby_running_social(self):
@@ -63,9 +65,19 @@ class InPersonTests(unittest.TestCase):
         self.alarms.cancel_alarm.assert_called_once_with(self.timer)
 
     def test_introduction_waits_for_the_game_relationship_bit(self):
-        _, recipient, arrived, tracker, tick = self.start_route(known=False)
+        actor, recipient, arrived, tracker, tick = self.start_route(known=False)
         recipient.position.x = 2
+        active = SimpleNamespace(affordance=self.chat, social_group=None)
+        actor.running_interactions_with_target_gen.return_value = (active,)
         tick(self.timer)
+        self.mixer.potential_interactions.assert_not_called()
+        arrived.assert_not_called()
+        active.social_group = object()
+        tick(self.timer)
+        self.mixer.potential_interactions.assert_called_once_with(recipient, self.chat, active)
+        self.aop.test_and_execute.assert_called_once_with(self.context.return_value)
+        tick(self.timer)
+        self.aop.test_and_execute.assert_called_once()
         arrived.assert_not_called()
         tracker.has_bit.return_value = True
         tick(self.timer)

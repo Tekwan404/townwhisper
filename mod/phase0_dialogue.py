@@ -46,7 +46,11 @@ def request_reply(exchange_request, payload, token, result):
     except HTTPError as error:
         with error:
             result.put({424: "model_unavailable", 502: "model_error", 504: "model_error"}.get(error.code, "service_unavailable"))
-    except Exception:
+    except (OSError, ValueError, RuntimeError) as error:
+        log("HTTP_WORKER_ERROR", "Локальный запрос завершился ошибкой", type(error).__name__)
+        result.put("service_unavailable")
+    except Exception as error:
+        log("HTTP_WORKER_ERROR", "Неожиданная ошибка локального запроса", type(error).__name__)
         result.put("service_unavailable")
 
 
@@ -464,7 +468,14 @@ def submit_prompt(actor, context, token, previous_operation_id, prompt, style, i
     def failed(message):
         global _route_alarm, _route_context
         _route_alarm = _route_context = None
-        if message and is_current_context(context):
+        if not message or not is_current_context(context):
+            return
+        left, right = actor.get_sim_instance(), recipient.get_sim_instance()
+        if kind is None and left is not None and right is not None and within_talking_distance(left, right):
+            log("ROUTE_TEXT_FALLBACK", "Реплика передана без анимации", "sim_id=" + str(recipient.sim_id))
+            show_native_notice(actor, recipient, "Townwhisper", "Игра не завершила знакомство или разговор. Реплика отправлена.")
+            respond()
+        else:
             show_native_notice(actor, recipient, "Townwhisper", message)
 
     show_native_notice(actor, recipient, "Townwhisper", "Реплика принята. Начинаем разговор.")

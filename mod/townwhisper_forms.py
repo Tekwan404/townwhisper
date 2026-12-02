@@ -11,6 +11,9 @@ from ui.ui_dialog_generic import UiDialogTextInputOkCancel
 from ui.ui_text_input import UiTextInput, _TextInputLengthFixed
 
 
+_request_alarms = set()
+
+
 def text_form(actor, title, body, fields, on_submit, button="Сохранить", portrait=None, on_cancel=None, initial=None):
     from phase0_dialogue import localized
 
@@ -68,9 +71,15 @@ def service_request(actor, path, payload, token, is_current, callback, timeout=1
                             payload, token)
     deadline = time.monotonic() + timeout
 
+    def stop(alarm):
+        _request_alarms.discard(alarm)
+        alarms.cancel_alarm(alarm)
+
     def finish(alarm):
         if not is_current():
-            alarms.cancel_alarm(alarm)
+            stop(alarm)
+            if endpoint != "/v1/promises/due":
+                log("HTTP_STALE", "Устаревший запрос отброшен", endpoint)
             return
         try:
             result = pending.get_nowait()
@@ -78,7 +87,7 @@ def service_request(actor, path, payload, token, is_current, callback, timeout=1
             if time.monotonic() < deadline:
                 return
             result = None
-        alarms.cancel_alarm(alarm)
+        stop(alarm)
         if endpoint != "/v1/promises/due" or isinstance(result, dict) and result.get("promise"):
             if isinstance(result, dict):
                 log("HTTP_OK", "Получен ответ сервера", endpoint)
@@ -89,4 +98,13 @@ def service_request(actor, path, payload, token, is_current, callback, timeout=1
         else:
             callback(result if isinstance(result, dict) else None)
 
-    alarms.add_alarm_real_time(actor, clock.interval_in_real_seconds(.5), finish, repeating=True, cross_zone=False)
+    # Cross-zone alarms are explicitly canceled when their game context expires.
+    alarm = alarms.add_alarm_real_time(actor, clock.interval_in_real_seconds(.5), finish, repeating=True, cross_zone=True)
+    if alarm is not None:
+        _request_alarms.add(alarm)
+    elif on_error is not None:
+        log("HTTP_ERROR", "Игра не создала таймер ожидания", endpoint)
+        on_error("service_unavailable")
+    else:
+        log("HTTP_ERROR", "Игра не создала таймер ожидания", endpoint)
+        callback(None)

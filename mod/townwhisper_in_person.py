@@ -11,7 +11,6 @@ from townwhisper_diagnostics import log
 
 CHAT_AFFORDANCE = 13998  # sim_Chat
 FRIENDLY_INTRODUCTION = 26177
-ASK_ABOUT_DAY = 26909
 HAS_MET = 15803
 ACTION_AFFORDANCES = {"hug": 39825, "high_five": 228605}
 WAIT_SECONDS = 25
@@ -82,59 +81,64 @@ def start_conversation(actor_info, recipient_info, is_current, on_arrival, on_fa
     tracker = actor_info.relationship_tracker
     introduction = not tracker.has_bit(recipient_info.sim_id, met)
     active_chat = running()
-    interaction = active_chat
-    if introduction or active_chat is None:
-        mixer_id = FRIENDLY_INTRODUCTION if introduction else ASK_ABOUT_DAY
-        mixer = manager.get(mixer_id)
-        context = InteractionContext(actor, InteractionContext.SOURCE_PIE_MENU, Priority.High,
+    if active_chat is None:
+        context = InteractionContext(actor, InteractionContext.SOURCE_SCRIPT, Priority.High,
                                      insert_strategy=QueueInsertStrategy.NEXT, cancel_if_incompatible_in_queue=False)
-        trace("ROUTE_TRY", "Ставим знакомство" if introduction else "Ставим разговор в очередь", str(mixer_id))
-        candidate = next(mixer.potential_interactions(recipient, chat, active_chat), None) if mixer else None
-        result = candidate.test_and_execute(context) if candidate else None
+        trace("ROUTE_TRY", "Ставим основу игрового разговора")
+        result = actor.push_super_affordance(chat, recipient, context)
         if not result:
-            trace("ROUTE_REJECT", "Игра отклонила знакомство" if introduction else "Игра отклонила разговор",
-                  repr(result))
-            if introduction:
-                on_failure("Игра отклонила знакомство. Попробуйте «Дружелюбно → Представиться» [RT-06].")
-            else:
-                on_failure("Игра отклонила разговор. Проверьте очередь и возможность подойти [RT-02].")
+            trace("ROUTE_REJECT", "Игра отклонила начало разговора", repr(result))
+            on_failure("Игра не начала разговор [RT-02].")
             return None
-        interaction = result.interaction
-        trace("ROUTE_INTRO_QUEUED" if introduction else "ROUTE_QUEUED",
-              "Действие добавлено следующим", repr(result))
-    started_at = monotonic()
-    deadline = started_at + WAIT_SECONDS
-    started = False
+        trace("ROUTE_QUEUED", "Основа разговора добавлена в очередь", repr(result))
+
+    deadline = monotonic() + WAIT_SECONDS
+    group_seen = False
+    greeting_sent = False
+
+    def stop(alarm, message=None):
+        alarms.cancel_alarm(alarm)
+        if message:
+            on_failure(message)
 
     def check(alarm):
-        nonlocal started
+        nonlocal group_seen, greeting_sent
         if not is_current():
             trace("ROUTE_STALE", "Сменился контекст разговора")
-            alarms.cancel_alarm(alarm)
+            stop(alarm)
             on_failure(None)
             return
         active = running()
-        if active is not None and not started:
-            started = True
-            trace("ROUTE_RUNNING", "Действие запущено")
+        group = active.social_group if active is not None else None
         near = within_talking_distance(actor, recipient)
-        grouped = active is not None and active.social_group is not None
-        if near and (tracker.has_bit(recipient_info.sim_id, met) if introduction else grouped):
+        if group is not None and not group_seen:
+            group_seen = True
+            trace("ROUTE_GROUP_READY", "Игра создала социальную группу")
+        if near and (tracker.has_bit(recipient_info.sim_id, met) if introduction else group is not None):
             if introduction:
                 trace("ROUTE_INTRO_DONE", "Игра отметила знакомство")
             trace("ROUTE_ARRIVED", "Симы подошли для разговора")
-            alarms.cancel_alarm(alarm)
+            stop(alarm)
             on_arrival()
-        elif monotonic() - started_at >= 2 and interaction is not None and active is None and interaction not in actor.queue:
-            trace("ROUTE_REJECT", "Действие исчезло из очереди")
-            alarms.cancel_alarm(alarm)
-            on_failure("Игра сняла разговор с очереди [RT-03].")
-        elif monotonic() >= deadline:
-            reason = "Симы не подошли" if started else "Очередь не запустила разговор"
-            trace("ROUTE_TIMEOUT", reason)
-            alarms.cancel_alarm(alarm)
-            on_failure(reason + " за 25 секунд [RT-04].")
+            return
+        if introduction and group is not None and near and not greeting_sent:
+            greeting_sent = True
+            mixer = manager.get(FRIENDLY_INTRODUCTION)
+            context = InteractionContext(actor, InteractionContext.SOURCE_PIE_MENU, Priority.High,
+                                         insert_strategy=QueueInsertStrategy.NEXT, cancel_if_incompatible_in_queue=False)
+            candidate = next(mixer.potential_interactions(recipient, chat, active), None) if mixer else None
+            result = candidate.test_and_execute(context) if candidate else None
+            if result:
+                trace("ROUTE_INTRO_QUEUED", "Знакомство добавлено в готовую социальную группу", repr(result))
+            else:
+                trace("ROUTE_REJECT", "Игра отклонила знакомство", repr(result))
+                stop(alarm, "Игра не приняла анимацию знакомства [RT-06].")
+                return
+        if monotonic() >= deadline:
+            reason = "Игра не завершила знакомство" if greeting_sent else "Игра не сблизила симов"
+            trace("ROUTE_TIMEOUT", reason, "group={} near={}".format(group_seen, near))
+            stop(alarm, reason + " за 25 секунд [RT-04].")
 
     return alarms.add_alarm_real_time(
-        actor_info, clock.interval_in_real_seconds(.5), check, repeating=True, cross_zone=False,
+        actor_info, clock.interval_in_real_seconds(.5), check, repeating=True, cross_zone=True,
     )
