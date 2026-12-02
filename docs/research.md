@@ -81,3 +81,7 @@ EA требует бесплатного некоммерческого расп
 | 32433 | phone_Picker_Chat_Autonomous | Сохраняется, автономный звонок |
 | 99547 | phone_Picker_Chat_Autonomous_Child | Сохраняется, автономный звонок ребёнка |
 | 99548 | phone_Picker_Chat_Autonomous_Teen | Сохраняется, автономный звонок подростка |
+
+## 1.130.60.1030 · очередь разговора
+
+`server/client.pyc` строит контекст клика через `create_interaction_context`, исходные значения `SOURCE_PIE_MENU` и `Priority.High`. `sims/sim.pyc:push_super_affordance` возвращает `EnqueueResult`; в `event_testing/results.pyc` проверены поля результата и его строковое представление. `interactions/context.pyc` содержит `QueueInsertStrategy.NEXT` и параметр `cancel_if_incompatible_in_queue`. Townwhisper ставит `sim_Chat (13998)` следующей командой активному симу, оставляя очередь движку. Сценарий с текущим действием и рукопожатием социальной группы ждёт прогона.

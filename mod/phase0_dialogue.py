@@ -451,17 +451,16 @@ def submit_prompt(actor, context, token, previous_operation_id, prompt, style, i
         if is_current_context(context):
             respond()
 
-    def failed():
+    def failed(message):
         global _route_alarm, _route_context
         _route_alarm = _route_context = None
-        show_native_notice(actor, recipient, "Townwhisper", "Собеседник не смог подойти.")
+        if message and is_current_context(context):
+            show_native_notice(actor, recipient, "Townwhisper", message)
 
+    show_native_notice(actor, recipient, "Townwhisper", "Реплика принята. Начинаем разговор.")
     _route_context = context
     try:
         _route_alarm = start_conversation(actor, recipient, lambda: is_current_context(context), arrive, failed)
-    except (AttributeError, TypeError, ValueError, RuntimeError):
-        _route_alarm = None
-    if _route_alarm is None:
-        failed()
-    else:
-        show_native_notice(actor, recipient, "Townwhisper", "Реплика принята. Ответ появится после начала общения рядом.")
+    except (AttributeError, TypeError, ValueError, RuntimeError) as error:
+        log("ROUTE_ERROR", "Игра не запустила разговор", repr(error))
+        failed("Не удалось поставить разговор в очередь [RT-05].")
