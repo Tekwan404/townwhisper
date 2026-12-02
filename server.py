@@ -162,9 +162,17 @@ class MemoryEntry(RememberedTurn):
 class PhoneLine(BaseModel):
     outgoing: bool
     body: str
+    sent_at: str | None = None
+    status: Literal["read", "delivered"] | None = None
+    card: str | None = None
+
+
+class PhoneInboxRequest(PromiseScope):
+    messenger: bool = False
 
 
 class PhoneThreadRequest(MemoryRequest):
+    messenger: bool = False
     game_minute: int | None = Field(default=None, strict=True, ge=0, le=1_000_000_000)
 
 
@@ -264,7 +272,7 @@ async def phone_thread(request: PhoneThreadRequest, authorization: str = Header(
         async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
             scope = (request.branch_id, request.actor_sim_id, request.sim_id)
             await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            messages = await read_phone_thread(conn, *scope)
+            messages = await read_phone_thread(conn, *scope, details=request.messenger)
             await mark_phone_thread_seen(conn, *scope)
             ready = await due_date(conn, *scope, request.game_minute) if request.game_minute is not None else None
             return PhoneThread(messages=messages, date_ready=ready)
@@ -286,12 +294,12 @@ async def claim_date(request: DateClaim, authorization: str = Header(default="")
 
 
 @app.post("/v1/phone/inbox")
-async def phone_inbox(request: PromiseScope, authorization: str = Header(default="")):
+async def phone_inbox(request: PhoneInboxRequest, authorization: str = Header(default="")):
     require_local_token(authorization)
     try:
         async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
             return {
-                "threads": await read_phone_inbox(conn, request.branch_id, request.actor_sim_id),
+                "threads": await read_phone_inbox(conn, request.branch_id, request.actor_sim_id, details=request.messenger),
                 "can_replace_stock": PROVIDER is not None and PROVIDER.budget.remaining > 0,
             }
     except psycopg.Error as error:

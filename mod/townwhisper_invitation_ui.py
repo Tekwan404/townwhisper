@@ -16,7 +16,7 @@ from townwhisper_outcome import are_adults
 from townwhisper_settings import current, get_setting
 
 
-def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *, message=None, channel=None, on_result=None):
+def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *, message=None, channel=None, on_result=None, on_error=None):
     from phase0_dialogue import read_local_token, show_native_notice, sim_name, valid_token
     from townwhisper_promise_ui import ensure_scheduler, game_minute, request_due_now
 
@@ -25,17 +25,23 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
     def notify(text):
         show_native_notice(actor, recipient, title, text)
 
+    def failed(text, retry=None):
+        if on_error is not None:
+            on_error(text, retry)
+        else:
+            notify(text)
+
     if not get_setting("invitations"):
         log("INV_DISABLED", "Приглашения выключены")
-        notify("Включите приглашения в настройках телефона [INV-01].")
+        failed("Включите приглашения в настройках телефона [INV-01].")
         return True
     if kind == "date" and not are_adults(actor, recipient):
         log("DATE_AGE", "Свидание недоступно по возрасту")
-        notify("Свидание доступно двум взрослым симам [INV-02].")
+        failed("Свидание доступно двум взрослым симам [INV-02].")
         return True
     zone, branch, token = services.current_zone(), current_branch(services), read_local_token()
     if zone is None or branch is None or not valid_token(token) or not ensure_scheduler(zone):
-        notify("Приглашение сейчас недоступно. Проверьте сохранение и работу локального сервиса.")
+        failed("Приглашение сейчас недоступно. Проверьте сохранение и работу локального сервиса.")
         return True
 
     def valid():
@@ -46,7 +52,7 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
         if not valid():
             return
         if kind == "date" and not are_adults(actor, recipient):
-            notify("Свидания доступны только двум взрослым симам.")
+            failed("Свидания доступны только двум взрослым симам.")
             return
         try:
             minute = game_minute()
@@ -80,13 +86,13 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
                 payload["channel"] = channel
         except (AttributeError, TypeError, ValueError, RuntimeError):
             _trace("invitation-context-unavailable")
-            notify("Не удалось проверить, свободен ли сим.")
+            failed("Не удалось проверить, свободен ли сим.")
             return
 
         def finished(result):
             if result is None:
                 log("INV_ERROR", "Приглашение не отправлено")
-                notify("Сервис не подтвердил приглашение [NET-02].")
+                failed("Сервис не подтвердил приглашение [NET-02].", post)
                 return
             reply = result["reply"]
             if result["accepted"]:
@@ -108,9 +114,13 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
             if result["accepted"] and result.get("due_minute") == minute:
                 request_due_now()
 
-        notify("Приглашение принято. Ждём ответа.")
+        def post():
+            service_request(actor, "/v1/invitations", payload, token, valid, finished, timeout=24)
+
+        if on_error is None:
+            notify("Приглашение принято. Ждём ответа.")
         log("INV_ACCEPT", "Приглашение принято", kind)
-        service_request(actor, "/v1/invitations", payload, token, valid, finished, timeout=24)
+        post()
 
     submit(when, "home" if kind == "visit" else "current_lot")
     return True

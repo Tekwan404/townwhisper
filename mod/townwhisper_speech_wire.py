@@ -61,3 +61,15 @@ def decode_compose_command(command):
     if len(fields) < 2 or not re.fullmatch(r"s[0-9a-f]{32}", fields[0]):
         return None
     return tuple((fields[0][1:], *fields[1:], "", "", "")[:4])
+
+
+def encode_messenger_directory(token, page, entries, inbox, query="", error="", row_ids=None):
+    pages = max(1, (len(entries) + CONTACTS_PER_PAGE - 1) // CONTACTS_PER_PAGE)
+    start = page * CONTACTS_PER_PAGE
+    fields = [token, page, pages, query, error]
+    for index, (sim_id, name, preview, stamp, unread) in enumerate(entries[start:start + CONTACTS_PER_PAGE], start):
+        name = name[:40].encode("utf-8")[:80].decode("utf-8", "ignore")
+        preview = preview[:43].encode("utf-8")[:110].decode("utf-8", "ignore")
+        row_id = row_ids[sim_id] if row_ids is not None else index
+        fields.extend(("r" + str(row_id), str(sim_id), name, preview, stamp[:16], int(unread)))
+    return encode_hud(HUD_PHONE_PREFIX, "messenger_list" if inbox else "messenger_grid", *fields)

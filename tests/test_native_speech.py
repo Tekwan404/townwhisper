@@ -74,3 +74,6 @@ class NativeSpeechTests(unittest.TestCase):
         self.assertEqual(resolve_choice(token, 1, ids, "c" + "1" * 32 + "xdatexr6"), (None, "session"))
         self.assertEqual(resolve_page(token, 0, ids, token + "xnext"), 1)
         self.assertIsNone(resolve_page(token, 1, ids, token + "xnext"))
+        self.assertEqual(resolve_choice(token, 0, ids, token + "xmessagexr0", {ids[6][0]}), (None, "row"))
+        self.assertEqual(resolve_choice(token, 0, ids, token + "xmessagexr6", {ids[6][0]}),
+                         ((ids[6][0], "message"), None))

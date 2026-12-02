@@ -111,42 +111,63 @@ async def read_entries(conn, branch, actor, recipient, query, offset):
             for operation, prompt, reply, memory, source, channel, autonomous, status, subject in await cursor.fetchall()]
 
 
-async def read_phone_thread(conn, branch, actor, recipient):
+async def read_phone_thread(conn, branch, actor, recipient, details=False):
     cursor = await conn.execute(
         f"""WITH conversation AS (
                 SELECT operation_id, created_at AS sent_at, request->>'actor_sim_id' AS actor,
                        request->>'sim_id' AS recipient, request->>'prompt' AS prompt,
-                       response->>'reply' AS reply, request->>'autonomous' = 'true' AS autonomous
+                       response->>'reply' AS reply, request->>'autonomous' = 'true' AS autonomous,
+                       response->>'source' AS source, response->'invitation'->>'summary' AS card,
+                       request->>'kind' AS card_kind
                 FROM phase0_turn WHERE request->>'channel' = 'phone' AND (({PAIR_SCOPE}) OR ({PAIR_SCOPE}))
             ), messages AS (
-                SELECT operation_id, sent_at, actor AS sender, prompt AS body, 0 AS position
+                SELECT operation_id, sent_at, actor AS sender, prompt AS body, 0 AS position, source, NULL::text AS card, NULL::text AS card_kind
                 FROM conversation WHERE autonomous IS DISTINCT FROM true
                 UNION ALL
-                SELECT operation_id, sent_at, recipient, reply, 1 FROM conversation
+                SELECT operation_id, sent_at, recipient, reply, 1, source, card, card_kind FROM conversation
                 UNION ALL
-                SELECT operation_id, delivered_at, sim_id, message, 1
+                SELECT operation_id, delivered_at, sim_id, message, 1, NULL::text, NULL::text, NULL::text
                 FROM townwhisper_promise WHERE branch_id = %s AND actor_sim_id = %s AND sim_id = %s
                     AND delivered_at IS NOT NULL AND message IS NOT NULL
             )
-            SELECT sender, body FROM messages ORDER BY sent_at DESC, operation_id DESC, position DESC LIMIT 12""",
+            SELECT sender, body, sent_at, source, card, card_kind FROM messages ORDER BY sent_at DESC, operation_id DESC, position DESC LIMIT 12""",
         (str(branch), actor, recipient, str(branch), recipient, actor, branch, actor, recipient),
     )
-    return [{"outgoing": sender == actor, "body": body} for sender, body in reversed(await cursor.fetchall())]
+    messages = []
+    for sender, body, sent_at, source, card, card_kind in reversed(await cursor.fetchall()):
+        outgoing = sender == actor
+        if details and card and body and "\n" + card in body:
+            body = body.split("\n" + card, 1)[0]
+        message = {"outgoing": outgoing, "body": body}
+        if details:
+            if card:
+                title = "Свидание" if card_kind == "date" else "В гости"
+                card = title + " · " + card.removeprefix("Договорились: ")
+            message.update(sent_at=sent_at.isoformat(), card=card,
+                           status=("read" if source == "model" else "delivered") if outgoing else None)
+        messages.append(message)
+    return messages
 
-async def read_phone_inbox(conn, branch, actor):
+async def read_phone_inbox(conn, branch, actor, details=False):
     cursor = await conn.execute("""
         WITH latest AS (
-            SELECT DISTINCT ON (contact) request->>'sim_id' AS contact, created_at, operation_id
+            SELECT DISTINCT ON (contact) request->>'sim_id' AS contact, created_at, operation_id, response->>'reply' AS preview
             FROM phase0_turn WHERE request->>'channel' = 'phone'
                 AND request->>'branch_id' = %s AND request->>'actor_sim_id' = %s
             ORDER BY contact, created_at DESC, operation_id DESC
         )
-        SELECT contact, seen.operation_id IS DISTINCT FROM latest.operation_id
+        SELECT contact, seen.operation_id IS DISTINCT FROM latest.operation_id, created_at, preview
         FROM latest LEFT JOIN townwhisper_phone_seen seen
           ON seen.branch_id = %s AND seen.actor_sim_id = %s AND seen.sim_id = latest.contact
         ORDER BY created_at DESC, latest.operation_id DESC LIMIT 100
     """, (str(branch), actor, branch, actor))
-    return [{"sim_id": contact, "unread": unread} for contact, unread in await cursor.fetchall()]
+    threads = []
+    for contact, unread, sent_at, preview in await cursor.fetchall():
+        row = {"sim_id": contact, "unread": unread}
+        if details:
+            row.update(sent_at=sent_at.isoformat(), preview=" ".join((preview or "").split())[:100])
+        threads.append(row)
+    return threads
 
 
 async def mark_phone_thread_seen(conn, branch, actor, recipient):

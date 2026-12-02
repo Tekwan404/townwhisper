@@ -1,4 +1,4 @@
-from time import monotonic
+from datetime import datetime
 from uuid import uuid4
 
 import services
@@ -10,23 +10,32 @@ from townwhisper_diagnostics import log
 from townwhisper_contacts import read_contacts
 from townwhisper_contact_selection import resolve_choice, resolve_page
 from townwhisper_native_speech import send_widget_frame
-from townwhisper_speech_wire import HUD_PHONE_PREFIX, encode_contacts
+from townwhisper_speech_wire import CONTACTS_PER_PAGE, HUD_PHONE_PREFIX, encode_hud, encode_messenger_directory
 
 
 _phone = None
-_inbox_verified = None
+_navigation = 0
 
 
-def stock_replacement_ready(actor):
-    return (_inbox_verified is not None and _inbox_verified[:2] == (services.current_zone(), actor.sim_id)
-            and monotonic() - _inbox_verified[2] < 600)
+def message_time(value, include_day=False):
+    if not value:
+        return ""
+    timestamp = datetime.fromisoformat(value).astimezone()
+    today = timestamp.date() == datetime.now().date()
+    if include_day:
+        return ("Сегодня" if today else timestamp.strftime("%d.%m")) + timestamp.strftime(" · %H:%M")
+    return timestamp.strftime("%H:%M" if today else "%d.%m")
 
 
 class ContactSession:
     def __init__(self, actor, zone, contacts, inbox=False):
         self.actor = actor
         self.zone = zone
+        self.directory = contacts
+        self.row_ids = {row[0]: index for index, row in enumerate(contacts)}
         self.contacts = contacts
+        self.query = ""
+        self.error = ""
         self.token = "c" + uuid4().hex
         self.page = 0
         self.inbox = inbox
@@ -37,7 +46,7 @@ class ContactSession:
                 and active is not None and active.sim_id == self.actor.sim_id)
 
     def show(self, page):
-        frame = encode_contacts(self.token, page, self.contacts, HUD_PHONE_PREFIX, self.inbox)
+        frame = encode_messenger_directory(self.token, page, self.contacts, self.inbox, self.query, self.error, self.row_ids)
         if send_widget_frame(self.actor, frame, self.is_current, HUD_PHONE_PREFIX):
             self.page = page
             return True
@@ -51,6 +60,22 @@ def phone_page(command: str = "", _connection=None):
         page = resolve_page(session.token, session.page, session.contacts, command)
         if page is not None:
             session.show(page)
+
+
+@sims4.commands.Command("townwhisper.phone_search", command_type=sims4.commands.CommandType.Live)
+def phone_search(command: str = "", _connection=None):
+    session = _phone
+    token, _, encoded = command.partition("x")
+    if session is None or token != session.token or not session.is_current() or len(encoded) > 160:
+        return
+    try:
+        session.query = bytes.fromhex(encoded).decode("utf-16-be").strip()
+    except ValueError:
+        return
+    query = session.query.casefold()
+    session.contacts = [row for row in session.directory if query in row[1].casefold()]
+    log("INBOX_SEARCH", "Список отфильтрован", "matches=" + str(len(session.contacts)))
+    session.show(0)
 
 
 @sims4.commands.Command("townwhisper.phone_select", command_type=sims4.commands.CommandType.Live)
@@ -69,9 +94,11 @@ def phone_select(command: str = "", _connection=None):
         show_native_notice(actor, actor, "Townwhisper · Телефон", message)
 
     if session is None or not session.is_current():
-        reject("inactive", "Список контактов устарел. Откройте «Общение» снова [TEL-01].")
+        reject("inactive", "Список контактов устарел. Откройте «Сообщения» снова [TEL-01].")
         return
-    choice, reason = resolve_choice(session.token, session.page, session.contacts, command)
+    start = session.page * CONTACTS_PER_PAGE
+    shown_ids = {row[0] for row in session.contacts[start:start + CONTACTS_PER_PAGE]}
+    choice, reason = resolve_choice(session.token, session.page, session.directory, command, shown_ids)
     if reason is not None:
         messages = {
             "malformed": "Игра не прочитала команду контакта [TEL-02].",
@@ -109,7 +136,7 @@ def open_contacts(actor):
         household_members=household,
     )
     _phone = ContactSession(actor, zone, [
-        (sim.sim_id, sim_name(sim), friendship, romance) for sim, friendship, romance in contacts
+        (sim.sim_id, sim_name(sim), "", "", False) for sim, _, _ in contacts
     ])
     if _phone.show(0):
         return True
@@ -121,6 +148,7 @@ def open_contacts(actor):
 
 @sims4.commands.Command("townwhisper.phone_home", command_type=sims4.commands.CommandType.Live)
 def phone_home(page: str = "", _connection=None):
+    global _navigation
     from townwhisper_settings import show_options
 
     if page.startswith("erase-"):
@@ -128,54 +156,68 @@ def phone_home(page: str = "", _connection=None):
         confirm_erase(page[6:])
         return
     actor = services.active_sim_info()
-    if actor is None or page not in ("contacts", "settings", "inbox"):
+    if actor is None or page not in ("contacts", "settings", "inbox", "badge", "home"):
+        return
+    if page == "badge":
+        open_inbox(actor, badge_only=True)
+        return
+    _navigation += 1
+    if page == "home":
         return
     log("PHONE_OPEN", "Открыт раздел телефона", page)
     {"contacts": open_contacts, "settings": show_options, "inbox": open_inbox}[page](actor)
 
-def open_inbox(actor):
+def open_inbox(actor, badge_only=False):
     from phase0_dialogue import read_local_token, show_native_notice, valid_token
     from townwhisper_branch import current_branch
     from townwhisper_forms import service_request
     from townwhisper_settings import current
 
     zone, branch, token = services.current_zone(), current_branch(services), read_local_token()
+    revision = _navigation
+
+    def valid():
+        return current(actor, zone) and current_branch(services) == branch and (badge_only or revision == _navigation)
 
     def notify(text):
         show_native_notice(actor, actor, "Сообщения Townwhisper", text)
 
-    if branch is None or not valid_token(token):
-        log("INBOX_ERROR", "Нет сохранения или локального ключа")
-        notify("Откройте сохранение с настроенным сервером [SMS-02].")
-        return
-
-    def render(result):
-        global _phone, _inbox_verified
-        if result is None:
-            _inbox_verified = None
-            log("INBOX_ERROR", "Список диалогов недоступен")
-            notify("Нет связи с сервисом переписки [NET-01].")
+    def render(result, error="Переписка недоступна [NET-01]"):
+        global _phone
+        if result is not None:
+            rows = result["threads"]
+            count = sum(row["unread"] for row in rows)
+            frame = encode_hud(HUD_PHONE_PREFIX, "messenger_badge", count)
+            send_widget_frame(actor, frame, valid, HUD_PHONE_PREFIX)
+        if badge_only:
             return
-        manager = services.sim_info_manager()
         contacts = []
-        for row in result["threads"]:
-            sim_id = int(row["sim_id"])
-            recipient = manager.get(sim_id)
-            if recipient is not None:
-                contacts.append((sim_id, sim_name(recipient), int(row["unread"]), 0))
-            else:
-                log("CONTACT_REJECT", "Сим из переписки отсутствует", "missing_sim sim_id=" + str(sim_id))
+        if result is not None:
+            manager = services.sim_info_manager()
+            for row in rows:
+                sim_id = int(row["sim_id"])
+                recipient = manager.get(sim_id)
+                if recipient is not None:
+                    contacts.append((sim_id, sim_name(recipient), row["preview"], message_time(row["sent_at"]),
+                                     row["unread"]))
+                else:
+                    log("CONTACT_REJECT", "Сим из переписки отсутствует", "missing_sim sim_id=" + str(sim_id))
         _phone = ContactSession(actor, zone, contacts, inbox=True)
-        if _phone.show(0):
-            _inbox_verified = (zone, actor.sim_id, monotonic()) if result.get("can_replace_stock") else None
-        else:
-            _inbox_verified = None
-            log("INBOX_ERROR", "Интерфейс телефона недоступен")
+        if result is None:
+            _phone.error = error
+            log("INBOX_ERROR", _phone.error)
+        if not _phone.show(0):
             notify("Экран сообщений не загрузился [UI-01].")
 
-    notify("Загружаем сообщения.")
-    service_request(actor, "/v1/phone/inbox", {"branch_id": branch, "actor_sim_id": str(actor.sim_id)},
-                    token, lambda: current(actor, zone) and current_branch(services) == branch, render)
+    if branch is None or not valid_token(token):
+        if not badge_only:
+            render(None, "Откройте сохранение с настроенным сервером [SMS-02].")
+        return
+    if not badge_only:
+        notify("Загружаем сообщения.")
+    service_request(actor, "/v1/phone/inbox", {"branch_id": branch, "actor_sim_id": str(actor.sim_id), "messenger": True},
+                    token, valid, render)
+
 
 @sims4.commands.Command("townwhisper.phone_toggle", command_type=sims4.commands.CommandType.Live)
 def phone_toggle(_connection=None):

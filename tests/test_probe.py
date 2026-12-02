@@ -187,6 +187,23 @@ class ProbeTests(unittest.TestCase):
             {"sim_id": "73", "unread": False}, {"sim_id": "72", "unread": True},
         ])
 
+    def test_messenger_metadata_contains_preview_timestamp_and_appointment_card(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "51", "sim_id": "52"}
+        request = dict(scope, operation_id=self.payload()["operation_id"], game_minute=1950,
+                       kind="date", when="later", place="current_lot", delay_minutes=120,
+                       eligible=True, adults=True, busy=False, friendship=40, romance=40, mood="comfortable",
+                       channel="phone", message="Пойдём на свидание через два часа")
+        self.assertTrue(self.api("/v1/invitations", request)["accepted"])
+        inbox = self.api("/v1/phone/inbox", {k: v for k, v in dict(scope, messenger=True).items() if k != "sim_id"})
+        self.assertEqual(inbox["threads"][0]["sim_id"], "52")
+        self.assertTrue(inbox["threads"][0]["unread"])
+        self.assertIn("Договорились", inbox["threads"][0]["preview"])
+        self.assertIn("T", inbox["threads"][0]["sent_at"])
+        messages = self.api("/v1/phone/thread", dict(scope, messenger=True))["messages"]
+        self.assertEqual(messages[0]["status"], "delivered")
+        self.assertEqual(messages[1]["card"], "Свидание · сегодня, 10:30 · на текущем участке")
+        self.assertNotIn("10:30", messages[1]["body"])
+
     def test_due_date_stays_in_phone_until_player_claims_it(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "81", "sim_id": "82"}
         actor = {key: value for key, value in scope.items() if key != "sim_id"}
