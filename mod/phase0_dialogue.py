@@ -20,7 +20,7 @@ from townwhisper_branch import current_branch, local_data_path
 from townwhisper_in_person import nearby_speakers, start_conversation, try_speech_action, within_talking_distance
 from townwhisper_native_speech import show_anchored_speech, show_game_composer
 from townwhisper_settings import get_setting
-from townwhisper_outcome import apply_outcome
+from townwhisper_outcome import apply_outcome, are_adults
 
 
 _pending = None
@@ -273,13 +273,16 @@ def show_turn(sim_info, context, turn, style="normal"):
                 _trace("outcome-api-unavailable")
     moods = {"joy": "Радость", "sadness": "Грусть", "anger": "Злость", "flirt": "Флирт",
              "embarrassment": "Смущение", "fear": "Страх", "boredom": "Скука", "surprise": "Удивление"}
-    label = {"whisper": "Шёпот", "shout": "Крик", "thought": "Мысль"}.get(style) or moods.get(turn.get("emotion"))
+    emotion = turn.get("emotion")
+    if emotion == "flirt" and not are_adults(sim_info, recipient):
+        emotion = "neutral"
+    label = {"whisper": "Шёпот", "shout": "Крик", "thought": "Мысль"}.get(style) or moods.get(emotion)
 
     def fallback():
         show_native_notice(sim_info, recipient, title + (" · " + label if label else ""), turn["reply"])
 
     if not get_setting("bubbles") or not show_anchored_speech(
-        sim_info, target, title, turn["reply"], turn.get("emotion"), can_present, style, fallback,
+        sim_info, target, title, turn["reply"], emotion, can_present, style, fallback,
     ):
         fallback()
 

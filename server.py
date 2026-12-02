@@ -17,7 +17,9 @@ from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries
 from townwhisper_local_reply import local_reply
 from townwhisper_phone_api import install_phone
 from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, claim_due, record_receipt, store_promise
-from townwhisper_provider import ProviderConfig, ProviderError, request_reply, validate_plan
+from townwhisper_provider import (
+    InvalidProviderReply, ProviderBudgetExhausted, ProviderConfig, ProviderError, request_reply, validate_plan,
+)
 from townwhisper_story import StoryNotes, StoryUpdate, load_story, save_story
 
 
@@ -303,44 +305,54 @@ async def load_previous_turns(conn: psycopg.AsyncConnection, request: TurnReques
     return turns
 
 
+def fixture_reply(request, previous_turns, memories):
+    relationship = request.game_context.relationship if request.game_context else None
+    friendship = relationship.friendship if relationship and relationship.friendship is not None else 0
+    descriptor = request.game_context.mood or "" if request.game_context else ""
+    emotion = {"happy": "joy", "sad": "sadness", "angry": "anger", "tense": "fear",
+               "flirty": "flirt", "bored": "boredom", "embarrassed": "embarrassment"}.get(
+                   descriptor.casefold(), "neutral")
+    phrase = request.prompt.casefold()
+    memory = request.prompt[:360] if any(word in phrase for word in ("обещаю", "договорились", "i promise")) else None
+    action = "hug" if any(word in phrase for word in ("обним", "hug")) else (
+        "high_five" if any(word in phrase for word in ("дай пять", "high five")) else "none")
+    if request.channel == "phone":
+        action = "none"
+    reply = request.prompt[:400] if request.autonomous else local_reply(request.prompt, friendship, previous_turns)
+    if request.scene_id and request.game_context and not memories and not request.autonomous:
+        if emotion == "anger":
+            reply = "Сейчас я на взводе. Давай поговорим прямо." if any("а" <= c <= "я" for c in phrase) else "I'm on edge. Let's speak plainly."
+        elif emotion == "sadness":
+            reply = "Мне сейчас непросто. Но я слушаю." if any("а" <= c <= "я" for c in phrase) else "I'm having a rough time, but I'm listening."
+    if memories and request.prompt.lower().startswith(("помнишь", "remember")):
+        reply = ("Помню: " if request.prompt.lower().startswith("помнишь") else "I remember: ") + (
+            memories[0].get("memory") or memories[0]["player_message"]
+        )[:360]
+    plan = None
+    if request.plans_allowed and memory:
+        if any(word in phrase for word in ("напиш", "text you", "message you", "приду", "visit")):
+            kind = "visit" if "приду" in phrase or "visit" in phrase else "phone_message"
+            plan = PromisePlan(kind=kind, with_role="player", in_minutes=10, subject=memory[:160])
+    if plan:
+        russian = any("а" <= char <= "я" for char in phrase)
+        if plan.kind == "visit":
+            reply = "Договорились. Загляну через десять минут." if russian else "I'll stop by in ten minutes."
+        else:
+            reply = "Договорились. Напишу через десять минут." if russian else "I'll text you in ten minutes."
+    return TurnResponse(
+        operation_id=request.operation_id,
+        source="fixture",
+        reply=reply, emotion=emotion, action=action, memory=memory, importance=2 if memory else 0,
+        friendship_delta=1 if action != "none" else 0, romance_delta=0, plan=plan,
+    )
+
+
 async def generate(
     request: TurnRequest, previous_turns: list[dict[str, str]], memories: list[dict[str, str]] | None = None,
     story: dict[str, str] | None = None,
 ) -> TurnResponse:
     if not PROVIDER:
-        relationship = request.game_context.relationship if request.game_context else None
-        friendship = relationship.friendship if relationship and relationship.friendship is not None else 0
-        descriptor = request.game_context.mood or "" if request.game_context else ""
-        emotion = {"happy": "joy", "sad": "sadness", "angry": "anger", "tense": "fear",
-                   "flirty": "flirt", "bored": "boredom", "embarrassed": "embarrassment"}.get(
-                       descriptor.casefold(), "neutral")
-        phrase = request.prompt.casefold()
-        memory = request.prompt[:360] if any(word in phrase for word in ("обещаю", "договорились", "i promise")) else None
-        action = "hug" if any(word in phrase for word in ("обним", "hug")) else (
-            "high_five" if any(word in phrase for word in ("дай пять", "high five")) else "none")
-        if request.channel == "phone":
-            action = "none"
-        reply = request.prompt[:400] if request.autonomous else local_reply(request.prompt, friendship, previous_turns)
-        if request.scene_id and request.game_context and not memories and not request.autonomous:
-            if emotion == "anger":
-                reply = "Сейчас я на взводе. Давай поговорим прямо." if any("а" <= c <= "я" for c in phrase) else "I'm on edge. Let's speak plainly."
-            elif emotion == "sadness":
-                reply = "Мне сейчас непросто. Но я слушаю." if any("а" <= c <= "я" for c in phrase) else "I'm having a rough time, but I'm listening."
-        if memories and request.prompt.lower().startswith(("помнишь", "remember")):
-            reply = ("Помню: " if request.prompt.lower().startswith("помнишь") else "I remember: ") + (
-                memories[0].get("memory") or memories[0]["player_message"]
-            )[:360]
-        plan = None
-        if request.plans_allowed and memory:
-            if any(word in phrase for word in ("напиш", "text you", "message you", "приду", "visit")):
-                kind = "visit" if "приду" in phrase or "visit" in phrase else "phone_message"
-                plan = PromisePlan(kind=kind, with_role="player", in_minutes=10, subject=memory[:160])
-        return TurnResponse(
-            operation_id=request.operation_id,
-            source="fixture",
-            reply=reply, emotion=emotion, action=action, memory=memory, importance=2 if memory else 0,
-            friendship_delta=1 if action != "none" else 0, romance_delta=0, plan=plan,
-        )
+        return fixture_reply(request, previous_turns, memories)
 
     context = request.game_context
     model_input = {
@@ -357,6 +369,9 @@ async def generate(
     try:
         turn = await request_reply(PROVIDER, model_input)
         return model_turn(request, turn)
+    except (ProviderBudgetExhausted, InvalidProviderReply) as error:
+        logger.warning("Using dialogue fixture: %s", error)
+        return fixture_reply(request, previous_turns, memories)
     except ProviderError as error:
         logger.warning("Dialogue provider failed: %s", error)
         raise HTTPException(status_code=502, detail="Dialogue provider failed") from None
@@ -497,6 +512,9 @@ async def generate_pending(pending):
     }
     try:
         replies = await request_reply(PROVIDER, model_input, count=len(pending))
+    except (ProviderBudgetExhausted, InvalidProviderReply) as error:
+        logger.warning("Using scene fixture: %s", error)
+        return [fixture_reply(turn, previous, memories) for turn, _, previous, memories, _ in pending]
     except ProviderError as error:
         logger.warning("Scene provider failed: %s", error)
         raise HTTPException(status_code=502, detail="Dialogue provider failed") from None

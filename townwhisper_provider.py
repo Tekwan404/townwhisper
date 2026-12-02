@@ -1,6 +1,7 @@
 import asyncio
 import json
 import math
+import re
 import threading
 from dataclasses import dataclass, field
 from urllib.error import HTTPError, URLError
@@ -30,7 +31,7 @@ SYSTEM_PROMPT = (
     'as a topic seed and start the conversation instead of answering it. '
     'Only when plans_allowed is true and the recipient explicitly promises something, optionally include '
     'plan: {"kind":"phone_message" or "visit","with_role":"player","in_minutes":5 to 1440 integer,'
-    '"subject":"one short description of the agreement"}; otherwise omit plan.' 
+    '"subject":"one short description of the agreement"}; otherwise omit plan.'
 )
 
 
@@ -83,6 +84,14 @@ class ProviderError(Exception):
     pass
 
 
+class ProviderBudgetExhausted(ProviderError):
+    pass
+
+
+class InvalidProviderReply(ProviderError):
+    pass
+
+
 class CallBudget:
     def __init__(self, limit):
         self.remaining = limit
@@ -91,7 +100,7 @@ class CallBudget:
     def spend(self):
         with self.lock:
             if self.remaining == 0:
-                raise ProviderError("Provider call limit reached")
+                raise ProviderBudgetExhausted("Provider call limit reached")
             self.remaining -= 1
 
 
@@ -114,12 +123,8 @@ def decode_object(content):
     decoder = json.JSONDecoder()
     body = None
     offset = 0
-    while (start := text.find("{", offset)) >= 0:
-        try:
-            candidate, offset = decoder.raw_decode(text, start)
-        except json.JSONDecodeError:
-            offset = start + 1
-            continue
+    while match := re.search(r'\{\s*["}]', text[offset:]):
+        candidate, offset = decoder.raw_decode(text, offset + match.start())
         if body is not None:
             raise ValueError("Ambiguous completion objects")
         body = candidate
@@ -233,8 +238,10 @@ def _request_reply(config, model_input, count=None):
     except HTTPError as error:
         error.close()
         raise ProviderError(f"Provider returned HTTP {error.code}") from None
-    except (URLError, OSError, ValueError, KeyError, TypeError, IndexError, RecursionError):
-        raise ProviderError("Provider returned no validated dialogue") from None
+    except (ValueError, KeyError, TypeError, IndexError, RecursionError):
+        raise InvalidProviderReply("Provider returned no validated dialogue") from None
+    except (URLError, OSError):
+        raise ProviderError("Provider transport failed") from None
 
 
 def chat_compatible(config, body):

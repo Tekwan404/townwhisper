@@ -35,6 +35,10 @@ def small_delta(turn, field):
     return value if type(value) is int and -2 <= value <= 2 else 0
 
 
+def are_adults(*participants):
+    return all(getattr(getattr(sim, "age", None), "name", "") in ADULT_AGES for sim in participants)
+
+
 def apply_outcome(actor, recipient, turn, weighted=False, branch=None):
     import services
     from relationships.relationship_track import RelationshipTrack
@@ -44,7 +48,7 @@ def apply_outcome(actor, recipient, turn, weighted=False, branch=None):
         return
     friendship = small_delta(turn, "friendship_delta")
     romance = small_delta(turn, "romance_delta")
-    adults = all(getattr(getattr(sim, "age", None), "name", "") in ADULT_AGES for sim in (actor, recipient))
+    adults = are_adults(actor, recipient)
     emotion = turn.get("emotion")
     if not isinstance(emotion, str):
         emotion = None

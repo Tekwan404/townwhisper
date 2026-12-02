@@ -120,7 +120,7 @@ async def read_phone_thread(conn, branch, actor, recipient):
                 UNION ALL
                 SELECT operation_id, delivered_at, sim_id, message, 1
                 FROM townwhisper_promise WHERE branch_id = %s AND actor_sim_id = %s AND sim_id = %s
-                    AND status = 'fulfilled' AND delivered_at IS NOT NULL AND message IS NOT NULL
+                    AND delivered_at IS NOT NULL AND message IS NOT NULL
             )
             SELECT sender, body FROM messages ORDER BY sent_at DESC, operation_id DESC, position DESC LIMIT 12""",
         (str(branch), actor, recipient, str(branch), recipient, actor, branch, actor, recipient),

@@ -103,3 +103,10 @@ class ProviderTests(unittest.TestCase):
         with patch("townwhisper_provider._chat", side_effect=[KeyError("choices"), '{"say":"Ладно."}']) as endpoint:
             self.assertEqual(asyncio.run(request_reply(config, {}))["say"], "Ладно.")
         self.assertEqual(endpoint.call_count, 2)
+
+    def test_structured_plan_rejects_unknown_roles_and_game_effects(self):
+        plan = {"kind": "visit", "with_role": "player", "in_minutes": 15, "subject": "Tea"}
+        serialized = lambda value: json.dumps({"say": "I'll see you soon.", "plan": value})
+        self.assertEqual(parse_turn(serialized(dict(plan, extra="ignored")))["plan"], plan)
+        for invalid in (dict(plan, kind="spawn"), dict(plan, with_role="123"), dict(plan, in_minutes=True)):
+            self.assertNotIn("plan", parse_turn(serialized(invalid)))

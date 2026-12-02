@@ -108,7 +108,9 @@ class ConversationDirector:
                 self.scope = None
                 return
             if minute is None:
-                raise RuntimeError("Game time unavailable")
+                self.alarm = None
+                _trace("director-clock-unavailable")
+                return
             scope = self.zone, actor.sim_id, current_branch(services)
             if scope != self.scope:
                 self.scope = scope

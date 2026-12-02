@@ -29,13 +29,18 @@ class PromiseReceipt(PromiseScope):
 
 async def store_promise(conn, request, response):
     plan = response.plan
+    russian = any("а" <= char <= "я" for char in request.prompt.casefold())
+    if plan.kind == "visit":
+        intro = "Извини, сегодня не получится зайти. Наш уговор: " if russian else "Sorry, I couldn't come by. We agreed on: "
+    else:
+        intro = "Помню наш уговор. Давай вернёмся к нему: " if russian else "I remember our agreement: "
     await conn.execute(
         """INSERT INTO townwhisper_promise
            (operation_id, branch_id, actor_sim_id, sim_id, kind, subject, due_minute, message)
            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
         (request.operation_id, request.branch_id, request.actor_sim_id, request.sim_id, plan.kind,
          plan.subject, request.game_minute + plan.in_minutes,
-         "Помню наш уговор. Давай вернёмся к нему: " + plan.subject if plan.kind == "phone_message" else None),
+         intro + plan.subject),
     )
 
 
@@ -67,10 +72,11 @@ async def record_receipt(conn, request):
         """UPDATE townwhisper_promise
            SET status = CASE WHEN kind = 'phone_message' AND %s = 'message_shown'
                              THEN 'fulfilled' ELSE 'unfulfilled' END,
-               delivered_at = CASE WHEN kind = 'phone_message' AND %s = 'message_shown' THEN clock_timestamp() END
+               delivered_at = CASE WHEN (kind = 'phone_message' AND %s = 'message_shown')
+                                      OR (kind = 'visit' AND %s = 'visit_unavailable') THEN clock_timestamp() END
            WHERE branch_id = %s AND actor_sim_id = %s AND operation_id = %s AND status = 'claimed'
            RETURNING status""",
-        (request.result, request.result, request.branch_id, request.actor_sim_id, request.operation_id),
+        (request.result, request.result, request.result, request.branch_id, request.actor_sim_id, request.operation_id),
     )
     row = await cursor.fetchone()
     return row[0] if row else None

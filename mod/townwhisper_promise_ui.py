@@ -20,6 +20,8 @@ def game_minute():
 
 
 def add_promise_context(turn):
+    if _alarm is None or services.current_zone() is not _zone:
+        return
     minute = game_minute()
     if minute is None:
         _trace("promise-clock-unavailable")
@@ -77,8 +79,8 @@ def poll_due(alarm):
                 show_native_notice(actor, recipient, sim_name(recipient) + " · Сообщение", promise["message"])
                 outcome = "message_shown"
             elif recipient is not None:
-                show_native_notice(actor, recipient, "Обещание · " + sim_name(recipient),
-                                   promise["subject"] + "\nВизит не состоялся.")
+                message = promise.get("message") or (promise["subject"] + "\nВизит не состоялся.")
+                show_native_notice(actor, recipient, sim_name(recipient) + " · Визит не состоялся", message)
                 outcome = "visit_unavailable"
                 _trace("promise-visit-fallback")
         except (AttributeError, TypeError, ValueError, RuntimeError):
