@@ -1,7 +1,6 @@
 import asyncio
 import json
 import math
-import re
 import threading
 from dataclasses import dataclass, field
 from urllib.error import HTTPError, URLError
@@ -103,20 +102,23 @@ def parse_completion(content):
 def decode_object(content):
     if not isinstance(content, str) or len(content) > 65536:
         raise ValueError("Completion content must contain JSON")
-    text = content.strip().lstrip("\ufeff")
-    fence = re.fullmatch(r"```(?:json)?\s+([\s\S]+?)\s*```", text, re.IGNORECASE)
-    if fence:
-        body = json.loads(fence.group(1))
-    else:
-        start = text.find("{")
-        # A JSON array is a different envelope. Explanatory text around one object is tolerated.
-        if start < 0 or text.startswith("["):
-            raise ValueError("Missing completion object")
-        body, end = json.JSONDecoder().raw_decode(text, start)
-        if re.search(r"[{}]", text[end:]):
+    text = content.lstrip("\ufeff \t\r\n")
+    if text.startswith("["):
+        raise ValueError("Expected a completion object")
+    decoder = json.JSONDecoder()
+    body = None
+    offset = 0
+    while (start := text.find("{", offset)) >= 0:
+        try:
+            candidate, offset = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            offset = start + 1
+            continue
+        if body is not None:
             raise ValueError("Ambiguous completion objects")
-    if not isinstance(body, dict):
-        raise ValueError("Invalid completion object")
+        body = candidate
+    if body is None:
+        raise ValueError("Missing completion object")
     return body
 
 
@@ -128,18 +130,22 @@ def validate_turn(body):
     if not isinstance(body, dict) or not isinstance(body.get("say"), str):
         raise ValueError("Invalid completion fields")
     say = body["say"].strip()
-    if not 1 <= len(say) <= 400:
+    if not 1 <= len(say) <= 400 or not safe_text(say):
         raise ValueError("Invalid reply length")
     emotion = body.get("emotion")
     action = body.get("action")
     importance = body.get("importance")
     memory = body.get("memory")
     memory = memory.strip()[:360] if isinstance(memory, str) else None
-    if type(importance) is not int or importance not in (1, 2, 3) or not memory:
+    if type(importance) is not int or importance not in (1, 2, 3) or not memory or not safe_text(memory):
         memory, importance = None, 0
     return {"say": say, "emotion": emotion if emotion in EMOTIONS else "neutral",
             "action": action if action in ACTIONS else "none", "memory": memory, "importance": importance,
             **{name: small_delta(body.get(name)) for name in ("friendship_delta", "romance_delta")}}
+
+
+def safe_text(value):
+    return "\x00" not in value and not any(0xD800 <= ord(char) <= 0xDFFF for char in value)
 
 
 def small_delta(value):
@@ -194,11 +200,10 @@ def _request_reply(config, model_input, count=None):
     if config.disable_thinking:
         body["thinking"] = {"type": "disabled"}
     try:
-        content = chat_compatible(config, body)
         parser = parse_turn if count is None else lambda value: parse_scene(value, count)
         try:
-            return parser(content)
-        except ValueError:
+            return parser(chat_compatible(config, body))
+        except (ValueError, KeyError, TypeError, IndexError, RecursionError):
             body["messages"] = [*body["messages"], {
                 "role": "user", "content": "The previous response was invalid. Generate it again as one valid JSON object matching the requested fields and speakers.",
             }]
@@ -206,7 +211,7 @@ def _request_reply(config, model_input, count=None):
     except HTTPError as error:
         error.close()
         raise ProviderError(f"Provider returned HTTP {error.code}") from None
-    except (URLError, OSError, ValueError, KeyError, TypeError, IndexError):
+    except (URLError, OSError, ValueError, KeyError, TypeError, IndexError, RecursionError):
         raise ProviderError("Provider returned no validated dialogue") from None
 
 

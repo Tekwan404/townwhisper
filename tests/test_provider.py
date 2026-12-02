@@ -92,3 +92,14 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(asyncio.run(request_reply(config, {}))["say"], "Хорошо.")
         self.assertIn("thinking", requests[0])
         self.assertNotIn("thinking", requests[1])
+
+    def test_ignores_non_json_braces_around_fenced_reply(self):
+        turn = parse_turn('Context {draft}\n```json\n{"say":"Ладно.","extra":{"x":1}}\n```\n{end}')
+        self.assertEqual(turn["say"], "Ладно.")
+        self.assertNotIn("extra", turn)
+
+    def test_invalid_transport_envelope_is_retried_once(self):
+        config = ProviderConfig("model", "http://127.0.0.1/v1", "test", 2)
+        with patch("townwhisper_provider._chat", side_effect=[KeyError("choices"), '{"say":"Ладно."}']) as endpoint:
+            self.assertEqual(asyncio.run(request_reply(config, {}))["say"], "Ладно.")
+        self.assertEqual(endpoint.call_count, 2)

@@ -7,3 +7,15 @@ __pycache__/
 *.swc
 *.gfx
 *.package
+
+# Local configuration and credentials
+.env.*
+!.env.example
+.envrc
+*.pem
+*.key
+*.p12
+*.pfx
+local-token.txt
+local-token-*.txt
+secrets/
