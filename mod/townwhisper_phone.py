@@ -16,12 +16,13 @@ _phone = None
 
 
 class ContactSession:
-    def __init__(self, actor, zone, contacts):
+    def __init__(self, actor, zone, contacts, inbox=False):
         self.actor = actor
         self.zone = zone
         self.contacts = contacts
         self.token = "c" + uuid4().hex
         self.page = 0
+        self.inbox = inbox
 
     def is_current(self):
         active = services.active_sim_info()
@@ -29,7 +30,7 @@ class ContactSession:
                 and active is not None and active.sim_id == self.actor.sim_id)
 
     def show(self, page):
-        frame = encode_contacts(self.token, page, self.contacts, HUD_PHONE_PREFIX)
+        frame = encode_contacts(self.token, page, self.contacts, HUD_PHONE_PREFIX, self.inbox)
         if send_widget_frame(self.actor, frame, self.is_current, HUD_PHONE_PREFIX):
             self.page = page
             return True
@@ -110,7 +111,47 @@ def phone_home(page: str = "", _connection=None):
         confirm_erase(page[6:])
         return
     actor = services.active_sim_info()
-    if actor is None or page not in ("contacts", "settings"):
+    if actor is None or page not in ("contacts", "settings", "inbox"):
         return
     log("PHONE_OPEN", "Открыт раздел телефона", page)
-    (open_contacts if page == "contacts" else show_options)(actor)
+    {"contacts": open_contacts, "settings": show_options, "inbox": open_inbox}[page](actor)
+
+def open_inbox(actor):
+    from phase0_dialogue import read_local_token, show_native_notice, valid_token
+    from townwhisper_branch import current_branch
+    from townwhisper_forms import service_request
+    from townwhisper_settings import current
+
+    zone, branch, token = services.current_zone(), current_branch(services), read_local_token()
+
+    def notify(text):
+        show_native_notice(actor, actor, "Сообщения Townwhisper", text)
+
+    if branch is None or not valid_token(token):
+        log("INBOX_ERROR", "Нет сохранения или локального ключа")
+        notify("Откройте сохранение с настроенным сервером [SMS-02].")
+        return
+
+    def render(result):
+        global _phone
+        if result is None:
+            log("INBOX_ERROR", "Список диалогов недоступен")
+            notify("Нет связи с сервисом переписки [NET-01].")
+            return
+        manager = services.sim_info_manager()
+        contacts = []
+        for row in result["threads"]:
+            sim_id = int(row["sim_id"])
+            recipient = manager.get(sim_id)
+            if recipient is not None:
+                contacts.append((sim_id, sim_name(recipient), int(row["unread"]), 0))
+            else:
+                log("CONTACT_REJECT", "Сим из переписки отсутствует", "missing_sim sim_id=" + str(sim_id))
+        _phone = ContactSession(actor, zone, contacts, inbox=True)
+        if not _phone.show(0):
+            log("INBOX_ERROR", "Интерфейс телефона недоступен")
+            notify("Экран сообщений не загрузился [UI-01].")
+
+    notify("Загружаем сообщения.")
+    service_request(actor, "/v1/phone/inbox", {"branch_id": branch, "actor_sim_id": str(actor.sim_id)},
+                    token, lambda: current(actor, zone) and current_branch(services) == branch, render)

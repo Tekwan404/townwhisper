@@ -18,7 +18,7 @@ def encode_frame(object_id, speaker, text, emotion):
     })
 
 
-def encode_contacts(session, page, contacts, prefix=PREFIX):
+def encode_contacts(session, page, contacts, prefix=PREFIX, inbox=False):
     pages = max(1, (len(contacts) + CONTACTS_PER_PAGE - 1) // CONTACTS_PER_PAGE)
     if not 0 <= page < pages:
         raise ValueError("Contact page is out of range")
@@ -28,7 +28,7 @@ def encode_contacts(session, page, contacts, prefix=PREFIX):
         fields = [session, str(page), str(pages)]
         for index, (_, name, friendship, romance) in enumerate(displayed, start):
             fields.extend(("r" + str(index), name[:35], str(round(friendship)), str(round(romance))))
-        return encode_hud(prefix, "contacts", *fields)
+        return encode_hud(prefix, "inbox" if inbox else "contacts", *fields)
     return encode_payload({
         "kind": "phone", "session": session, "page": page, "pages": pages,
         "contacts": [

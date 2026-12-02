@@ -239,11 +239,12 @@ package
 
         private function drawHome():void
         {
-            actionChip(20, 102, 91, "Общение", function():void { CommunicationManager.PostServerCommand("townwhisper.phone_home", "contacts"); });
+            actionChip(20, 102, 91, "Сообщения", function():void { CommunicationManager.PostServerCommand("townwhisper.phone_home", "inbox"); });
+            pill(20, 407, 80, 27, "Контакты", function():void { CommunicationManager.PostServerCommand("townwhisper.phone_home", "contacts"); });
             actionChip(117, 102, 102, "Настройки", function():void { CommunicationManager.PostServerCommand("townwhisper.phone_home", "settings"); });
             pill(225, 102, 40, 31, quiet ? "ТИХО" : "ЗВУК", toggleSilence);
             pill(269, 102, 39, 31, "ЦВЕТ", changeTheme);
-            pill(91, 407, 146, 27, "Состояние", function():void {
+            pill(106, 407, 143, 27, "Состояние", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.status");
             });
             var apps:Array = categories.slice();
@@ -277,9 +278,7 @@ package
             var entries:Array = (section ? section.items : tools).filter(function(entry:Object, index:int, all:Array):Boolean {
                 if (entry is InteractionCategory) return true;
                 var guid:String = String(entry.affordance_id).toLowerCase();
-                var id:Number = Number(guid);
-                return guid != CONTACTS_ID && guid != CONTACTS_HEX && guid != SETTINGS_ID && guid != SETTINGS_HEX &&
-                       [13790, 13791, 283136, 77765, 13784, 13795, 100855, 100859, 283140, 30769].indexOf(id) == -1;
+                return guid != CONTACTS_ID && guid != CONTACTS_HEX && guid != SETTINGS_ID && guid != SETTINGS_HEX;
             });
             drawPager(entries.length);
             for (var index:int = page * 6; index < Math.min(entries.length, page * 6 + 6); index++)
@@ -308,8 +307,8 @@ package
         private function drawPager(total:int):void
         {
             var pages:int = Math.max(1, Math.ceil(total / 6));
-            if (page > 0) pill(20, 407, 39, 27, "<", function():void { page--; draw(); });
-            if (page + 1 < pages) pill(269, 407, 39, 27, ">", function():void { page++; draw(); });
+            if (page > 0) pill(screens.length ? 20 : 253, 407, 24, 27, "<", function():void { page--; draw(); });
+            if (page + 1 < pages) pill(281, 407, 27, 27, ">", function():void { page++; draw(); });
             if (pages > 1 && screens.length)
             {
                 var count:String = (page + 1) + " / " + pages;

@@ -132,3 +132,30 @@ async def read_phone_thread(conn, branch, actor, recipient):
         (str(branch), actor, recipient, str(branch), recipient, actor, branch, actor, recipient),
     )
     return [{"outgoing": sender == actor, "body": body} for sender, body in reversed(await cursor.fetchall())]
+
+async def read_phone_inbox(conn, branch, actor):
+    cursor = await conn.execute("""
+        WITH latest AS (
+            SELECT DISTINCT ON (contact) request->>'sim_id' AS contact, created_at, operation_id
+            FROM phase0_turn WHERE request->>'channel' = 'phone'
+                AND request->>'branch_id' = %s AND request->>'actor_sim_id' = %s
+            ORDER BY contact, created_at DESC, operation_id DESC
+        )
+        SELECT contact, seen.operation_id IS DISTINCT FROM latest.operation_id
+        FROM latest LEFT JOIN townwhisper_phone_seen seen
+          ON seen.branch_id = %s AND seen.actor_sim_id = %s AND seen.sim_id = latest.contact
+        ORDER BY created_at DESC, latest.operation_id DESC LIMIT 100
+    """, (str(branch), actor, branch, actor))
+    return [{"sim_id": contact, "unread": unread} for contact, unread in await cursor.fetchall()]
+
+
+async def mark_phone_thread_seen(conn, branch, actor, recipient):
+    await conn.execute("""
+        INSERT INTO townwhisper_phone_seen (branch_id, actor_sim_id, sim_id, operation_id)
+        SELECT %s, %s, %s, operation_id FROM phase0_turn
+        WHERE request->>'branch_id' = %s AND request->>'actor_sim_id' = %s
+          AND request->>'sim_id' = %s AND request->>'channel' = 'phone'
+        ORDER BY created_at DESC, operation_id DESC LIMIT 1
+        ON CONFLICT (branch_id, actor_sim_id, sim_id)
+        DO UPDATE SET operation_id = EXCLUDED.operation_id
+    """, (branch, actor, recipient, str(branch), actor, recipient))

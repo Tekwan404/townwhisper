@@ -34,14 +34,14 @@ package
 
         private static function finish(fields:Array):void
         {
-            if (fields[0] != "contacts" || !/^c[0-9a-f]{32}$/.test(fields[1]) || fields.length < 4 ||
+            if ((fields[0] != "contacts" && fields[0] != "inbox") || !/^c[0-9a-f]{32}$/.test(fields[1]) || fields.length < 4 ||
                 fields.length > 28 || (fields.length - 4) % 4 != 0)
                 throw new Error("Invalid contacts");
             var contacts:Array = [];
             for (var i:int = 4; i < fields.length; i += 4)
                 contacts.push({id:fields[i], name:fields[i+1], friendship:fields[i+2], romance:fields[i+3]});
             clear();
-            phone = new PhoneContacts({session:fields[1], page:int(fields[2]), pages:int(fields[3]), contacts:contacts}, clear);
+            phone = new PhoneContacts({session:fields[1], page:int(fields[2]), pages:int(fields[3]), contacts:contacts, inbox:fields[0] == "inbox"}, clear);
             viewport.addEventListener(KeyboardEvent.KEY_DOWN, onKey);
             TownwhisperPhoneScreen.present(phone, function():void {
                 CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-phone-received");

@@ -244,7 +244,7 @@ package
             memory_panel:"Панель памяти", promises:"Исполнение обещаний", invitations:"Приглашения",
             phone_messages:"Переписка по телефону", phone_initiative:"Первое сообщение от сима",
             contextual_autonomy:"Контекстная автономия", autonomy_limit:"Запросов за час",
-            reply_language:"Язык ответов", ordinary_socials:"Реплики штатных действий"
+            reply_language:"Язык ответов", replace_stock_communication:"Заменить штатную связь", ordinary_socials:"Реплики штатных действий"
         };
 
         private static function confirmation(fields:Array):void

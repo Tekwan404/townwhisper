@@ -10,7 +10,7 @@ from townwhisper_native_speech import show_game_options
 
 
 DEFAULTS = {
-    "bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False,
+    "replace_stock_communication": False, "bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False,
     "story_notes": False, "memory_panel": False, "promises": False, "invitations": False, "contextual_autonomy": False,
     "ordinary_socials": False, "phone_messages": False, "phone_initiative": False, "autonomy_limit": 3, "reply_language": "auto",
 }

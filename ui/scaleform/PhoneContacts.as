@@ -15,9 +15,11 @@ package
         private static var selectedSession:String;
         private static var selectedAction:String = "message";
         private var actionBar:Sprite;
+        private var inbox:Boolean;
 
         public function PhoneContacts(data:Object, close:Function)
         {
+            inbox = data.inbox;
             TownwhisperTheme.panel(this, WIDTH, HEIGHT);
             if (selectedSession != data.session)
             {
@@ -27,15 +29,15 @@ package
 
             capsule(graphics, 148, 14, 64, 5, TownwhisperTheme.EDGE);
             SpeechLettering.draw(graphics, "TOWNWHISPER", 25, 38, 1.55, GOLD);
-            SpeechLettering.draw(graphics, "Контакты", 24, 63, 2.95, INK);
+            SpeechLettering.draw(graphics, inbox ? "Сообщения" : "Контакты", 24, 63, 2.95, INK);
             var exit:Sprite = button(307, 45, 28, 29, close);
             SpeechLettering.draw(detail(exit).graphics, "X", 10, 9, 1.55, INK);
 
             actionBar = new Sprite();
             addChild(actionBar);
-            drawActions();
+            if (!inbox) drawActions();
             if (!data.contacts.length)
-                SpeechLettering.draw(graphics, "Здесь появятся знакомые", 25, 166, 1.65, MUTED);
+                SpeechLettering.draw(graphics, inbox ? "Диалогов пока нет" : "Здесь появятся знакомые", 25, 166, 1.65, MUTED);
             for (var index:int = 0; index < data.contacts.length; index++)
                 addContact(data.contacts[index], 146 + index * 47, data.session);
 
@@ -66,7 +68,7 @@ package
         private function addContact(contact:Object, top:Number, session:String):void
         {
             var row:Sprite = button(23, top, 314, 42, function():void {
-                CommunicationManager.PostServerCommand("townwhisper.phone_select", session + "x" + selectedAction + "x" + contact.id);
+                CommunicationManager.PostServerCommand("townwhisper.phone_select", session + "x" + (inbox ? "message" : selectedAction) + "x" + contact.id);
             });
             var content:Sprite = detail(row);
             capsule(content.graphics, 9, 8, 30, 30, TownwhisperTheme.SURFACE);
@@ -74,7 +76,8 @@ package
             var name:String = contact.name;
             if (name.length > 29) name = name.substr(0, 26) + "...";
             SpeechLettering.draw(content.graphics, name, 48, 9, 1.4, INK);
-            var details:String = "Дружба " + contact.friendship + "   Романтика " + contact.romance;
+            var details:String = inbox ? (contact.friendship == "1" ? "● Новое сообщение" : "Переписка") :
+                "Дружба " + contact.friendship + "   Романтика " + contact.romance;
             SpeechLettering.draw(content.graphics, details, 48, 28, 1.12, MUTED);
             SpeechLettering.draw(content.graphics, ">", 294, 18, 1.5, GOLD);
         }

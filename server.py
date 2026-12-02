@@ -14,10 +14,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from townwhisper_invitations import InvitationRequest, store_invitation
-from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_phone_thread, read_profile, recall_events
+from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_phone_thread, read_phone_inbox, mark_phone_thread_seen, read_profile, recall_events
 from townwhisper_local_reply import local_reply
 from townwhisper_phone_api import install_phone
-from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, claim_due, record_receipt, store_promise
+from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, PromiseScope, claim_due, record_receipt, store_promise
 from townwhisper_provider import (
     InvalidProviderReply, ProviderBudgetExhausted, ProviderConfig, ProviderError, plan_invitation, request_reply, validate_plan,
 )
@@ -252,10 +252,24 @@ async def phone_thread(request: MemoryRequest, authorization: str = Header(defau
     require_local_token(authorization)
     try:
         async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
-            return PhoneThread(messages=await read_phone_thread(conn, request.branch_id,
-                                                                request.actor_sim_id, request.sim_id))
+            scope = (request.branch_id, request.actor_sim_id, request.sim_id)
+            await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            messages = await read_phone_thread(conn, *scope)
+            await mark_phone_thread_seen(conn, *scope)
+            return PhoneThread(messages=messages)
     except psycopg.Error as error:
         logger.warning("Phone thread failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
+        raise HTTPException(status_code=503, detail="Phone storage unavailable") from None
+
+
+@app.post("/v1/phone/inbox")
+async def phone_inbox(request: PromiseScope, authorization: str = Header(default="")):
+    require_local_token(authorization)
+    try:
+        async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
+            return {"threads": await read_phone_inbox(conn, request.branch_id, request.actor_sim_id)}
+    except psycopg.Error as error:
+        logger.warning("Phone inbox failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
         raise HTTPException(status_code=503, detail="Phone storage unavailable") from None
 
 

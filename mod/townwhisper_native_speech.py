@@ -66,6 +66,10 @@ def widget_status(state: str = "", _connection=None):
         finish_ack(state == _awaiting[1])
 
 
+def phone_ready():
+    return HUD_PHONE_PREFIX in _ready and HUD_DIALOGUE_PREFIX in _ready
+
+
 def show_anchored_speech(owner, target, speaker, text, emotion, is_current, style="normal", fallback=None):
     if target is None:
         return False
