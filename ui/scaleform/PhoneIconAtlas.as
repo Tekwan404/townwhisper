@@ -16,6 +16,14 @@ package
         [Embed(source="phone-icons/wallpaper.png")] private static const Dusk:Class;
         [Embed(source="phone-icons/sunrise.png")] private static const Sunrise:Class;
         [Embed(source="phone-icons/rain.png")] private static const Rain:Class;
+        [Embed(source="phone-icons/journal.png")] private static const Journal:Class;
+
+        public static function journalArt():Bitmap
+        {
+            var art:Bitmap = new Journal() as Bitmap;
+            art.smoothing = true;
+            return art;
+        }
 
         public static function wallpaper(theme:String):Bitmap
         {

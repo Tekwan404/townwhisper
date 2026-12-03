@@ -1,4 +1,5 @@
 """Read the latest exchanges on the phone."""
+import re
 import services
 import sims4.commands
 from uuid import uuid4
@@ -6,7 +7,7 @@ from uuid import uuid4
 from townwhisper_branch import current_branch
 from townwhisper_diagnostics import log
 from townwhisper_forms import service_request
-from townwhisper_native_speech import show_game_memory
+from townwhisper_native_speech import show_game_journal_detail, show_game_memory
 from townwhisper_settings import current, get_setting
 
 
@@ -61,6 +62,11 @@ class JournalSession:
         self.offset = 0
         self.has_more = False
         self.pending = False
+        self.rows = []
+
+    @property
+    def page(self):
+        return self.offset // PAGE_SIZE + 1
 
     def valid(self):
         return (_journal is self and current(self.actor, self.zone) and current_branch(services) == self.branch
@@ -73,6 +79,21 @@ class JournalSession:
         log("MEMORY_ERROR" if "[" in text else "MEMORY_OPEN", text, "sim_id=" + str(self.recipient.sim_id))
         show_native_notice(self.actor, self.recipient, "Дневник · " + self.name, text)
 
+    def unavailable(self):
+        self.notify("Дневник не загрузился [UI-01].")
+
+    def display(self):
+        if not show_game_memory(self.actor, self.key, self.name, self.mode, self.page,
+                                self.has_more, self.profile_key, self.rows, self.valid, self.unavailable):
+            self.unavailable()
+
+    def detail(self, mode, page, index):
+        if self.pending or mode != self.mode or page != str(self.page) or index >= len(self.rows):
+            return
+        if not show_game_journal_detail(self.actor, self.key, self.name, self.rows[index],
+                                        self.valid, self.unavailable):
+            self.unavailable()
+
     def request(self, mode, offset):
         if self.pending:
             return
@@ -81,9 +102,6 @@ class JournalSession:
                  "sim_id": str(self.recipient.sim_id), "offset": offset}
         if mode == "moments":
             scope["view"] = "moments"
-
-        def unavailable():
-            self.notify("Дневник не загрузился [UI-01].")
 
         def render(result):
             self.pending = False
@@ -94,10 +112,8 @@ class JournalSession:
                 return
             self.mode, self.offset = mode, offset
             self.has_more = result.get("has_more", False)
-            rows = [journal_entry(entry, self.actor.sim_id, self.name, mode) for entry in result["entries"]]
-            if not show_game_memory(self.actor, self.key, self.name, mode, offset // PAGE_SIZE + 1,
-                                    self.has_more, self.profile_key, rows, self.valid, unavailable):
-                unavailable()
+            self.rows = [journal_entry(entry, self.actor.sim_id, self.name, mode) for entry in result["entries"]]
+            self.display()
 
         service_request(self.actor, "/v1/memory/entries", scope, self.token, self.valid, render,
                         on_error=lambda _: render(None))
@@ -126,6 +142,12 @@ def journal_nav(command: str = "", _connection=None):
     elif action in ("memory", "history", "moments") and action != session.mode:
         offset = 0 if "moments" in (action, session.mode) else session.offset
         session.request(action, offset)
+    elif action == "list" and not session.pending:
+        session.display()
+    elif action.startswith("row-"):
+        row = re.fullmatch(r"row-(memory|history|moments)-([0-9]+)-([0-5])", action)
+        if row:
+            session.detail(row[1], row[2], int(row[3]))
 
 
 def open_memory_panel(actor, recipient, from_hub=False, profile_key=None, profile_current=None, mode="memory"):

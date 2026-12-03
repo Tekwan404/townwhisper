@@ -124,25 +124,19 @@ def open_profile(actor, recipient):
             collect_scene(snapshot, recipient, ())
         except (AttributeError, TypeError, ValueError, RuntimeError):
             pass
-        details = []
         age_name = {"BABY": "Младенец", "INFANT": "Малыш", "TODDLER": "Ребёнок ясельного возраста",
                     "CHILD": "Ребёнок", "TEEN": "Подросток", "YOUNGADULT": "Молодой взрослый",
                     "YOUNG_ADULT": "Молодой взрослый", "ADULT": "Взрослый", "ELDER": "Пожилой"}
-        age = age_name.get(snapshot.get("age"))
-        if age:
-            details.append(age)
+        age = age_name.get(snapshot.get("age"), "")
+        relationship = ""
         scores = snapshot.get("relationship", {})
         if "friendship" in scores and "romance" in scores:
             role = relationship_role(recipient, actor)
             scores_label = describe_relationship(scores["friendship"], scores["romance"])
-            details.append(" · ".join(filter(None, (role, scores_label))))
-        if snapshot.get("mood"):
-            details.append("Настроение: " + snapshot["mood"])
-        if snapshot.get("careers"):
-            details.append("Работа: " + ", ".join(snapshot["careers"][:2]))
-        if snapshot.get("personality_traits"):
-            details.append("Черты: " + ", ".join(snapshot["personality_traits"][:6]))
-        summary = "\n\n".join(details) or "У этого сима пока нет доступных сведений."
+            relationship = " · ".join(filter(None, (role, scores_label)))
+        facts = (age, relationship, snapshot.get("mood", ""),
+                 ", ".join(snapshot.get("careers", ())[:2]),
+                 ", ".join(snapshot.get("personality_traits", ())[:6]))
         household = recipient.household.sim_info_gen() if recipient.household is not None else ()
         contacts = read_contacts(recipient, services.sim_info_manager().get,
                                  RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK,
@@ -166,7 +160,7 @@ def open_profile(actor, recipient):
                 and services.sim_info_manager().get(recipient.sim_id) is recipient)
 
     def display():
-        if not show_game_profile(actor, key, str(recipient.sim_id), title, summary, relationships, valid, fallback):
+        if not show_game_profile(actor, key, str(recipient.sim_id), title, facts, relationships, valid, fallback):
             fallback()
 
     close_thread()

@@ -143,11 +143,12 @@ def compact_hud(value, limit):
     return safe.encode("utf-8")[:limit].decode("utf-8", "ignore")
 
 
-def show_game_profile(owner, key, sim_id, name, summary, relationships, is_current, fallback):
-    fields = [key, sim_id, compact_hud(name, 100), compact_hud(summary, 580)]
+def show_game_profile(owner, key, sim_id, name, facts, relationships, is_current, fallback):
+    fields = [key, sim_id, compact_hud(name, 100)]
+    fields.extend(compact_hud(value, limit) for value, limit in zip(facts, (72, 132, 90, 144, 156)))
     for sim_id, label, friendship, romance, role in relationships:
         fields.extend((sim_id, compact_hud(label, 75), round(friendship), round(romance), role))
-    frame = encode_hud(HUD_DIALOGUE_PREFIX, "profile_v4", *fields)
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "profile_v5", *fields)
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-profile-received", fallback)
 
 
@@ -163,6 +164,13 @@ def show_game_memory(owner, key, name, mode, page, has_more, profile_key, rows, 
         fields.extend((compact_hud(channel, 37), compact_hud(event, 71),
                        compact_hud(first, 99), compact_hud(second, 99)))
     frame = encode_hud(HUD_DIALOGUE_PREFIX, "journal", *fields)
+    return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-memory-received", fallback)
+
+
+def show_game_journal_detail(owner, key, name, row, is_current, fallback):
+    fields = [key, compact_hud(name, 96)]
+    fields.extend(compact_hud(value, limit) for value, limit in zip(row, (48, 140, 440, 620, 440)))
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "journal_detail", *fields)
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-memory-received", fallback)
 
 

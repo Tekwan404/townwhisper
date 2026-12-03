@@ -15,6 +15,7 @@ class JournalTests(unittest.TestCase):
         self.recipient = SimpleNamespace(sim_id=22)
         self.request = Mock()
         self.render = Mock(return_value=True)
+        self.detail = Mock(return_value=True)
         self.branch = Mock(return_value="branch")
         commands = SimpleNamespace(Command=lambda *args, **kwargs: lambda handler: handler,
                                    CommandType=SimpleNamespace(Live=1))
@@ -26,7 +27,8 @@ class JournalTests(unittest.TestCase):
             "townwhisper_branch": SimpleNamespace(current_branch=self.branch),
             "townwhisper_diagnostics": SimpleNamespace(log=Mock()),
             "townwhisper_forms": SimpleNamespace(service_request=self.request),
-            "townwhisper_native_speech": SimpleNamespace(show_game_memory=self.render),
+            "townwhisper_native_speech": SimpleNamespace(
+                show_game_memory=self.render, show_game_journal_detail=self.detail),
             "townwhisper_settings": SimpleNamespace(current=lambda *_: True, get_setting=Mock(return_value=True)),
         }
         self.enterContext(patch.dict(sys.modules, self.module_patches))
@@ -71,3 +73,28 @@ class JournalTests(unittest.TestCase):
         }]})
         rows = self.render.call_args.args[7]
         self.assertEqual(rows, [("Событие", "Визит состоялся", "Чай", "", "")])
+
+    def test_journal_detail_uses_the_rendered_page_and_returns_without_fetching(self):
+        session = self.journal.JournalSession(
+            self.actor, self.recipient, object(), "branch", "token", "history", None, None)
+        self.journal._journal = session
+        session.request("history", 0)
+        row = {"actor_sim_id": "11", "player_message": "Привет", "recipient_reply": "Как дела?"}
+        self.request.call_args.args[5]({"entries": [row], "has_more": True})
+        navigate = self.journal.journal_nav
+        navigate(session.key + "xrow-memory-1-0")
+        navigate(session.key + "xrow-history-1-1")
+        self.detail.assert_not_called()
+        navigate(session.key + "xrow-history-1-0")
+        self.assertEqual(self.detail.call_args.args[3][2:4], ("Вы: Привет", "Мира: Как дела?"))
+        navigate(session.key + "xlist")
+        self.assertEqual(self.render.call_count, 2)
+        self.assertEqual(self.request.call_count, 1)
+
+        navigate(session.key + "xolder")
+        navigate(session.key + "xrow-history-1-0")
+        self.request.call_args.args[5]({"entries": [row], "has_more": False})
+        navigate(session.key + "xrow-history-1-0")
+        self.branch.return_value = "other-branch"
+        navigate(session.key + "xrow-history-2-0")
+        self.assertEqual(self.detail.call_count, 1)
