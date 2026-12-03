@@ -13,10 +13,73 @@ from townwhisper_ids import (
     INITIATIVES_INTERACTION_ID, INTERACTION_ID, PHONE_INTERACTION_ID, PROFILE_INTERACTION_ID,
     UNDO_INTERACTION_ID, ERASE_INTERACTION_ID,
     HUG_INTERACTION_ID, HIGH_FIVE_INTERACTION_ID, VISIT_INTERACTION_ID, DATE_INTERACTION_ID,
-    MEMORY_INTERACTION_ID, GROUP_INTERACTION_ID, WHISPER_INTERACTION_ID,
+    MEMORY_INTERACTION_ID, GROUP_INTERACTION_ID, WHISPER_INTERACTION_ID, CONTACT_MENU_INTERACTION_ID,
 )
 from townwhisper_phone import open_contacts
 from townwhisper_profile import open_profile
+
+
+_CONTACT_ACTIONS = (
+    INTERACTION_ID, GROUP_INTERACTION_ID, WHISPER_INTERACTION_ID, PROFILE_INTERACTION_ID,
+    MEMORY_INTERACTION_ID, VISIT_INTERACTION_ID, DATE_INTERACTION_ID, HUG_INTERACTION_ID,
+    HIGH_FIVE_INTERACTION_ID, UNDO_INTERACTION_ID, ERASE_INTERACTION_ID,
+)
+
+
+class OpenContactMenu(ImmediateSuperInteraction):
+    def _run_interaction_gen(self, timeline):
+        from interactions.context import InteractionContext
+        from interactions.priority import Priority
+        from ui.ui_dialog_picker import BasePickerRow, UiItemPicker
+
+        from phase0_dialogue import localized, show_native_notice
+        from townwhisper_branch import current_branch
+
+        sim, target = self.sim, self.target
+        if not isinstance(target, Sim) or target is sim:
+            return False
+        actor, recipient = sim.sim_info, target.sim_info
+        zone = services.current_zone()
+        if zone is None or services.active_sim_info() is not actor:
+            return False
+        branch = current_branch(services)
+        manager = services.get_instance_manager(Types.INTERACTION)
+        actions = {}
+        for tuning_id in _CONTACT_ACTIONS:
+            action = manager.get(tuning_id)
+            if action is not None:
+                actions[tuning_id] = action
+        if not actions:
+            show_native_notice(actor, recipient, "Townwhisper", "Действия Townwhisper не загрузились [MENU-01].")
+            return False
+
+        picker = UiItemPicker.TunableFactory().default(actor, title=localized("Townwhisper"))
+        context = InteractionContext(sim, InteractionContext.SOURCE_PIE_MENU, Priority.High)
+        for row_id, (tuning_id, action) in enumerate(actions.items(), start=1):
+            picker.add_row(BasePickerRow(row_id, name=action.get_name(target, context), tag=tuning_id))
+
+        def select(response):
+            nonlocal selected
+            if selected:
+                return
+            selected = True
+            if not response.accepted or services.active_sim_info() is not actor or services.current_zone() is not zone:
+                return
+            if current_branch(services) != branch or recipient.get_sim_instance() is not target:
+                show_native_notice(actor, actor, "Townwhisper", "Сим или ветка сохранения изменились [MENU-02].")
+                return
+            tags = response.get_result_tags()
+            action = actions.get(tags[0]) if len(tags) == 1 else None
+            if action is None or not sim.push_super_affordance(action, target, context):
+                show_native_notice(actor, recipient, "Townwhisper", "Игра не приняла выбранное действие [MENU-03].")
+                return
+            log("PIE_CONTACT_SELECT", "Выбрано действие Townwhisper", str(action.guid64))
+
+        selected = False
+        picker.add_listener(select)
+        picker.show_dialog()
+        log("PIE_CONTACT_OPEN", "Открыт выбор действия Townwhisper")
+        return True
 
 
 class TalkToSim(ImmediateSuperInteraction):
@@ -143,11 +206,9 @@ def register_sim_affordance(original):
         total = 0
         result = original(sim, *args, **kwargs)
         manager = services.get_instance_manager(Types.INTERACTION)
+        contact_menu = manager.get(CONTACT_MENU_INTERACTION_ID)
         for field, tuning_ids in (
-            ("_super_affordances", (INTERACTION_ID, PROFILE_INTERACTION_ID,
-                                   UNDO_INTERACTION_ID, ERASE_INTERACTION_ID, HUG_INTERACTION_ID,
-                                   HIGH_FIVE_INTERACTION_ID, VISIT_INTERACTION_ID, DATE_INTERACTION_ID,
-                                   MEMORY_INTERACTION_ID, GROUP_INTERACTION_ID, WHISPER_INTERACTION_ID)),
+            ("_super_affordances", (CONTACT_MENU_INTERACTION_ID,) if contact_menu is not None else _CONTACT_ACTIONS),
             ("_phone_affordances", (PHONE_INTERACTION_ID, INITIATIVES_INTERACTION_ID)),
         ):
             affordances = getattr(sim, field)

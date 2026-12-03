@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class PieMenuTests(unittest.TestCase):
     def test_builds_localized_interaction_tuning(self):
         from tools.build_menu_package import (
-            build, INTERACTION_ID, PHONE_INTERACTION_ID, STRING_TABLE_ID, TOWNWHISPER_CATEGORY,
+            build, CONTACT_MENU_INTERACTION_ID, INTERACTION_ID, PHONE_INTERACTION_ID, STRING_TABLE_ID, TOWNWHISPER_CATEGORY,
         )
         from mod.townwhisper_ids import INITIATIVES_INTERACTION_ID, PROFILE_INTERACTION_ID
 
@@ -27,9 +27,14 @@ class PieMenuTests(unittest.TestCase):
         phone_key = (0xE882D22F, 0, PHONE_INTERACTION_ID)
         profile_key = (0xE882D22F, 0, PROFILE_INTERACTION_ID)
         initiative_key = (0xE882D22F, 0, INITIATIVES_INTERACTION_ID)
-        keys = {tuning_key, phone_key, profile_key, initiative_key, english_key, russian_key}
+        menu_key = (0xE882D22F, 0, CONTACT_MENU_INTERACTION_ID)
+        keys = {tuning_key, phone_key, profile_key, initiative_key, english_key, russian_key, menu_key}
         resources = read_resources(io.BytesIO(build()), keys)
         self.assertEqual(resources.keys(), keys)
+        menu = ElementTree.fromstring(resources[menu_key])
+        self.assertEqual(menu.attrib["c"], "OpenContactMenu")
+        self.assertIsNone(menu.find("./T[@n='category']"))
+        self.assertEqual(menu.findtext("./T[@n='allow_autonomous']"), "False")
         tuning = ElementTree.fromstring(resources[tuning_key])
         self.assertEqual(tuning.attrib["m"], "townwhisper_menu")
         self.assertEqual(tuning.attrib["c"], "TalkToSim")
@@ -53,7 +58,7 @@ class PieMenuTests(unittest.TestCase):
         ):
             data = resources[key]
             self.assertEqual(data[:7], b"STBL\x05\x00\x00")
-            self.assertEqual(struct.unpack_from("<Q", data, 7)[0], 13)
+            self.assertEqual(struct.unpack_from("<Q", data, 7)[0], 14)
             offset = 21
             for entry_id, expected in ((text_id, label), (phone_id, phone_label)):
                 stored_id, flags, length = struct.unpack_from("<IBH", data, offset)
@@ -62,7 +67,7 @@ class PieMenuTests(unittest.TestCase):
                 self.assertEqual(data[offset:offset + length].decode("utf-8"), expected)
                 offset += length
 
-    def test_adds_one_affordance_and_passes_clicked_sim_to_dialog(self):
+    def test_registers_root_with_legacy_fallback_and_validates_selected_action(self):
         class FakeSim:
             _super_affordances = ("vanilla",)
             _phone_affordances = (SimpleNamespace(guid64=13790), SimpleNamespace(guid64=13791), "vanilla_phone")
@@ -80,13 +85,14 @@ class PieMenuTests(unittest.TestCase):
         open_chat = Mock(return_value=True)
         open_contacts = Mock(return_value=True)
         modules = {
-            "services": SimpleNamespace(get_instance_manager=Mock(return_value=manager)),
+            "services": SimpleNamespace(get_instance_manager=Mock(return_value=manager),
+                                        active_sim_info=Mock(return_value=actor.sim_info), current_zone=Mock(return_value=object())),
             "interactions.base.immediate_interaction": SimpleNamespace(ImmediateSuperInteraction=object),
             "sims.sim": SimpleNamespace(Sim=FakeSim),
             "sims4.resources": SimpleNamespace(Types=SimpleNamespace(INTERACTION=456)),
             "phase0_dialogue": SimpleNamespace(open_pie_chat=open_chat),
             "townwhisper_ids": SimpleNamespace(
-                INTERACTION_ID=123, PHONE_INTERACTION_ID=124, PROFILE_INTERACTION_ID=125,
+                INTERACTION_ID=123, PHONE_INTERACTION_ID=124, PROFILE_INTERACTION_ID=125, CONTACT_MENU_INTERACTION_ID=139,
                 INITIATIVES_INTERACTION_ID=126, SPEECH_TEST_INTERACTION_ID=127,
                 UNDO_INTERACTION_ID=128, ERASE_INTERACTION_ID=129, ADVANCED_INTERACTION_ID=130,
                 HUG_INTERACTION_ID=131, HIGH_FIVE_INTERACTION_ID=132, VISIT_INTERACTION_ID=133,
@@ -119,3 +125,42 @@ class PieMenuTests(unittest.TestCase):
             phone.sim = actor
             self.assertTrue(phone._run_interaction_gen(None))
             open_contacts.assert_called_once_with(actor.sim_info)
+
+            picker = Mock()
+            root = object()
+            action = SimpleNamespace(guid64=123, get_name=Mock(return_value="Сказать"))
+            manager.get.side_effect = {123: action, 124: "phone", 139: root}.get
+            actor.push_super_affordance = Mock(return_value=True)
+            clicked.get_sim_instance = Mock(return_value=clicked)
+            clicked.sim_info.get_sim_instance = clicked.get_sim_instance
+            row_context = Mock()
+            row_context.SOURCE_PIE_MENU = object()
+            modules["phase0_dialogue"].localized = lambda value: lambda: value
+            modules["phase0_dialogue"].show_native_notice = Mock()
+            game_modules = {
+                "interactions.context": SimpleNamespace(InteractionContext=row_context),
+                "interactions.priority": SimpleNamespace(Priority=SimpleNamespace(High=1)),
+                "townwhisper_branch": SimpleNamespace(current_branch=Mock(return_value="branch")),
+                "ui.ui_dialog_picker": SimpleNamespace(BasePickerRow=Mock(), UiItemPicker=SimpleNamespace(
+                    TunableFactory=lambda **_: SimpleNamespace(default=Mock(return_value=picker)))),
+            }
+            with patch.dict(sys.modules, game_modules):
+                fresh = FakeSim()
+                fresh.on_add()
+                self.assertEqual(fresh._super_affordances, ("vanilla", root))
+                menu = module.OpenContactMenu()
+                menu.sim, menu.target = actor, clicked
+                self.assertTrue(menu._run_interaction_gen(None))
+                game_modules["ui.ui_dialog_picker"].BasePickerRow.assert_called_once_with(1, name="Сказать", tag=123)
+                selected = picker.add_listener.call_args.args[0]
+                selected(SimpleNamespace(accepted=True, get_result_tags=lambda: [123]))
+                selected(SimpleNamespace(accepted=True, get_result_tags=lambda: [123]))
+                actor.push_super_affordance.assert_called_once_with(action, clicked, row_context.return_value)
+
+                picker.reset_mock()
+                actor.push_super_affordance.reset_mock()
+                self.assertTrue(menu._run_interaction_gen(None))
+                selected = picker.add_listener.call_args.args[0]
+                game_modules["townwhisper_branch"].current_branch.return_value = "other-branch"
+                selected(SimpleNamespace(accepted=True, get_result_tags=lambda: [123]))
+                actor.push_super_affordance.assert_not_called()

@@ -6,6 +6,7 @@ from mod.townwhisper_ids import (
     INITIATIVES_INTERACTION_ID, INTERACTION_ID, PHONE_INTERACTION_ID, PROFILE_INTERACTION_ID,
     UNDO_INTERACTION_ID, ERASE_INTERACTION_ID, MOODLETS, HUG_INTERACTION_ID, HIGH_FIVE_INTERACTION_ID,
     VISIT_INTERACTION_ID, DATE_INTERACTION_ID, MEMORY_INTERACTION_ID, GROUP_INTERACTION_ID, WHISPER_INTERACTION_ID,
+    CONTACT_MENU_INTERACTION_ID,
 )
 from tools.build_widget_package import pack
 
@@ -36,6 +37,7 @@ MENU_ITEMS = (
     (MEMORY_INTERACTION_ID, "ReadSimMemory", 0xD91F36B5, TOWNWHISPER_CATEGORY, "Memory · Townwhisper", "Память · Townwhisper"),
     (GROUP_INTERACTION_ID, "TalkToGroup", 0xD91F36B7, TOWNWHISPER_CATEGORY, "Say to group · Townwhisper", "Сказать группе · Townwhisper"),
     (WHISPER_INTERACTION_ID, "WhisperToSim", 0xD91F36B8, TOWNWHISPER_CATEGORY, "Whisper · Townwhisper", "Шепнуть · Townwhisper"),
+    (CONTACT_MENU_INTERACTION_ID, "OpenContactMenu", 0xD91F36B9, None, "Townwhisper…", "Townwhisper…"),
 )
 
 
@@ -57,11 +59,11 @@ def interaction_tuning(tuning_id, class_name, label_id, category):
     </V>
   </L>
 """
+    category_tag = f'  <T n="category">{category}</T>\n' if category is not None else ""
     return f"""<?xml version="1.0" encoding="utf-8"?>
 <I c="{class_name}" i="interaction" m="townwhisper_menu" n="Townwhisper:{class_name}" s="{tuning_id}">
   <V n="_saveable" t="disabled" />
-  <T n="category">{category}</T>
-  <T n="display_name">0x{label_id:08X}</T>
+{category_tag}  <T n="display_name">0x{label_id:08X}</T>
   <T n="allow_autonomous">False</T>
   <E n="target_type">{target_type}</E>
 {identity_test}</I>
