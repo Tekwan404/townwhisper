@@ -65,7 +65,7 @@ class InvitationEngineTests(unittest.TestCase):
         manager = self.services.get_zone_situation_manager.return_value
         manager.create_situation.return_value = 19
         complete = Mock()
-        self.assertTrue(self.game.observe_home_visit(self.actor, self.recipient, lambda: True, complete))
+        self.game.observe_home_visit(self.actor, self.recipient, lambda: True, complete)
         manager.create_situation.assert_called_once_with(
             manager.DEFAULT_VISIT_SITUATION, guest_list=self.guests, user_facing=False)
         self.construct_guest.assert_called_once_with(2, manager.DEFAULT_VISIT_SITUATION.default_job.return_value, 1)
@@ -75,3 +75,60 @@ class InvitationEngineTests(unittest.TestCase):
         self.recipient.get_sim_instance.return_value = SimpleNamespace(is_on_active_lot=lambda: True)
         watch("alarm")
         complete.assert_called_once_with("arrived")
+
+    def test_guest_already_on_lot_needs_no_new_situation(self):
+        self.recipient.get_sim_instance.return_value = SimpleNamespace(is_on_active_lot=lambda: True)
+        complete = Mock()
+        self.game.observe_home_visit(self.actor, self.recipient, lambda: True, complete)
+        complete.assert_called_once_with("arrived")
+        self.services.get_zone_situation_manager.assert_not_called()
+
+    def test_guest_busy_has_a_specific_outcome_without_a_situation(self):
+        self.recipient.career_tracker.currently_at_work = True
+        complete = Mock()
+        self.game.observe_home_visit(self.actor, self.recipient, lambda: True, complete)
+        complete.assert_called_once_with("visit_unavailable", "guest_busy")
+        self.services.get_zone_situation_manager.assert_not_called()
+
+    def test_alarm_failure_cancels_the_situation_before_reporting_rejection(self):
+        manager = self.services.get_zone_situation_manager.return_value
+        manager.create_situation.return_value = 19
+        self.alarms.add_alarm_real_time.side_effect = RuntimeError("alarm unavailable")
+        complete = Mock()
+        self.game.observe_home_visit(self.actor, self.recipient, lambda: True, complete)
+        manager.destroy_situation_by_id.assert_called_once_with(19)
+        complete.assert_called_once_with("visit_unavailable", "game_rejected")
+
+    def test_visit_receipt_survives_sim_selection_change_and_retries_only_the_receipt(self):
+        source = Path(__file__).resolve().parents[1] / "mod" / "townwhisper_promise_ui.py"
+        spec = importlib.util.spec_from_file_location("promise_fixture", source)
+        scheduler = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(scheduler)
+        scheduler.game_minute = lambda: 240
+        scheduler.current_branch = lambda services: "branch"
+        scheduler._alarm, scheduler._zone = object(), self.services.current_zone()
+        self.services.active_sim_info = Mock(return_value=self.actor)
+        self.services.sim_info_manager = lambda: {2: self.recipient}
+        request = self.modules["townwhisper_forms"].service_request
+        observe, refresh = Mock(), Mock()
+        modules = {
+            "phase0_dialogue": SimpleNamespace(read_local_token=lambda: "local", valid_token=lambda token: True,
+                                              show_native_notice=Mock(), sim_name=lambda sim: str(sim.sim_id)),
+            "townwhisper_invitation_ui": SimpleNamespace(observe_home_visit=observe),
+            "townwhisper_thread": SimpleNamespace(refresh_delivery=refresh),
+        }
+        with patch.dict(sys.modules, modules):
+            scheduler.poll_due(scheduler._alarm)
+            claim = request.call_args.args
+            claim[5]({"promise": {"operation_id": "operation-a", "kind": "visit", "place": "home", "sim_id": "2"}})
+            self.services.active_sim_info.return_value = object()
+            self.assertTrue(observe.call_args.args[2]())
+            observe.call_args.args[3]("arrived")
+            receipt = request.call_args.args
+            self.assertEqual(receipt[1], "/v1/promises/receipt")
+            receipt[5](None)
+            self.assertEqual(request.call_args.args[2], receipt[2])
+            request.call_args.args[5]({"status": "fulfilled"})
+        self.assertIsNone(scheduler._pending)
+        observe.assert_called_once()
+        refresh.assert_not_called()

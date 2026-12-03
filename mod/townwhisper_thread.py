@@ -106,13 +106,15 @@ class PhoneSession:
     def visible(self):
         return _thread is self and self.current()
 
-    def refresh(self):
+    def refresh(self, mark_seen=True):
         self.revision += 1
         revision = self.revision
         if self.from_hub:
             show_hub_status(self.actor, "messages", "loading", self.visible)
         from townwhisper_promise_ui import game_minute
         scope = dict(self.scope, messenger=True, game_minute=game_minute() if get_setting("invitations") else None)
+        if not mark_seen:
+            scope["mark_seen"] = False
         service_request(self.actor, "/v1/phone/thread", scope, self.token,
                         lambda: revision == self.revision and self.visible(), self.render)
 
@@ -301,6 +303,15 @@ class PhoneSession:
         service_request(self.actor, None, turn, self.token, valid, finished,
                         timeout=CHAT_TIMEOUT_SECONDS, transport=exchange, on_error=lambda error: finished(None, error))
         return True
+
+
+def refresh_delivery(actor, branch, recipient_id):
+    from townwhisper_phone import open_inbox
+    open_inbox(actor, badge_only=True)
+    if _thread and _thread.request_key == (branch, actor.sim_id, recipient_id) and _thread.visible():
+        _thread.refresh(mark_seen=False)
+        return True
+    return False
 
 
 def make_session(actor, recipient, from_hub=False, invitation_kind=None):

@@ -17,7 +17,7 @@ from townwhisper_settings import current, get_setting
 
 
 def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *, message=None, channel=None, on_result=None, on_error=None):
-    from phase0_dialogue import read_local_token, show_native_notice, sim_name, valid_token
+    from phase0_dialogue import CHAT_TIMEOUT_SECONDS, read_local_token, show_native_notice, sim_name, valid_token
     from townwhisper_promise_ui import ensure_scheduler, game_minute, request_due_now
 
     title = sim_name(recipient) + " · Townwhisper"
@@ -115,7 +115,7 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
                 request_due_now()
 
         def post():
-            service_request(actor, "/v1/invitations", payload, token, valid, finished, timeout=24)
+            service_request(actor, "/v1/invitations", payload, token, valid, finished, timeout=CHAT_TIMEOUT_SECONDS)
 
         if on_error is None:
             notify("Приглашение принято. Ждём ответа.")
@@ -133,31 +133,52 @@ def observe_home_visit(actor, recipient, still_current, complete):
     )
 
     zone = services.current_zone()
-    if (actor.household.home_zone_id != zone.id or actor.household is recipient.household
-            or recipient.career_tracker.currently_at_work):
-        return False
-    manager = services.get_zone_situation_manager()
-    visit = manager.DEFAULT_VISIT_SITUATION
-    if visit is None:
-        return False
-
+    if actor.household.home_zone_id != zone.id:
+        complete("visit_unavailable", "host_away")
+        return
+    if actor.household is recipient.household:
+        complete("visit_unavailable", "same_household")
+        return
+    if recipient.is_dead:
+        complete("visit_unavailable", "guest_unavailable")
+        return
     def arrived():
         sim = recipient.get_sim_instance()
         return sim is not None and sim.is_on_active_lot()
 
+    if arrived():
+        complete("arrived")
+        return
+    if recipient.career_tracker.currently_at_work:
+        complete("visit_unavailable", "guest_busy")
+        return
+
+    manager = services.get_zone_situation_manager()
+    visit = manager.DEFAULT_VISIT_SITUATION
+    if visit is None:
+        complete("visit_unavailable", "game_rejected")
+        return
     guests = SituationGuestList(invite_only=True)
     guests.add_guest_info(SituationGuestInfo.construct_from_purpose(
         recipient.sim_id, visit.default_job(), SituationInvitationPurpose.INVITED))
     situation_id = manager.create_situation(visit, guest_list=guests, user_facing=False)
     if not situation_id:
-        return False
+        complete("visit_unavailable", "game_rejected")
+        return
+    log("INV_VISIT_QUEUED", "Игра приняла визит в очередь", "sim_id={} situation={}".format(recipient.sim_id, situation_id))
     deadline = time.monotonic() + 60
+
+    def cancel_visit():
+        try:
+            manager.destroy_situation_by_id(situation_id)
+        except (AttributeError, TypeError, RuntimeError):
+            _trace("invitation-situation-cleanup-unavailable")
 
     def watch(alarm):
         if not still_current():
             alarms.cancel_alarm(alarm)
             if services.current_zone() is zone:
-                manager.destroy_situation_by_id(situation_id)
+                cancel_visit()
             return
         try:
             on_lot = arrived()
@@ -166,16 +187,20 @@ def observe_home_visit(actor, recipient, still_current, complete):
             on_lot = False
         if on_lot or time.monotonic() >= deadline:
             alarms.cancel_alarm(alarm)
-            if not on_lot:
-                manager.destroy_situation_by_id(situation_id)
-            complete("arrived" if on_lot else "visit_unavailable")
+            if on_lot:
+                complete("arrived")
+            else:
+                cancel_visit()
+                complete("visit_unavailable", "arrival_timeout")
 
-    handle = alarms.add_alarm_real_time(actor, clock.interval_in_real_seconds(1), watch,
-                                        repeating=True, cross_zone=False)
+    try:
+        handle = alarms.add_alarm_real_time(actor, clock.interval_in_real_seconds(1), watch,
+                                            repeating=True, cross_zone=False)
+    except (AttributeError, TypeError, RuntimeError):
+        handle = None
     if handle is None:
-        manager.destroy_situation_by_id(situation_id)
-        return False
-    return True
+        cancel_visit()
+        complete("visit_unavailable", "game_rejected")
 
 
 BASE_GAME_RELATIONSHIP_DATE = 0x1CF9B  # RelPanel_AskOnDate, base game adult tuning
