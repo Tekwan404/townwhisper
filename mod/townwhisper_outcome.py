@@ -2,6 +2,7 @@ import json
 from uuid import UUID
 
 from townwhisper_branch import local_data_path
+from townwhisper_diagnostics import log
 from townwhisper_ids import MOODLETS
 
 
@@ -39,19 +40,37 @@ def are_adults(*participants):
     return all(getattr(getattr(sim, "age", None), "name", "") in ADULT_AGES for sim in participants)
 
 
-def apply_outcome(actor, recipient, turn, weighted=False, branch=None):
+def apply_outcome(actor, recipient, turn, weighted=False, branch=None, actions=False):
+    if actor is recipient:
+        return None
+    action = turn.get("action") if actions else None
+    if action not in ("hug", "high_five"):
+        action = None
+    friendship, romance = (small_delta(turn, field) for field in ("friendship_delta", "romance_delta"))
+    emotion = turn.get("emotion")
+    emotion = emotion if isinstance(emotion, str) else None
+    if not (action or friendship or romance or emotion in MOODLETS) or not claim_outcome(turn["operation_id"]):
+        return None
+
+    if action:
+        from townwhisper_in_person import try_speech_action
+
+        if not try_speech_action(action, recipient.get_sim_instance(), actor.get_sim_instance()):
+            return "rejected"
+
+    try:
+        apply_relationship_effects(actor, recipient, turn, friendship, romance, emotion, weighted, branch)
+    except (AttributeError, TypeError, ValueError, RuntimeError) as error:
+        log("OUTCOME_ERROR", "Не удалось применить последствия реплики", type(error).__name__)
+    return "queued" if action else None
+
+
+def apply_relationship_effects(actor, recipient, turn, friendship, romance, emotion, weighted, branch):
     import services
     from relationships.relationship_track import RelationshipTrack
     from sims4.resources import Types
 
-    if actor is recipient:
-        return
-    friendship = small_delta(turn, "friendship_delta")
-    romance = small_delta(turn, "romance_delta")
     adults = are_adults(actor, recipient)
-    emotion = turn.get("emotion")
-    if not isinstance(emotion, str):
-        emotion = None
     moodlet = MOODLETS.get(emotion) if emotion != "flirt" or adults else None
     tracker = recipient.relationship_tracker
     if not adults or (romance and tracker.get_relationship_score(actor.sim_id, track=RelationshipTrack.ROMANCE_TRACK) <= 0):
@@ -70,8 +89,6 @@ def apply_outcome(actor, recipient, turn, weighted=False, branch=None):
         if amounts is None:
             return
         friendship, romance = amounts
-    elif not claim_outcome(turn["operation_id"]):
-        return
     if friendship:
         tracker.add_relationship_score(actor.sim_id, friendship, track=RelationshipTrack.FRIENDSHIP_TRACK)
     if romance:

@@ -39,10 +39,12 @@ class OutcomeTests(unittest.TestCase):
                 RelationshipTrack=SimpleNamespace(FRIENDSHIP_TRACK="friendship", ROMANCE_TRACK="romance")
             ),
             "sims4.resources": SimpleNamespace(Types=SimpleNamespace(BUFF="buff")),
+            "townwhisper_in_person": SimpleNamespace(try_speech_action=Mock(return_value=False)),
+            "townwhisper_diagnostics": SimpleNamespace(log=Mock()),
         }
         adult = SimpleNamespace(name="ADULT")
-        actor = SimpleNamespace(sim_id=12, age=adult)
-        recipient = SimpleNamespace(sim_id=17, age=adult, relationship_tracker=track, Buffs=Mock())
+        actor = SimpleNamespace(sim_id=12, age=adult, get_sim_instance=Mock())
+        recipient = SimpleNamespace(sim_id=17, age=adult, relationship_tracker=track, Buffs=Mock(), get_sim_instance=Mock())
         turn = {"operation_id": str(uuid4()), "friendship_delta": 2, "romance_delta": 2, "emotion": "joy"}
         with tempfile.TemporaryDirectory() as temp:
             modules["townwhisper_branch"] = SimpleNamespace(local_data_path=lambda name: Path(temp) / name)
@@ -50,6 +52,13 @@ class OutcomeTests(unittest.TestCase):
                 spec.loader.exec_module(outcome)
                 outcome.apply_outcome(actor, recipient, turn)
                 outcome.apply_outcome(actor, recipient, turn)
+                rejected = dict(turn, operation_id=str(uuid4()), action="hug")
+                self.assertEqual(outcome.apply_outcome(actor, recipient, rejected, actions=True), "rejected")
+                self.assertIsNone(outcome.apply_outcome(actor, recipient, rejected, weighted=True, actions=True))
+                modules["townwhisper_in_person"].try_speech_action.assert_called_once()
+                accepted = dict(rejected, operation_id=str(uuid4()), friendship_delta=0, emotion="neutral")
+                modules["townwhisper_in_person"].try_speech_action.return_value = True
+                self.assertEqual(outcome.apply_outcome(actor, recipient, accepted, actions=True), "queued")
         track.add_relationship_score.assert_called_once_with(12, 2, track="friendship")
         recipient.Buffs.add_buff_from_op.assert_called_once_with(moodlet, buff_reason=None, buff_source=None)
 

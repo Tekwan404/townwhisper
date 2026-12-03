@@ -8,6 +8,21 @@ from townwhisper_native_speech import show_game_memory
 from townwhisper_settings import current, get_setting
 
 
+def outcome_labels(entry):
+    kind, status = entry.get("promise_kind"), entry.get("promise_status")
+    if kind == "visit" and status == "fulfilled":
+        yield "Визит состоялся"
+    elif kind == "phone_message" and status == "fulfilled":
+        yield "Сообщение доставлено"
+    elif status in ("pending", "claimed", "unfulfilled", "handed_off"):
+        yield {"pending": "Запланировано", "claimed": "В обработке", "unfulfilled": "Не выполнено",
+               "handed_off": "Передано игре"}[status]
+    action = {"hug": "Объятие", "high_five": "Дать пять"}.get(entry.get("action"))
+    action_outcome = {"queued": "в очереди", "rejected": "отклонено"}.get(entry.get("action_outcome"))
+    if action and action_outcome:
+        yield "{} · {}".format(action, action_outcome)
+
+
 def open_memory_panel(actor, recipient, from_hub=False):
     from phase0_dialogue import read_local_token, show_native_notice, sim_name, valid_token
 
@@ -38,9 +53,10 @@ def open_memory_panel(actor, recipient, from_hub=False):
             return
         lines = []
         for entry in result["entries"]:
-            lines.append("{}\n{}".format(entry["player_message"][:45], entry["recipient_reply"][:60]))
+            exchange = [*outcome_labels(entry), entry["player_message"][:45], entry["recipient_reply"][:60]]
             if entry.get("promise_subject"):
-                lines.append(entry["promise_subject"][:24])
+                exchange.append(entry["promise_subject"][:24])
+            lines.append("\n".join(exchange))
         if not show_game_memory(actor, title, "\n\n".join(lines) or "Записей пока нет.", valid, unavailable):
             unavailable()
 

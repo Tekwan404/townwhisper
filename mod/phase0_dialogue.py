@@ -18,7 +18,7 @@ from phase0_context import character_name, collect_context, collect_scene
 from phase0_wire import HTTP_TIMEOUT_SECONDS, MAX_PROMPT_LENGTH, exchange, exchange_scene, normalize_prompt
 from townwhisper_branch import current_branch, local_data_path
 from townwhisper_in_person import (
-    nearby_speakers, reserve_conversation_floor, start_conversation, try_speech_action, within_talking_distance,
+    nearby_speakers, reserve_conversation_floor, start_conversation, within_talking_distance,
 )
 from townwhisper_diagnostics import log
 from townwhisper_native_speech import show_anchored_speech, show_game_composer
@@ -372,7 +372,7 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
                     active.speaker_operations[listener_context[2].sim_id] = response["operation_id"]
                     if listener_context[2] is recipient:
                         continuation = active.answer(response["operation_id"])
-                show_turn(sim_info, listener_context, response, style, continuation)
+                show_turn(sim_info, listener_context, response, style, continuation, token=token)
 
     alarm = alarms.add_alarm_real_time(
         sim_info, clock.interval_in_real_seconds(1), check_reply, repeating=True, cross_zone=False
@@ -418,7 +418,34 @@ def start_autonomous_chat(actor, recipient, opening):
                      token, opening, None, autonomous=True)
 
 
-def show_turn(sim_info, context, turn, style="normal", continuation=""):
+def report_action_receipt(actor, context, token, turn, outcome):
+    from townwhisper_forms import service_request
+
+    actor_id, _, recipient, _, branch = context
+    detail = "{} operation={} sim_id={}".format(turn["action"], turn["operation_id"], recipient.sim_id)
+    if outcome == "rejected":
+        log("ACTION_REJECTED", "Игра отклонила действие из реплики [ACT-02]", detail)
+    else:
+        log("ACTION_QUEUED", "Игра приняла действие в очередь", detail)
+    if not branch or not token:
+        return
+
+    payload = dict(branch_id=branch, actor_sim_id=actor_id, sim_id=str(recipient.sim_id),
+                   operation_id=turn["operation_id"], action=turn["action"], outcome=outcome)
+
+    def valid():
+        return is_current_owner(context) and current_branch(services) == branch
+
+    def stored(result):
+        if result and result.get("outcome") == outcome:
+            log("ACTION_RECEIPT_OK", "Итог очереди сохранён в памяти пары", detail)
+        else:
+            log("ACTION_RECEIPT_ERROR", "Сервис не подтвердил запись итога [ACT-03]", detail)
+
+    service_request(actor, "/v1/dialogue/action-receipt", payload, token, valid, stored)
+
+
+def show_turn(sim_info, context, turn, style="normal", continuation="", token=None):
     _, _, recipient, _, branch_id = context
     title = sim_name(recipient)
     target = recipient.get_sim_instance()
@@ -426,6 +453,7 @@ def show_turn(sim_info, context, turn, style="normal", continuation=""):
         return is_current_context(context) and (not context[3] or within_talking_distance(actor, target))
 
     actor = sim_info.get_sim_instance()
+    outcome = None
     if context[3]:
         if actor is None or target is None or not within_talking_distance(actor, target):
             log("DIALOGUE_REPLY_NOTICE", "Собеседник отошёл, ответ передан уведомлением", str(recipient.sim_id))
@@ -433,14 +461,21 @@ def show_turn(sim_info, context, turn, style="normal", continuation=""):
             return
     if context[3] and style not in ("thought", "whisper"):
         actions, weighted = get_setting("actions"), get_setting("weighted_outcomes")
-        if actions:
-            try_speech_action(turn.get("action"), target, actor)
         if actions or weighted:
             try:
-                apply_outcome(sim_info, recipient, turn, weighted=weighted, branch=branch_id)
-            except (AttributeError, TypeError, ValueError, RuntimeError):
-                from townwhisper_native_speech import _trace
-                _trace("outcome-api-unavailable")
+                outcome = apply_outcome(sim_info, recipient, turn, weighted=weighted, branch=branch_id, actions=actions)
+            except (AttributeError, TypeError, ValueError, RuntimeError) as error:
+                log("OUTCOME_ERROR", "Не удалось обработать последствия реплики", type(error).__name__)
+    if outcome:
+        try:
+            report_action_receipt(sim_info, context, token, turn, outcome)
+        except (AttributeError, TypeError, ValueError, RuntimeError) as error:
+            log("ACTION_RECEIPT_ERROR", "Не удалось передать итог очереди [ACT-03]", type(error).__name__)
+    if outcome == "rejected":
+        try:
+            show_native_notice(sim_info, recipient, "Townwhisper", "Игра отклонила предложенное действие [ACT-02].")
+        except (AttributeError, TypeError, ValueError, RuntimeError) as error:
+            log("ACTION_NOTICE_ERROR", "Уведомление об отказе не показано", type(error).__name__)
     moods = {"joy": "Радость", "sadness": "Грусть", "anger": "Злость", "flirt": "Флирт",
              "embarrassment": "Смущение", "fear": "Страх", "boredom": "Скука", "surprise": "Удивление"}
     emotion = turn.get("emotion")
