@@ -842,12 +842,14 @@ package
             revealTimer.addEventListener(TimerEvent.TIMER, typeNext);
             revealTimer.start();
             var lifetime:Number = player ? Math.min(8000, Math.max(2600, 1800 + text.length * 35)) :
-                Math.min(26000, Math.max(9500, 5000 + text.length * 65));
+                Math.min(canReply ? 18000 : 26000, Math.max(9500, 5000 + text.length * 65));
             expires = new Timer(lifetime, 1);
             expires.addEventListener(TimerEvent.TIMER_COMPLETE, beginExit);
             expires.start();
             CommunicationManager.PostServerCommand("townwhisper.speech_status",
                 player ? "hud-player-speech-bound" : "hud-speech-bound");
+            if (canReply)
+                CommunicationManager.PostServerCommand("townwhisper.reply_ready", "r" + continuation);
         }
 
         private static function drawMood(face:Shape, emotion:String):void

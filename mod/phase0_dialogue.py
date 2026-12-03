@@ -39,6 +39,8 @@ CHAT_TIMEOUT_SECONDS = HTTP_TIMEOUT_SECONDS + 3
 class LiveConversation:
     WAIT_WINDOW = 52
     REPLY_WINDOW = 18
+    # The HUD may still be showing the player and two earlier group replies.
+    GROUP_PRESENT_WINDOW = 65
     DRAFT_WINDOW = 30
 
     def __init__(self, actor, context, token, style, group):
@@ -48,6 +50,7 @@ class LiveConversation:
         self.speaker_operations = {}
         self.operation_id = None
         self.button_key = None
+        self.button_ready = False
         self.alarm = None
         self.deadline = 0
 
@@ -75,11 +78,15 @@ class LiveConversation:
             _live_conversation = None
             log("CONVERSATION_RELEASE", "Симы свободны продолжить свои дела", "scene={} {}".format(self.scene_id, reason))
 
-    def answer(self, operation_id):
+    def answer(self, operation_id, wait_for_group=False):
         self.operation_id = operation_id
         self.button_key = uuid.uuid4().hex
-        self.reserve(self.REPLY_WINDOW)
+        self.button_ready = False
+        self.reserve(self.GROUP_PRESENT_WINDOW if wait_for_group else self.REPLY_WINDOW)
         return self.button_key
+
+    def matches_reply(self, key):
+        return bool(self.button_key and key == "r" + self.button_key)
 
 
 def current_conversation(context):
@@ -103,10 +110,23 @@ def start_live_window(conversation, style, group):
         log("CONVERSATION_WAIT", "Пара ждёт ответа", "scene=" + conversation.scene_id)
 
 
+@sims4.commands.Command("townwhisper.reply_ready", command_type=sims4.commands.CommandType.Live)
+def reply_bubble_ready(key: str = "", _connection=None):
+    conversation = _live_conversation
+    if conversation is None or not conversation.matches_reply(key) or conversation.button_ready:
+        return
+    context = conversation.context
+    if current_conversation(context) is not conversation or current_branch(services) != context[4]:
+        return
+    conversation.button_ready = True
+    conversation.reserve(conversation.REPLY_WINDOW)
+    log("CONVERSATION_REPLY_READY", "Интерфейс открыл кнопку продолжения", "scene=" + conversation.scene_id)
+
+
 @sims4.commands.Command("townwhisper.continue", command_type=sims4.commands.CommandType.Live)
 def continue_live_conversation(key: str = "", _connection=None):
     conversation = _live_conversation
-    if conversation is None or key != "r" + (conversation.button_key or ""):
+    if conversation is None or not conversation.matches_reply(key):
         actor = services.active_sim_info()
         if actor is not None:
             show_native_notice(actor, actor, "Townwhisper", "Окно ответа закрылось. Выберите сима для новой реплики [CHAT-04].")
@@ -118,11 +138,15 @@ def continue_live_conversation(key: str = "", _connection=None):
         conversation.close("stale_reply")
         show_native_notice(conversation.actor, context[2], "Townwhisper", "Собеседник уже отошёл [CHAT-04].")
         return
+    conversation.update(conversation.alarm)
+    if _live_conversation is not conversation:
+        show_native_notice(conversation.actor, context[2], "Townwhisper", "Беседа уступила игровому действию [CHAT-04].")
+        return
     if show_chat(conversation.actor, context[2], context[1], conversation.token, conversation.operation_id,
                  previous_branch=context[4], group=conversation.group, default_style=conversation.style):
         conversation.button_key = None
         conversation.reserve(conversation.DRAFT_WINDOW)
-        log("CONVERSATION_CONTINUE", "Открыта следующая реплика", str(context[2].sim_id))
+        log("CONVERSATION_CONTINUE", "Открыта следующая реплика", "scene=" + conversation.scene_id)
 
 def active_context():
     sim_info = services.active_sim_info()
@@ -365,14 +389,27 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
         replies = response if isinstance(response, list) else [response]
         log("DIALOGUE_OK", "Ответов получено: {}".format(len(replies)), route + " scene=" + scene_id)
         active = current_conversation(context)
-        for listener_context, response in zip(listeners_by_turn, replies):
+        continuation = ""
+        last_speaker = None
+        paired_replies = list(zip(listeners_by_turn, replies))
+        if active is not None and active.scene_id == scene_id:
+            primary_operation = None
+            speaker = sim_info.get_sim_instance()
+            for listener_context, reply in paired_replies:
+                listener = listener_context[2]
+                active.speaker_operations[listener.sim_id] = reply["operation_id"]
+                target = listener.get_sim_instance()
+                if speaker is not None and target is not None and within_talking_distance(speaker, target):
+                    last_speaker = listener
+                    if listener is recipient:
+                        primary_operation = reply["operation_id"]
+            if primary_operation:
+                group_bubbles = last_speaker is not recipient and get_setting("bubbles")
+                continuation = active.answer(primary_operation, wait_for_group=group_bubbles)
+        for listener_context, reply in paired_replies:
             if is_current_owner(listener_context):
-                continuation = ""
-                if active is not None and active.scene_id == scene_id:
-                    active.speaker_operations[listener_context[2].sim_id] = response["operation_id"]
-                    if listener_context[2] is recipient:
-                        continuation = active.answer(response["operation_id"])
-                show_turn(sim_info, listener_context, response, style, continuation, token=token)
+                button = continuation if listener_context[2] is last_speaker else ""
+                show_turn(sim_info, listener_context, reply, style, button, token=token)
 
     alarm = alarms.add_alarm_real_time(
         sim_info, clock.interval_in_real_seconds(1), check_reply, repeating=True, cross_zone=False
@@ -449,10 +486,14 @@ def show_turn(sim_info, context, turn, style="normal", continuation="", token=No
     _, _, recipient, _, branch_id = context
     title = sim_name(recipient)
     target = recipient.get_sim_instance()
-    def can_present():
-        return is_current_context(context) and (not context[3] or within_talking_distance(actor, target))
-
     actor = sim_info.get_sim_instance()
+
+    def can_present():
+        if not is_current_owner(context) or recipient.get_sim_instance() is not target:
+            return False
+        return not context[3] or (actor is not None and sim_info.get_sim_instance() is actor
+                                 and within_talking_distance(actor, target))
+
     outcome = None
     if context[3]:
         if actor is None or target is None or not within_talking_distance(actor, target):
@@ -620,27 +661,30 @@ def submit_prompt(actor, context, token, previous_operation_id, prompt, style, i
     except ValueError:
         show_native_notice(actor, context[2], "Townwhisper", "Введите от 1 до 500 символов.")
         return
+    recipient = context[2]
+    if not is_current_context(context) or current_branch(services) != context[4]:
+        if is_current_owner(context):
+            show_native_notice(actor, recipient, "Townwhisper", "Реплика относится к другой ветке или сим ушёл [CHAT-01].")
+        return
     log("DIALOGUE_ACCEPT", "Реплика принята", style)
     speaker = actor.get_sim_instance()
     if context[3] and speaker is not None and get_setting("bubbles"):
         if show_anchored_speech(actor, speaker, sim_name(actor), prompt, "neutral",
                                 lambda: is_current_owner(context), style, speaker_role="player"):
             log("PLAYER_SPEECH_QUEUED", "Облачко реплики игрока отправлено", str(actor.sim_id))
-    active_branch = current_branch(services)
-    previous_id = previous_operation_id if context[4] == active_branch else None
-    context = (*context[:4], active_branch)
-    recipient = context[2]
     kind, when = None, None
     if style in ("normal", "shout") or invitation_kind:
         from townwhisper_invitation_text import parse_invitation
         kind, when = parse_invitation(prompt, invitation_kind)
 
     def respond():
+        if current_branch(services) != context[4]:
+            return
         if kind:
             from townwhisper_invitation_ui import open_invitation
             open_invitation(actor, recipient, kind, when, message=prompt, channel="live")
         else:
-            send_chat(actor, context, token, prompt, previous_id, style, group=group)
+            send_chat(actor, context, token, prompt, previous_operation_id, style, group=group)
 
     if not context[3]:
         respond()
@@ -665,7 +709,7 @@ def submit_prompt(actor, context, token, previous_operation_id, prompt, style, i
         else:
             show_native_notice(actor, recipient, "Townwhisper", message)
 
-    feedback = "Реплика принята. Продолжаем разговор." if previous_id else "Реплика принята. Начинаем разговор."
+    feedback = "Реплика принята. Продолжаем разговор." if previous_operation_id else "Реплика принята. Начинаем разговор."
     show_native_notice(actor, recipient, "Townwhisper", feedback)
     _route_context = context
     try:
