@@ -34,7 +34,7 @@ class InPersonTests(unittest.TestCase):
         with patch.dict(sys.modules, modules):
             spec.loader.exec_module(self.module)
 
-    def start_route(self, known):
+    def start_route(self, known, already_talking=False):
         tracker = SimpleNamespace(has_bit=Mock(return_value=known))
         actor = SimpleNamespace(position=SimpleNamespace(x=0, y=0, z=0), queue=[self.enqueued],
                                 sim_info=SimpleNamespace(sim_id=7), running_interactions_with_target_gen=Mock(return_value=()),
@@ -43,13 +43,31 @@ class InPersonTests(unittest.TestCase):
                                     sim_info=SimpleNamespace(sim_id=8))
         arrived = Mock()
         actor_info = SimpleNamespace(sim_id=7, relationship_tracker=tracker, get_sim_instance=lambda: actor)
+        if already_talking:
+            recipient.position.x = 2
+            self.enqueued.social_group = object()
+            actor.running_interactions_with_target_gen.return_value = (self.enqueued,)
         self.module.start_conversation(actor_info, SimpleNamespace(sim_id=8, get_sim_instance=lambda: recipient),
                                        lambda: True, arrived, Mock())
+        if already_talking:
+            return actor, arrived
         self.context.assert_called_once_with(actor, self.context.SOURCE_SCRIPT, 1, insert_strategy=1,
                                              cancel_if_incompatible_in_queue=False)
         actor.push_super_affordance.assert_called_once_with(self.chat, recipient, self.context.return_value)
         self.mixer.potential_interactions.assert_not_called()
         return actor, recipient, arrived, tracker, self.alarms.add_alarm_real_time.call_args.args[2]
+
+    def test_existing_social_group_continues_immediately_without_new_queue_or_route_alarm(self):
+        actor, arrived = self.start_route(known=True, already_talking=True)
+        arrived.assert_called_once_with()
+        actor.push_super_affordance.assert_not_called()
+        self.alarms.add_alarm_real_time.assert_not_called()
+
+    def test_existing_group_still_waits_for_an_unmet_sim(self):
+        actor, arrived = self.start_route(known=False, already_talking=True)
+        arrived.assert_not_called()
+        actor.push_super_affordance.assert_not_called()
+        self.alarms.add_alarm_real_time.assert_called_once()
 
     def test_waits_until_actor_has_a_nearby_running_social(self):
         actor, recipient, arrived, _, tick = self.start_route(known=True)

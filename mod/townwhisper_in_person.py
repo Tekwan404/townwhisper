@@ -103,6 +103,11 @@ def start_conversation(actor_info, recipient_info, is_current, on_arrival, on_fa
     tracker = actor_info.relationship_tracker
     introduction = not tracker.has_bit(recipient_info.sim_id, met)
     active_chat = running()
+    if (not introduction and active_chat is not None and active_chat.social_group is not None
+            and within_talking_distance(actor, recipient) and is_current()):
+        trace("ROUTE_GROUP_REUSED", "Продолжаем разговор в существующей социальной группе")
+        on_arrival()
+        return None
     if active_chat is None:
         context = InteractionContext(actor, InteractionContext.SOURCE_SCRIPT, Priority.High,
                                      insert_strategy=QueueInsertStrategy.NEXT, cancel_if_incompatible_in_queue=False)

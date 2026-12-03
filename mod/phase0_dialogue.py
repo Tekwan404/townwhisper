@@ -3,7 +3,7 @@ import threading
 import time
 import uuid
 from html import escape
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import alarms
 import clock
@@ -44,6 +44,8 @@ class LiveConversation:
     def __init__(self, actor, context, token, style, group):
         self.actor, self.context, self.token = actor, context, token
         self.style, self.group = style, group
+        self.scene_id = str(uuid.uuid4())
+        self.speaker_operations = {}
         self.operation_id = None
         self.button_key = None
         self.alarm = None
@@ -71,7 +73,7 @@ class LiveConversation:
             self.alarm = None
         if _live_conversation is self:
             _live_conversation = None
-            log("CONVERSATION_RELEASE", "Симы свободны продолжить свои дела", reason)
+            log("CONVERSATION_RELEASE", "Симы свободны продолжить свои дела", "scene={} {}".format(self.scene_id, reason))
 
     def answer(self, operation_id):
         self.operation_id = operation_id
@@ -88,19 +90,17 @@ def current_conversation(context):
     return None
 
 
-def start_live_window(actor, context, token, style, group):
+def start_live_window(conversation, style, group):
     global _live_conversation
-    previous = current_conversation(context)
-    if _live_conversation is not None and previous is None:
+    if _live_conversation is not None and _live_conversation is not conversation:
         _live_conversation.close("changed_partner")
-    conversation = previous or LiveConversation(actor, context, token, style, group)
     conversation.button_key = None
     conversation.style, conversation.group = style, group
     _live_conversation = conversation
     conversation.reserve(conversation.WAIT_WINDOW)
     conversation.update(conversation.alarm)
     if _live_conversation is conversation:
-        log("CONVERSATION_WAIT", "Пара ждёт ответа")
+        log("CONVERSATION_WAIT", "Пара ждёт ответа", "scene=" + conversation.scene_id)
 
 
 @sims4.commands.Command("townwhisper.continue", command_type=sims4.commands.CommandType.Live)
@@ -138,6 +138,9 @@ def request_reply(exchange_request, payload, token, result):
     except HTTPError as error:
         with error:
             result.put({424: "model_unavailable", 502: "model_error", 504: "model_error"}.get(error.code, "service_unavailable"))
+    except (TimeoutError, URLError) as error:
+        timeout = isinstance(getattr(error, "reason", error), TimeoutError)
+        result.put("request_timeout" if timeout else "service_unavailable")
     except (OSError, ValueError, RuntimeError) as error:
         log("HTTP_WORKER_ERROR", "Локальный запрос завершился ошибкой", type(error).__name__)
         result.put("service_unavailable")
@@ -178,6 +181,8 @@ def turn_payload(sim_id, prompt, actor_sim_id=None, game_context=None, previous_
 
 
 def dialogue_error(reason):
+    if reason == "request_timeout":
+        return "Сервис не подтвердил ответ за {} с [NET-02].".format(CHAT_TIMEOUT_SECONDS)
     if reason == "model_unavailable":
         return "Модель не подключена [LLM-01]."
     if reason == "model_error":
@@ -288,7 +293,10 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
             listeners = nearby_speakers(actor_sim, target_sim, services.sim_info_manager().instanced_sims_gen())
     listeners_by_turn = []
     turns = []
-    scene_id = str(uuid.uuid4())
+    live = current_conversation(context) if context[3] and not autonomous else None
+    if context[3] and not autonomous and live is None:
+        live = LiveConversation(sim_info, context, token, style, group)
+    scene_id = live.scene_id if live is not None else str(uuid.uuid4())
     for listener in listeners:
         try:
             game_context = collect_context(
@@ -302,6 +310,8 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
             pass
         listener_context = (context[0], context[1], listener, context[3], context[4])
         earlier = previous_operation_id if listener is recipient else None
+        if earlier is None and live is not None:
+            earlier = live.speaker_operations.get(listener.sim_id)
         turns.append(turn_payload(
             str(listener.sim_id), prompt, actor_sim_id=context[0], game_context=game_context,
             previous_operation_id=earlier, branch_id=context[4], style=style, scene_id=scene_id, autonomous=autonomous,
@@ -322,10 +332,8 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
         show_reply(sim_info, "Контекст сима недоступен", "Выберите другого сима и повторите попытку.")
         return False
     route = "/v1/dialogue/scene" if len(turns) > 1 else "/v1/dialogue/turn"
-    log("DIALOGUE_SEND", "Реплика отправлена, собеседников: {}".format(len(turns)), route)
     if context[3] and not autonomous:
-        start_live_window(sim_info, context, token, style, group)
-    result = request_async(exchange_scene, turns, token) if len(turns) > 1 else request_async(exchange, turns[0], token)
+        start_live_window(live, style, group)
     deadline = time.monotonic() + CHAT_TIMEOUT_SECONDS
 
     def check_reply(_alarm):
@@ -355,17 +363,38 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
                 show_native_notice(sim_info, recipient, "Townwhisper", dialogue_error(response))
             return
         replies = response if isinstance(response, list) else [response]
-        log("DIALOGUE_OK", "Ответов получено: {}".format(len(replies)), route)
+        log("DIALOGUE_OK", "Ответов получено: {}".format(len(replies)), route + " scene=" + scene_id)
+        active = current_conversation(context)
         for listener_context, response in zip(listeners_by_turn, replies):
             if is_current_owner(listener_context):
-                live = current_conversation(context) if not autonomous and listener_context[2] is recipient else None
-                continuation = live.answer(response["operation_id"]) if live is not None else ""
+                continuation = ""
+                if active is not None and active.scene_id == scene_id:
+                    active.speaker_operations[listener_context[2].sim_id] = response["operation_id"]
+                    if listener_context[2] is recipient:
+                        continuation = active.answer(response["operation_id"])
                 show_turn(sim_info, listener_context, response, style, continuation)
 
-    _chat_alarm = alarms.add_alarm_real_time(
+    alarm = alarms.add_alarm_real_time(
         sim_info, clock.interval_in_real_seconds(1), check_reply, repeating=True, cross_zone=False
     )
+    if alarm is None:
+        if live is not None:
+            live.close("alarm_unavailable")
+        log("DIALOGUE_DISPATCH_ERROR", "Игра не создала таймер ожидания", route)
+        show_native_notice(sim_info, recipient, "Townwhisper", "Игра не запустила ожидание ответа [CHAT-05].")
+        return False
+    _chat_alarm = alarm
     _chat_context = context
+    try:
+        result = request_async(exchange_scene, turns, token) if len(turns) > 1 else request_async(exchange, turns[0], token)
+    except RuntimeError as error:
+        clear_chat_alarm()
+        if live is not None:
+            live.close("worker_unavailable")
+        log("DIALOGUE_DISPATCH_ERROR", "Не запустился поток отправки", type(error).__name__)
+        show_native_notice(sim_info, recipient, "Townwhisper", "Не удалось отправить реплику [CHAT-05].")
+        return False
+    log("DIALOGUE_SEND", "Реплика отправлена, собеседников: {}".format(len(turns)), route + " scene=" + scene_id)
     return True
 
 
@@ -601,10 +630,15 @@ def submit_prompt(actor, context, token, previous_operation_id, prompt, style, i
         else:
             show_native_notice(actor, recipient, "Townwhisper", message)
 
-    show_native_notice(actor, recipient, "Townwhisper", "Реплика принята. Начинаем разговор.")
+    feedback = "Реплика принята. Продолжаем разговор." if previous_id else "Реплика принята. Начинаем разговор."
+    show_native_notice(actor, recipient, "Townwhisper", feedback)
     _route_context = context
     try:
         _route_alarm = start_conversation(actor, recipient, lambda: is_current_context(context), arrive, failed)
     except (AttributeError, TypeError, ValueError, RuntimeError) as error:
-        log("ROUTE_ERROR", "Игра не запустила разговор", repr(error))
-        failed("Не удалось поставить разговор в очередь [RT-05].")
+        if _route_context is context:
+            log("ROUTE_ERROR", "Игра не запустила разговор", repr(error))
+            failed("Не удалось поставить разговор в очередь [RT-05].")
+        else:
+            log("DIALOGUE_DISPATCH_ERROR", "Не удалось продолжить реплику", type(error).__name__)
+            show_native_notice(actor, recipient, "Townwhisper", "Не удалось дождаться результата реплики [CHAT-05].")
