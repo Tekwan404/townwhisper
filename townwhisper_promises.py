@@ -35,6 +35,18 @@ class DateClaim(PromiseScope):
 class PromiseReceipt(PromiseScope):
     operation_id: UUID
     result: Literal["message_shown", "visit_unavailable", "sim_unavailable", "arrived", "date_unavailable", "date_queued"]
+    reason: Literal["host_away", "same_household", "guest_busy", "guest_unavailable", "game_rejected", "arrival_timeout"] | None = None
+    confirm: bool = False
+
+
+VISIT_FAILURES = {
+    "host_away": "Не застал тебя дома. Давай перенесём встречу?",
+    "same_household": "Мы живём вместе. Давай встретимся дома без приглашения.",
+    "guest_busy": "Не смогу зайти, я на работе. Давай перенесём встречу?",
+    "guest_unavailable": "Не смогу прийти. Сейчас этот сим недоступен [INV-06].",
+    "game_rejected": "Не получилось начать визит. Игра отклонила приглашение [INV-07].",
+    "arrival_timeout": "Не получилось добраться. Сим не появился на участке [INV-08].",
+}
 
 
 async def store_promise(conn, request, response):
@@ -56,9 +68,14 @@ async def store_promise(conn, request, response):
 
 async def claim_due(conn, request):
     branch, actor, now = request.branch_id, request.actor_sim_id, request.game_minute
-    # A lost claim or a large game-time jump is recorded without replaying the notification.
+    # Expired visits leave a receipt in history without starting a second visit.
     await conn.execute(
-        """UPDATE townwhisper_promise SET status = 'unfulfilled'
+        """UPDATE townwhisper_promise SET status = 'unfulfilled',
+               delivered_at = CASE WHEN kind = 'visit' AND place = 'home' THEN clock_timestamp() ELSE delivered_at END,
+               message = CASE WHEN kind = 'visit' AND place = 'home' THEN
+                   CASE WHEN status = 'claimed' THEN 'Игра не подтвердила визит. Давай договоримся заново [INV-09].'
+                        ELSE 'В договорённое время встретиться не получилось. Давай перенесём?' END
+                   ELSE message END
            WHERE branch_id = %s AND actor_sim_id = %s
              AND ((place IS NOT NULL AND %s) OR (place IS NULL AND %s))
              AND ((status = 'pending' AND due_minute < %s - 180)
@@ -103,20 +120,25 @@ async def due_date(conn, branch, actor, sim_id, minute, claim=False):
 
 
 async def record_receipt(conn, request):
+    visit_failure = VISIT_FAILURES.get(request.reason or ("guest_unavailable" if request.result == "sim_unavailable" else ""))
     cursor = await conn.execute(
-        """WITH receipt(result) AS (VALUES (%s::text))
+        """WITH receipt(result, visit_failure) AS (VALUES (%s::text, %s::text))
            UPDATE townwhisper_promise
-           SET status = CASE WHEN (kind = 'phone_message' AND receipt.result = 'message_shown')
+           SET receipt_result = receipt.result, receipt_reason = %s,
+               status = CASE WHEN (kind = 'phone_message' AND receipt.result = 'message_shown')
                                    OR (place IS NOT NULL AND kind = 'visit' AND receipt.result = 'arrived')
                              THEN 'fulfilled'
                              WHEN kind = 'date' AND receipt.result = 'date_queued' THEN 'handed_off'
                              ELSE 'unfulfilled' END,
                message = CASE WHEN kind = 'visit' AND receipt.result = 'arrived'
                               THEN 'Уже на участке. Увидимся!'
+                              WHEN kind = 'visit' AND receipt.result IN ('visit_unavailable', 'sim_unavailable')
+                              THEN coalesce(receipt.visit_failure, message)
                               WHEN kind = 'date' AND receipt.result = 'date_queued'
                               THEN 'Давай выберем место в окне игры.' ELSE message END,
                delivered_at = CASE WHEN (kind = 'phone_message' AND receipt.result = 'message_shown')
                                      OR (kind = 'visit' AND receipt.result IN ('arrived', 'visit_unavailable'))
+                                     OR (kind = 'visit' AND place = 'home' AND receipt.result = 'sim_unavailable')
                                      OR (kind = 'date' AND receipt.result IN ('date_queued', 'date_unavailable'))
                                    THEN clock_timestamp() END
            FROM receipt
@@ -127,7 +149,14 @@ async def record_receipt(conn, request):
                                           (place IS NOT NULL AND receipt.result = 'arrived')))
                   OR (kind = 'date' AND receipt.result IN ('date_queued', 'date_unavailable')))
            RETURNING status""",
-        (request.result, request.branch_id, request.actor_sim_id, request.operation_id),
+        (request.result, visit_failure, request.reason, request.branch_id, request.actor_sim_id, request.operation_id),
     )
     row = await cursor.fetchone()
+    if row is None and request.confirm:
+        cursor = await conn.execute(
+            """SELECT status FROM townwhisper_promise WHERE branch_id = %s AND actor_sim_id = %s AND operation_id = %s
+               AND receipt_result = %s AND receipt_reason IS NOT DISTINCT FROM %s""",
+            (request.branch_id, request.actor_sim_id, request.operation_id, request.result, request.reason),
+        )
+        row = await cursor.fetchone()
     return row[0] if row else None

@@ -5,6 +5,15 @@ import psycopg
 
 
 PAIR_SCOPE = "request->>'branch_id' = %s AND request->>'actor_sim_id' = %s AND request->>'sim_id' = %s"
+PHONE_ACTIVITY = """
+    SELECT request->>'sim_id' AS contact, created_at AS sent_at, operation_id, 1 AS position, response->>'reply' AS preview
+    FROM phase0_turn WHERE request->>'channel' = 'phone'
+      AND request->>'branch_id' = %(branch_text)s AND request->>'actor_sim_id' = %(actor)s
+    UNION ALL
+    SELECT sim_id, delivered_at, operation_id, 2, message
+    FROM townwhisper_promise WHERE branch_id = %(branch)s AND actor_sim_id = %(actor)s
+      AND delivered_at IS NOT NULL AND message IS NOT NULL
+"""
 
 
 async def lock_pair(conn, branch, actor, recipient):
@@ -126,7 +135,7 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False):
                 UNION ALL
                 SELECT operation_id, sent_at, recipient, reply, 1, source, card, card_kind FROM conversation
                 UNION ALL
-                SELECT operation_id, delivered_at, sim_id, message, 1, NULL::text, NULL::text, NULL::text
+                SELECT operation_id, delivered_at, sim_id, message, 2, NULL::text, NULL::text, NULL::text
                 FROM townwhisper_promise WHERE branch_id = %s AND actor_sim_id = %s AND sim_id = %s
                     AND delivered_at IS NOT NULL AND message IS NOT NULL
             )
@@ -149,18 +158,17 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False):
     return messages
 
 async def read_phone_inbox(conn, branch, actor, details=False):
-    cursor = await conn.execute("""
-        WITH latest AS (
-            SELECT DISTINCT ON (contact) request->>'sim_id' AS contact, created_at, operation_id, response->>'reply' AS preview
-            FROM phase0_turn WHERE request->>'channel' = 'phone'
-                AND request->>'branch_id' = %s AND request->>'actor_sim_id' = %s
-            ORDER BY contact, created_at DESC, operation_id DESC
+    cursor = await conn.execute(f"""
+        WITH activity AS ({PHONE_ACTIVITY}), latest AS (
+            SELECT DISTINCT ON (contact) contact, sent_at, operation_id, position, preview FROM activity
+            ORDER BY contact, sent_at DESC, operation_id DESC, position DESC
         )
-        SELECT contact, seen.operation_id IS DISTINCT FROM latest.operation_id, created_at, preview
+        SELECT contact, (seen.operation_id, seen.position) IS DISTINCT FROM (latest.operation_id, latest.position),
+               latest.sent_at, preview
         FROM latest LEFT JOIN townwhisper_phone_seen seen
-          ON seen.branch_id = %s AND seen.actor_sim_id = %s AND seen.sim_id = latest.contact
-        ORDER BY created_at DESC, latest.operation_id DESC LIMIT 100
-    """, (str(branch), actor, branch, actor))
+          ON seen.branch_id = %(branch)s AND seen.actor_sim_id = %(actor)s AND seen.sim_id = latest.contact
+        ORDER BY latest.sent_at DESC, latest.operation_id DESC, latest.position DESC LIMIT 100
+    """, {"branch": branch, "branch_text": str(branch), "actor": actor})
     threads = []
     for contact, unread, sent_at, preview in await cursor.fetchall():
         row = {"sim_id": contact, "unread": unread}
@@ -171,12 +179,12 @@ async def read_phone_inbox(conn, branch, actor, details=False):
 
 
 async def mark_phone_thread_seen(conn, branch, actor, recipient):
-    await conn.execute("""
-        INSERT INTO townwhisper_phone_seen (branch_id, actor_sim_id, sim_id, operation_id)
-        SELECT %s, %s, %s, operation_id FROM phase0_turn
-        WHERE request->>'branch_id' = %s AND request->>'actor_sim_id' = %s
-          AND request->>'sim_id' = %s AND request->>'channel' = 'phone'
-        ORDER BY created_at DESC, operation_id DESC LIMIT 1
+    await conn.execute(f"""
+        WITH activity AS ({PHONE_ACTIVITY})
+        INSERT INTO townwhisper_phone_seen (branch_id, actor_sim_id, sim_id, operation_id, position)
+        SELECT %(branch)s, %(actor)s, contact, operation_id, position FROM activity
+        WHERE contact = %(recipient)s
+        ORDER BY sent_at DESC, operation_id DESC, position DESC LIMIT 1
         ON CONFLICT (branch_id, actor_sim_id, sim_id)
-        DO UPDATE SET operation_id = EXCLUDED.operation_id
-    """, (branch, actor, recipient, str(branch), actor, recipient))
+        DO UPDATE SET operation_id = EXCLUDED.operation_id, position = EXCLUDED.position
+    """, {"branch": branch, "branch_text": str(branch), "actor": actor, "recipient": recipient})

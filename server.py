@@ -173,6 +173,7 @@ class PhoneInboxRequest(PromiseScope):
 
 class PhoneThreadRequest(MemoryRequest):
     messenger: bool = False
+    mark_seen: bool = True
     game_minute: int | None = Field(default=None, strict=True, ge=0, le=1_000_000_000)
 
 
@@ -273,7 +274,8 @@ async def phone_thread(request: PhoneThreadRequest, authorization: str = Header(
             scope = (request.branch_id, request.actor_sim_id, request.sim_id)
             await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             messages = await read_phone_thread(conn, *scope, details=request.messenger)
-            await mark_phone_thread_seen(conn, *scope)
+            if request.mark_seen:
+                await mark_phone_thread_seen(conn, *scope)
             ready = await due_date(conn, *scope, request.game_minute) if request.game_minute is not None else None
             return PhoneThread(messages=messages, date_ready=ready)
     except psycopg.Error as error:

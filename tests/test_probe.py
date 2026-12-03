@@ -173,6 +173,34 @@ class ProbeTests(unittest.TestCase):
         actor_scope = {key: value for key, value in scope.items() if key != "sim_id"}
         self.assertIsNone(self.api("/v1/promises/due", dict(actor_scope, game_minute=239))["promise"])
         self.assertEqual(self.api("/v1/promises/due", dict(actor_scope, game_minute=240))["promise"]["kind"], "visit")
+        receipt = dict(actor_scope, operation_id=visit["operation_id"], result="visit_unavailable", reason="guest_busy")
+        self.assertEqual(self.api("/v1/promises/receipt", receipt)["status"], "unfulfilled")
+        self.assertIsNone(self.api("/v1/promises/receipt", receipt)["status"])
+        self.assertEqual(self.api("/v1/promises/receipt", dict(receipt, confirm=True))["status"], "unfulfilled")
+        mismatch = dict(receipt, confirm=True, reason="host_away")
+        self.assertIsNone(self.api("/v1/promises/receipt", mismatch)["status"])
+        inbox = self.api("/v1/phone/inbox", dict(actor_scope, messenger=True))["threads"]
+        self.assertTrue(inbox[0]["unread"])
+        self.assertIn("на работе", inbox[0]["preview"])
+        messages = self.api("/v1/phone/thread", dict(scope, mark_seen=False))["messages"]
+        self.assertEqual(len(messages), 3)
+        self.assertEqual(messages[-1]["body"], inbox[0]["preview"])
+        self.assertTrue(self.api("/v1/phone/inbox", actor_scope)["threads"][0]["unread"])
+        self.api("/v1/phone/thread", scope)
+        self.assertFalse(self.api("/v1/phone/inbox", actor_scope)["threads"][0]["unread"])
+
+    def test_expired_home_visit_leaves_one_message_and_is_not_replayed(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "93", "sim_id": "94"}
+        visit = dict(scope, operation_id=self.payload()["operation_id"], game_minute=120,
+                     kind="visit", when="now", place="home", eligible=True, adults=True,
+                     busy=False, friendship=40, romance=0, mood="comfortable", channel="phone")
+        self.assertTrue(self.api("/v1/invitations", visit)["accepted"])
+        poll = {"branch_id": scope["branch_id"], "actor_sim_id": scope["actor_sim_id"], "game_minute": 301}
+        for _ in range(2):
+            self.assertIsNone(self.api("/v1/promises/due", poll)["promise"])
+        messages = self.api("/v1/phone/thread", scope)["messages"]
+        self.assertEqual(len(messages), 3)
+        self.assertIn("договорённое время", messages[-1]["body"])
 
     def test_phone_inbox_marks_only_opened_thread_and_sorts_latest(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "71"}
