@@ -148,7 +148,7 @@ def open_contacts(actor):
 @sims4.commands.Command("townwhisper.phone_home", command_type=sims4.commands.CommandType.Live)
 def phone_home(page: str = "", _connection=None):
     global _navigation, _phone
-    from townwhisper_settings import show_options
+    from townwhisper_settings import close_appearance, show_options
 
     if page.startswith("erase-"):
         from townwhisper_profile import confirm_erase
@@ -171,6 +171,7 @@ def phone_home(page: str = "", _connection=None):
             send_widget_frame(actor, frame, lambda: current(actor, zone), HUD_PHONE_PREFIX)
         return
     _navigation += 1
+    close_appearance()
     from townwhisper_profile import close_profile
     from townwhisper_thread import close_thread
     close_profile()

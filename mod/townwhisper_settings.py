@@ -9,15 +9,24 @@ from townwhisper_diagnostics import log
 from townwhisper_native_speech import show_game_options
 
 
+APPEARANCE_FIELDS = {
+    "phone_theme": ("dusk", "sunrise", "rain"),
+    "phone_size": ("standard", "compact", "large"),
+    "bubble_style": ("paper", "night", "contrast"),
+}
 DEFAULTS = {
     "messenger_replaces_stock": True, "bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False,
     "story_notes": False, "memory_panel": False, "promises": False, "invitations": False, "contextual_autonomy": False,
     "ordinary_socials": False, "phone_messages": False, "phone_initiative": False, "autonomy_limit": 3, "reply_language": "auto",
+    **{key: choices[0] for key, choices in APPEARANCE_FIELDS.items()},
 }
 _session = None
+_appearance_session = None
 
 
 def valid_value(key, value):
+    if key in APPEARANCE_FIELDS:
+        return value in APPEARANCE_FIELDS[key]
     if key == "reply_language":
         return value in ("auto", "ru", "en")
     if key == "ordinary_socials":
@@ -42,26 +51,109 @@ def get_setting(key):
     return load_settings()[key]
 
 
-def save_setting(key, value):
+def write_settings(settings):
     path = local_data_path("settings.json")
-    if path is None or not valid_value(key, value):
+    if path is None:
         return False
-    settings = load_settings()
-    settings[key] = value
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         pending = path.with_suffix(".tmp")
         pending.write_text(json.dumps(settings), encoding="utf-8")
         pending.replace(path)
-        if key in ("promises", "invitations") and value:
-            from townwhisper_promise_ui import install_promise_alarm
-            install_promise_alarm(services.current_zone())
-        if key == "contextual_autonomy" and value:
-            from townwhisper_director import director
-            director.install_alarm(services.current_zone())
         return True
     except OSError:
         return False
+
+
+def save_setting(key, value):
+    if not valid_value(key, value):
+        return False
+    settings = load_settings()
+    settings[key] = value
+    if not write_settings(settings):
+        return False
+    if key in ("promises", "invitations") and value:
+        from townwhisper_promise_ui import install_promise_alarm
+        install_promise_alarm(services.current_zone())
+    if key == "contextual_autonomy" and value:
+        from townwhisper_director import director
+        director.install_alarm(services.current_zone())
+    return True
+
+
+def get_appearance():
+    settings = load_settings()
+    return tuple(settings[key] for key in APPEARANCE_FIELDS)
+
+
+def save_appearance(theme, size, bubble_style):
+    changed = dict(zip(APPEARANCE_FIELDS, (theme, size, bubble_style)))
+    if not all(valid_value(key, value) for key, value in changed.items()):
+        return False
+    settings = load_settings()
+    settings.update(changed)
+    return write_settings(settings)
+
+
+def close_appearance():
+    global _appearance_session
+    _appearance_session = None
+
+
+@sims4.commands.Command("townwhisper.appearance", command_type=sims4.commands.CommandType.Live)
+def appearance(command: str = "", _connection=None):
+    global _appearance_session
+    from townwhisper_native_speech import send_widget_frame
+    from townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, encode_hud
+
+    if command in ("open", "sync"):
+        actor, zone = services.active_sim_info(), services.current_zone()
+        if actor is None or zone is None:
+            return
+
+        def valid():
+            return current(actor, zone)
+
+        if command == "sync":
+            send_widget_frame(actor, encode_hud(HUD_DIALOGUE_PREFIX, "appearance_state", *get_appearance()),
+                              valid, HUD_DIALOGUE_PREFIX)
+            return
+        from townwhisper_phone import phone_home
+
+        phone_home("home")
+        key = uuid.uuid4().hex
+        _appearance_session = (key, actor, zone)
+
+        def unavailable():
+            from phase0_dialogue import show_native_notice
+            show_native_notice(actor, actor, "Townwhisper", "Оформление не открылось [UI-01].")
+
+        frame = encode_hud(HUD_DIALOGUE_PREFIX, "appearance_editor", key, *get_appearance())
+        if not send_widget_frame(actor, frame, valid, HUD_DIALOGUE_PREFIX, "hud-appearance-received", unavailable):
+            unavailable()
+        return
+
+    parts = command.split("x")
+    session = _appearance_session
+    if session is None or len(parts) < 2 or parts[0] != session[0]:
+        return
+    key, actor, zone = session
+
+    def valid_session():
+        return _appearance_session is session and current(actor, zone)
+
+    if not valid_session():
+        return
+    if parts[1:] == ["close"]:
+        close_appearance()
+        return
+    if len(parts) == 5 and parts[1] == "apply":
+        saved = save_appearance(*parts[2:])
+        if saved:
+            log("APPEARANCE_SAVED", "Оформление телефона сохранено", " ".join(parts[2:]))
+        values = (key, "ok", *get_appearance()) if saved else (key, "error")
+        frame = encode_hud(HUD_DIALOGUE_PREFIX, "appearance_result", *values)
+        send_widget_frame(actor, frame, valid_session, HUD_DIALOGUE_PREFIX)
 
 
 def current(actor, zone):
@@ -103,7 +195,8 @@ def show_options(actor):
     def unavailable():
         show_native_notice(actor, actor, "Настройки Townwhisper", "Экран настроек не открылся. Перезапустите игру с новым HUD.")
 
-    if not show_game_options(actor, key, load_settings(), lambda: current(actor, zone), unavailable):
+    options = {name: value for name, value in load_settings().items() if name not in APPEARANCE_FIELDS}
+    if not show_game_options(actor, key, options, lambda: current(actor, zone), unavailable):
         unavailable()
         return False
     return True

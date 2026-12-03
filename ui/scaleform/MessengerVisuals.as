@@ -18,14 +18,14 @@ package
     {
         public static const WIDTH:int = 360;
         public static const HEIGHT:int = 568;
-        public static const PANEL:uint = 0x152531;
-        public static const SURFACE:uint = 0x243846;
+        public static function get PANEL():uint { return TownwhisperTheme.PANEL; }
+        public static function get SURFACE():uint { return TownwhisperTheme.SURFACE; }
         public static const INK:uint = 0xF5F5EA;
         public static const MUTED:uint = 0xB0C7CA;
-        public static const ACCENT:uint = 0x276C62;
+        public static function get ACCENT():uint { return TownwhisperTheme.palette.accent; }
         public static const MINT:uint = 0x9FE5D5;
         public static const ERROR:uint = 0x542F38;
-        public static const LINE:uint = 0x426071;
+        public static function get LINE():uint { return TownwhisperTheme.EDGE; }
         public static const AMBER:uint = 0xF5CD96;
 
         public static function screen(owner:Sprite):void
@@ -33,11 +33,12 @@ package
             var g:Graphics = owner.graphics;
             var light:Matrix = new Matrix();
             light.createGradientBox(WIDTH, HEIGHT, Math.PI * .44);
-            g.beginGradientFill(GradientType.LINEAR, [0x233E4B, PANEL, 0x111E2B], [1, 1, 1], [0, 105, 255], light);
+            g.beginGradientFill(GradientType.LINEAR, TownwhisperTheme.palette.gradient,
+                                [1, 1, 1], [0, 105, 255], light);
             g.drawRoundRect(0, 0, WIDTH, HEIGHT, 36);
             g.endFill();
             var frame:Shape = new Shape();
-            frame.graphics.lineStyle(1.5, 0x7794A0, .90);
+            frame.graphics.lineStyle(1.5, LINE, .90);
             frame.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 36);
             owner.addChild(frame);
             box(g, 150, 560, 60, 3, 3, LINE);

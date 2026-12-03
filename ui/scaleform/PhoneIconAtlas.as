@@ -13,11 +13,14 @@ package
         [Embed(source="phone-icons/shopping.png")] private static const Shopping:Class;
         [Embed(source="phone-icons/settings.png")] private static const Settings:Class;
         [Embed(source="phone-icons/other.png")] private static const Other:Class;
-        [Embed(source="phone-icons/wallpaper.png")] private static const Wallpaper:Class;
+        [Embed(source="phone-icons/wallpaper.png")] private static const Dusk:Class;
+        [Embed(source="phone-icons/sunrise.png")] private static const Sunrise:Class;
+        [Embed(source="phone-icons/rain.png")] private static const Rain:Class;
 
-        public static function wallpaper():Bitmap
+        public static function wallpaper(theme:String):Bitmap
         {
-            var art:Bitmap = new Wallpaper() as Bitmap;
+            var asset:Class = theme == "sunrise" ? Sunrise : theme == "rain" ? Rain : Dusk;
+            var art:Bitmap = new asset() as Bitmap;
             art.smoothing = true;
             return art;
         }

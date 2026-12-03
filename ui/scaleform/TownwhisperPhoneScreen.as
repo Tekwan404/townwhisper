@@ -39,9 +39,7 @@ package
         private static const CONTACTS_HEX:String = "0xbe0cca8351ab42b7";
         private static const SETTINGS_ID:String = "11975403884092785944";
         private static const SETTINGS_HEX:String = "0xa6312e62592f0518";
-        private static const PALETTES:Array = [[0x2B4D48, 0x203D3A, 0x162D2C], [0x513E35, 0x3D3235, 0x282731]];
         private static const TILE_COLORS:Array = [0x31534C, 0x3E4567, 0x644843, 0x304B63, 0x375850, 0x504764];
-        private static var theme:int = 0;
         private static var hotkeyStage:Stage;
         private static var launcher:DisplayObject;
         private static var mounted:TownwhisperPhoneScreen;
@@ -143,6 +141,13 @@ package
             if (isOpen() && !mounted.activePage && !mounted.screens.length) mounted.draw();
         }
 
+        public static function refreshAppearance():void
+        {
+            if (!isOpen()) return;
+            mounted.fitViewport();
+            if (!mounted.activePage) mounted.draw();
+        }
+
         private function showPage(content:Sprite, messenger:Boolean):void
         {
             if (numChildren) removeChildren();
@@ -202,6 +207,7 @@ package
             }
             if (!surface.activePage)
             {
+                CommunicationManager.PostServerCommand("townwhisper.appearance", "sync");
                 CommunicationManager.PostServerCommand("townwhisper.phone_home", "clock");
                 CommunicationManager.PostServerCommand("townwhisper.phone_home", "badge");
             }
@@ -233,8 +239,9 @@ package
             var bottom:Number = dock.y;
             var frameWidth:Number = expanded ? MessengerVisuals.WIDTH : WIDTH;
             var frameHeight:Number = expanded ? MessengerVisuals.HEIGHT : HEIGHT;
-            var fit:Number = Math.min(1, stage.stageWidth * (expanded ? .30 : .22) / (frameWidth * horizontalScale),
-                                     stage.stageHeight * (expanded ? .55 : .30) / (frameHeight * verticalScale),
+            var ratio:Number = TownwhisperTheme.sizeRatio(TownwhisperTheme.phoneSize);
+            var fit:Number = Math.min(ratio, stage.stageWidth * ratio * (expanded ? .30 : .22) / (frameWidth * horizontalScale),
+                                     stage.stageHeight * ratio * (expanded ? .55 : .38) / (frameHeight * verticalScale),
                                      (bottom - SCREEN_MARGIN) / (frameHeight * verticalScale));
             if (fit <= 0) return;
             scaleX = scaleY = fit;
@@ -305,12 +312,13 @@ package
             addChild(frame);
             var gradient:Matrix = new Matrix();
             gradient.createGradientBox(WIDTH, HEIGHT, 1.15);
-            frame.graphics.lineStyle(2, 0xB48D66);
-            frame.graphics.beginFill(0x1A211F);
+            var look:Object = TownwhisperTheme.palette;
+            frame.graphics.lineStyle(2, look.edge);
+            frame.graphics.beginFill(look.shell);
             frame.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 44);
             frame.graphics.endFill();
-            frame.graphics.lineStyle(1, 0xB48D66, .55);
-            frame.graphics.beginGradientFill(GradientType.LINEAR, PALETTES[theme], [1, 1, 1], [0, 130, 255], gradient);
+            frame.graphics.lineStyle(1, look.edge, .55);
+            frame.graphics.beginGradientFill(GradientType.LINEAR, look.gradient, [1, 1, 1], [0, 130, 255], gradient);
             frame.graphics.drawRoundRect(7, 7, WIDTH - 14, HEIGHT - 14, 33);
             frame.graphics.endFill();
             filters = [new DropShadowFilter(7, 90, 0x101626, .52, 18, 18)];
@@ -334,25 +342,25 @@ package
 
         private function drawHome():void
         {
-            var art:Bitmap = PhoneIconAtlas.wallpaper();
+            var art:Bitmap = PhoneIconAtlas.wallpaper(TownwhisperTheme.themeId);
             art.x = 16; art.y = 58;
             art.width = 296; art.height = 98;
             addChild(art);
             var border:Shape = new Shape();
-            border.graphics.lineStyle(1, 0xC19467, .7);
+            border.graphics.lineStyle(1, TownwhisperTheme.EDGE, .7);
             border.graphics.drawRect(16, 58, 296, 98);
             addChild(border);
             if (gameClock) label(this, gameClock, 29, 72, 2.9, INK, 140);
             var inboxSize:String = unreadCount ? "Непрочитанных: " + unreadCount : "Входящие";
             label(this, inboxSize, 29, 119, 1.15, INK, 160);
-            pill(112, 27, 38, 29, "Цвет", changeTheme);
+            pill(112, 27, 38, 29, "Вид", openAppearance);
             pill(155, 27, 44, 29, quiet ? "Тихо" : "Звук", toggleSilence);
             pill(204, 27, 62, 29, "Сервис", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.status");
             });
             var dock:Shape = new Shape();
             addChild(dock);
-            capsule(dock.graphics, 16, 391, 296, 48, 0x182925);
+            capsule(dock.graphics, 16, 391, 296, 48, TownwhisperTheme.PANEL);
             var inboxTitle:String = unreadCount ? "СМС · " + (unreadCount > 99 ? "99+" : unreadCount) : "СМС";
             pill(23, 398, 84, 34, inboxTitle, function():void {
                 CommunicationManager.PostServerCommand("townwhisper.phone_home", "inbox");
@@ -472,7 +480,10 @@ package
 
         private function openSection(category:InteractionCategory):void { screens.push(category); page = 0; draw(); }
         private function goBack():void { screens.pop(); page = 0; draw(); }
-        private function changeTheme():void { theme = (theme + 1) % PALETTES.length; draw(); }
+        private function openAppearance():void
+        {
+            CommunicationManager.PostServerCommand("townwhisper.appearance", "open");
+        }
 
         private function toggleSilence():void
         {
@@ -489,7 +500,7 @@ package
 
         private function pill(x:Number, y:Number, width:Number, height:Number, title:String, click:Function):void
         {
-            var item:Sprite = widget(x, y, width, height, 0x314F60, click);
+            var item:Sprite = widget(x, y, width, height, TownwhisperTheme.SURFACE, click);
             centeredText(item, title, 3, (height - 18) / 2, width - 6, 13);
         }
 

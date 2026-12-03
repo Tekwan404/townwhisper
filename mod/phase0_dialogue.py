@@ -542,6 +542,7 @@ def show_turn(sim_info, context, turn, style="normal", continuation="", token=No
     if not get_setting("bubbles") or not show_anchored_speech(
         sim_info, target, title, turn["reply"], emotion, can_present, style, fallback,
         continuation=continuation, on_presented=apply_effects if actions or weighted else None,
+        bubble_style=get_setting("bubble_style"),
     ):
         fallback()
 
@@ -698,7 +699,8 @@ def submit_prompt(actor, context, token, previous_operation_id, prompt, style, i
                         and recipient.get_sim_instance() is target and within_talking_distance(speaker, target))
 
             if get_setting("bubbles") and show_anchored_speech(
-                    actor, speaker, sim_name(actor), prompt, "neutral", can_show_speech, style, speaker_role="player"):
+                    actor, speaker, sim_name(actor), prompt, "neutral", can_show_speech, style,
+                    speaker_role="player", bubble_style=get_setting("bubble_style")):
                 log("PLAYER_SPEECH_QUEUED", "Облачко реплики игрока отправлено после сближения", str(actor.sim_id))
         if kind:
             from townwhisper_invitation_ui import open_invitation

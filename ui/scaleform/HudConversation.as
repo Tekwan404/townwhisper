@@ -2,6 +2,7 @@ package
 {
     import flash.display.DisplayObject;
     import flash.display.Shape;
+    import flash.display.Bitmap;
     import flash.display.Sprite;
     import flash.display.Stage;
     import flash.events.Event;
@@ -58,6 +59,10 @@ package
         private static var pending:Array = [];
         private static const BUBBLE_WIDTH:int = 324;
         private static var body:TextField;
+        private static var appearanceKey:String = "";
+        private static var appearanceDraft:Array;
+        private static var appearanceSurface:Sprite;
+        private static var appearancePending:Boolean;
         private static var speechTicket:String = "";
         private static var speechText:String;
         private static var revealTimer:Timer;
@@ -99,6 +104,36 @@ package
 
         private static function show(fields:Array):void
         {
+            if (fields[0] == "appearance_state" && fields.length == 4)
+            {
+                applyAppearance(fields[1], fields[2], fields[3]);
+                return;
+            }
+            if (fields[0] == "appearance_editor" && fields.length == 5 && /^[0-9a-f]{32}$/.test(fields[1]))
+            {
+                closeComposer();
+                appearanceKey = fields[1];
+                appearanceDraft = fields.slice(2);
+                appearancePending = false;
+                displayAppearance("");
+                CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-appearance-received");
+                return;
+            }
+            if (fields[0] == "appearance_result" && (fields.length == 6 || fields.length == 3))
+            {
+                if (fields[1] == appearanceKey && appearanceSurface == composer && TownwhisperPhoneScreen.isOpen())
+                {
+                    appearancePending = false;
+                    if (fields[2] == "ok" && fields.length == 6)
+                    {
+                        appearanceDraft = fields.slice(3);
+                        applyAppearance(fields[3], fields[4], fields[5]);
+                        displayAppearance("Сохранено");
+                    }
+                    else displayAppearance("Не удалось сохранить [CFG-01]");
+                }
+                return;
+            }
             if (fields[0] == "hub_state" && fields.length == 3 &&
                 (fields[1] == "memory" || fields[1] == "messages"))
             {
@@ -162,7 +197,7 @@ package
                 profile(fields[1], fields[2]);
                 return;
             }
-            if (fields[0] == "speech" && (fields.length == 5 || fields.length == 6 || fields.length == 8 || fields.length == 9) &&
+            if (fields[0] == "speech" && (fields.length == 5 || fields.length == 6 || fields.length == 8 || fields.length == 9 || fields.length == 10) &&
                 /^[1-9][0-9]{0,19}$/.test(fields[1]))
             {
                 if (pending.length >= 6) throw new Error("Speech queue full");
@@ -520,21 +555,131 @@ package
             presentPage("hud-status-received");
         }
 
+        private static function applyAppearance(theme:String, size:String, bubbleStyle:String):void
+        {
+            TownwhisperTheme.themeId = theme;
+            TownwhisperTheme.phoneSize = size;
+            TownwhisperTheme.bubbleStyle = bubbleStyle;
+            TownwhisperPhoneScreen.refreshAppearance();
+        }
+
+        private static function displayAppearance(status:String):void
+        {
+            closeComposer(true);
+            panelHeight = 544;
+            composer = new Sprite();
+            appearanceSurface = composer;
+            TownwhisperTheme.panel(composer, WIDTH, panelHeight);
+            panelText("Оформление", 20, 18, 304, 31, 23);
+            button(composer, 364, 13, 32, "×", closeAppearance);
+
+            var themes:Array = [["dusk", "Сумерки"], ["sunrise", "Тёплое утро"], ["rain", "После дождя"]];
+            for (var index:int = 0; index < themes.length; index++)
+                appearanceThemeCard(themes[index][0], themes[index][1], 20 + 127 * index);
+
+            var look:Object = TownwhisperTheme.forTheme(appearanceDraft[0]);
+            MessengerVisuals.box(composer.graphics, 20, 158, 376, 122, 18, 0x111B22);
+            var previewWidth:int = Math.min(364, Math.round(318 * TownwhisperTheme.sizeRatio(appearanceDraft[1])));
+            var previewX:Number = (WIDTH - previewWidth) / 2;
+            MessengerVisuals.box(composer.graphics, previewX, 167, previewWidth, 104, 13, look.shell);
+            var art:Bitmap = PhoneIconAtlas.wallpaper(appearanceDraft[0]);
+            art.x = previewX + 5; art.y = 172;
+            art.width = previewWidth - 10; art.height = 94;
+            composer.addChild(art);
+            var frame:Shape = new Shape();
+            frame.graphics.lineStyle(1.4, look.edge);
+            frame.graphics.drawRoundRect(previewX, 167, previewWidth, 104, 13);
+            composer.addChild(frame);
+            MessengerVisuals.label(composer, "18:45", previewX + 20, 184, 110, 31);
+            MessengerVisuals.label(composer, "Предпросмотр телефона", previewX + 20, 222, 196, 13);
+
+            panelText("Размер телефона", 21, 292, 342, 25, 16);
+            appearanceChoices(1, [["compact", "Компактный"], ["standard", "Обычный"], ["large", "Крупный"]], 320);
+            panelText("Реплики в игре", 21, 364, 342, 25, 16);
+            appearanceChoices(2, [["paper", "Светлые"], ["night", "Ночные"], ["contrast", "Контраст"]], 392);
+            var colors:Array = TownwhisperTheme.speechPalette(appearanceDraft[2], "joy", false);
+            var sample:Shape = new Shape();
+            sample.graphics.lineStyle(appearanceDraft[2] == "contrast" ? 2 : 1, colors[3]);
+            MessengerVisuals.box(sample.graphics, 20, 435, 375, 39, 13, colors[1]);
+            composer.addChild(sample);
+            MessengerVisuals.label(composer, "Увидимся вечером?", 32, 443, 331, 16, colors[2]);
+
+            panelText(status, 21, 497, 232, 24, 13);
+            if (!appearancePending)
+                MessengerVisuals.chip(composer, 249, 490, 146, "Применить", saveAppearance);
+            presentPage("", null, true);
+        }
+
+        private static function appearanceThemeCard(id:String, title:String, x:int):void
+        {
+            var selected:Boolean = appearanceDraft[0] == id;
+            var look:Object = TownwhisperTheme.forTheme(id);
+            var card:Sprite = TownwhisperTheme.button(composer, x, 66, 121, 76, function():void {
+                selectAppearance(0, id);
+            }, selected, look.surface);
+            var art:Bitmap = PhoneIconAtlas.wallpaper(id);
+            art.x = 5; art.y = 5;
+            art.width = 111; art.height = 40;
+            card.addChild(art);
+            MessengerVisuals.label(card, title, 8, 48, 108, 13);
+        }
+
+        private static function appearanceChoices(field:int, values:Array, y:int):void
+        {
+            for (var index:int = 0; index < values.length; index++)
+                appearanceChoice(field, values[index][0], values[index][1], 20 + 127 * index, y);
+        }
+
+        private static function appearanceChoice(field:int, id:String, title:String, x:int, y:int):void
+        {
+            var selected:Boolean = appearanceDraft[field] == id;
+            var control:Sprite = TownwhisperTheme.button(composer, x, y, 121, 32, function():void {
+                selectAppearance(field, id);
+            }, selected, selected ? TownwhisperTheme.palette.accent : TownwhisperTheme.SURFACE);
+            MessengerVisuals.label(control, title, 9, 6, 106, 13);
+        }
+
+        private static function selectAppearance(field:int, value:String):void
+        {
+            if (appearancePending || appearanceDraft[field] == value) return;
+            appearanceDraft[field] = value;
+            displayAppearance("Предпросмотр");
+        }
+
+        private static function saveAppearance():void
+        {
+            if (appearancePending) return;
+            appearancePending = true;
+            CommunicationManager.PostServerCommand("townwhisper.appearance", appearanceKey + "xapplyx" + appearanceDraft.join("x"));
+            displayAppearance("Сохраняем…");
+        }
+
+        private static function closeAppearance():void
+        {
+            CommunicationManager.PostServerCommand("townwhisper.appearance", appearanceKey + "xclose");
+            appearanceKey = "";
+            appearanceSurface = null;
+            closeComposer();
+        }
+
         private static function options(fields:Array, page:int = 0):void
         {
             closeComposer();
-            panelHeight = 378;
+            panelHeight = 420;
             composer = new Sprite();
             TownwhisperTheme.panel(composer, WIDTH, panelHeight);
             panelText("Настройки Townwhisper", 20, 20, 336, 31, 20);
             button(composer, 364, 13, 32, "X", closeComposer);
+            MessengerVisuals.chip(composer, 20, 57, 178, "Оформление", function():void {
+                CommunicationManager.PostServerCommand("townwhisper.appearance", "open");
+            });
             var start:int = 2 + page * 12;
             for (var i:int = start; i < Math.min(start + 12, fields.length); i += 2)
-                option(fields, i, 57 + (i - start) * 21);
-            if (page > 0) button(composer, 20, 327, 105, "Назад", function():void { options(fields, page - 1); });
+                option(fields, i, 97 + (i - start) * 21);
+            if (page > 0) button(composer, 20, 367, 105, "Назад", function():void { options(fields, page - 1); });
             if (start + 12 < fields.length)
-                button(composer, 291, 327, 105, "Далее", function():void { options(fields, page + 1); });
-            panelText((page + 1) + " / " + Math.ceil((fields.length - 2) / 12), 187, 332, 80, 28, 15);
+                button(composer, 291, 367, 105, "Далее", function():void { options(fields, page + 1); });
+            panelText((page + 1) + " / " + Math.ceil((fields.length - 2) / 12), 187, 372, 80, 28, 15);
             presentPage(page == 0 ? "hud-options-received" : "");
         }
 
@@ -905,16 +1050,17 @@ package
             if (!pending.length) return;
             var fields:Array = pending.shift();
             speech(fields[1], fields[2], fields[3], fields[4], fields[5] || "normal",
-                   fields[6] == "player", fields[7] || "", fields[8] || "");
+                   fields[6] == "player", fields[7] || "", fields[8] || "", fields[9] || "paper");
         }
 
         private static function speech(objectId:String, speaker:String, text:String, emotion:String, style:String,
-                                       player:Boolean, continuation:String, ticket:String):void
+                                       player:Boolean, continuation:String, ticket:String, visualStyle:String):void
         {
             if (!EMOTIONS.hasOwnProperty(emotion)) emotion = "neutral";
-            var palette:Array = EMOTIONS[emotion];
-            var accent:uint = player ? 0x315A52 : palette[0];
-            var paper:uint = player ? 0xE7F1E8 : palette[1];
+            var colors:Array = TownwhisperTheme.speechPalette(visualStyle, emotion, player);
+            var accent:uint = colors[0];
+            var paper:uint = colors[1];
+            var stroke:uint = colors[3];
             speechText = text;
             speechTicket = /^p[0-9a-f]{32}$/.test(ticket) ? ticket : "";
             revealIndex = 0;
@@ -924,7 +1070,7 @@ package
             anchor.mouseChildren = canReply;
             card = new Sprite();
             card.mouseEnabled = false;
-            body = MessengerVisuals.label(card, text, 16, 38, BUBBLE_WIDTH - 32, 18, 0x232A27, true);
+            body = MessengerVisuals.label(card, text, 16, 38, BUBBLE_WIDTH - 32, 18, colors[2], true);
             var textHeight:int = Math.ceil(body.textHeight) + 6;
             body.autoSize = "none";
             body.height = textHeight;
@@ -933,7 +1079,7 @@ package
             bubbleHeight = height;
             card.x = -BUBBLE_WIDTH / 2;
             card.y = -height - 13;
-            card.graphics.lineStyle(1.5, accent, .9);
+            card.graphics.lineStyle(visualStyle == "contrast" ? 2.5 : 1.5, stroke, .9);
             card.graphics.beginFill(paper, style == "whisper" ? .92 : 1);
             card.graphics.drawRoundRect(0, 0, BUBBLE_WIDTH, height, style == "shout" ? 9 : style == "thought" ? 42 : 22);
             card.graphics.endFill();
@@ -977,7 +1123,7 @@ package
                 typing = new Shape();
                 for (var dot:int = 0; dot < 3; dot++)
                 {
-                    typing.graphics.beginFill(accent, .45 + .18 * dot);
+                    typing.graphics.beginFill(stroke, .45 + .18 * dot);
                     typing.graphics.drawCircle(22 + dot * 9, 48, 2.5);
                     typing.graphics.endFill();
                 }

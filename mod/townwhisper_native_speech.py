@@ -46,7 +46,7 @@ def widget_status(state: str = "", _connection=None):
     elif state not in ("received", "rejected", "phone-received", "hud-phone-received",
                        "hud-composer-received", "hud-options-received", "hud-profile-received", "hud-thread-received", "hud-speech-queued",
                        "hud-speech-bound", "hud-wire-rejected", "hud-status-received", "hud-memory-received", "hud-confirm-received",
-                       "hud-input-locked", "hud-input-released", "hud-inbox-received",
+                       "hud-input-locked", "hud-input-released", "hud-inbox-received", "hud-appearance-received",
                        "hud-contact-grid-received", "hud-portrait-unavailable", "hud-player-speech-bound"):
         return
     _trace(state)
@@ -88,17 +88,20 @@ def speech_presented(key: str = "", _connection=None):
 
 
 def show_anchored_speech(owner, target, speaker, text, emotion, is_current, style="normal", fallback=None, *,
-                         speaker_role="", continuation="", on_presented=None):
+                         speaker_role="", continuation="", on_presented=None, bubble_style="paper"):
     if target is None:
         return False
     try:
         if HUD_DIALOGUE_PREFIX in _ready:
             fields = (target.id, speaker[:80], text[:400], emotion if emotion in EMOTIONS else "neutral", style)
             ticket = "p" + uuid4().hex if on_presented else ""
-            if speaker_role or continuation or ticket:
+            styled = bubble_style in ("night", "contrast")
+            if speaker_role or continuation or ticket or styled:
                 fields += (speaker_role or "recipient", continuation)
-            if ticket:
+            if ticket or styled:
                 fields += (ticket,)
+            if styled:
+                fields += (bubble_style,)
             frame = encode_hud(HUD_DIALOGUE_PREFIX, "speech", *fields)
             queued = send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-speech-queued", fallback)
             if queued and ticket:
