@@ -49,19 +49,54 @@ async def erase_pair(conn, branch, actor, recipient, mode, operation_id=None):
 
 async def recall_events(conn, branch, actor, recipient):
     cursor = await conn.execute(
-        f"""SELECT request->>'prompt', response->>'reply', response->>'memory', p.status
-            FROM phase0_turn AS t LEFT JOIN townwhisper_promise p USING (operation_id)
-            WHERE {PAIR_SCOPE} AND response->>'memory' IS NOT NULL
-            ORDER BY (p.place IS NOT NULL) DESC, (response->>'importance')::int DESC NULLS LAST, t.created_at DESC LIMIT 3""",
+        f"""WITH events AS (
+                SELECT request->>'prompt' AS prompt, response->>'reply' AS reply, response->>'memory' AS summary,
+                       p.kind, p.status, p.receipt_result, response->>'action' AS action, t.action_outcome,
+                       COALESCE(p.delivered_at, t.created_at) AS happened_at, t.operation_id,
+                       CASE WHEN p.kind = 'visit' AND p.status = 'fulfilled' THEN 0
+                            WHEN p.kind IS NOT NULL OR t.action_outcome IS NOT NULL THEN 1 ELSE 2 END AS category
+                FROM phase0_turn AS t LEFT JOIN townwhisper_promise p USING (operation_id)
+                WHERE {PAIR_SCOPE} AND (response->>'memory' IS NOT NULL OR t.action_outcome IS NOT NULL)
+            ), ranked AS (
+                SELECT *, row_number() OVER (PARTITION BY category ORDER BY happened_at DESC, operation_id DESC) AS category_rank
+                FROM events
+            )
+            SELECT prompt, reply, summary, kind, status, receipt_result, action, action_outcome FROM ranked
+            ORDER BY category_rank, category LIMIT 3""",
         (str(branch), actor, recipient),
     )
     memories = []
-    for prompt, reply, summary, status in await cursor.fetchall():
-        memory = {"player_message": prompt, "recipient_reply": reply, "memory": summary}
-        if status:
-            memory["outcome"] = status
+    for prompt, reply, summary, kind, status, receipt, action, action_outcome in await cursor.fetchall():
+        memory = {"player_message": prompt, "recipient_reply": reply, "provenance": "dialogue_note"}
+        if summary:
+            memory["memory"] = summary
+        if kind:
+            # Older confirmed rows predate the explicit receipt columns.
+            receipt = receipt or {("visit", "fulfilled"): "arrived", ("phone_message", "fulfilled"): "message_shown",
+                                  ("date", "handed_off"): "date_queued"}.get((kind, status))
+            memory.update(event_kind=kind, outcome=receipt or status,
+                          provenance="game_receipt" if receipt else "scheduler")
+        if action_outcome:
+            memory.update(action=action, action_outcome=action_outcome)
+            if not kind:
+                memory["provenance"] = "game_receipt"
         memories.append(memory)
     return memories
+
+
+async def store_action_receipt(conn, receipt):
+    cursor = await conn.execute(
+        f"""UPDATE phase0_turn SET action_outcome = %s
+            WHERE operation_id = %s AND {PAIR_SCOPE} AND response->>'action' = %s
+              AND request->>'channel' IS NULL
+              AND COALESCE(request->>'speech_style', 'normal') IN ('normal', 'shout')
+              AND (action_outcome IS NULL OR action_outcome = %s)
+            RETURNING action_outcome""",
+        (receipt.outcome, receipt.operation_id, str(receipt.branch_id), receipt.actor_sim_id, receipt.sim_id,
+         receipt.action, receipt.outcome),
+    )
+    row = await cursor.fetchone()
+    return row[0] if row else None
 
 
 async def read_memory(
@@ -105,7 +140,8 @@ async def read_entries(conn, branch, actor, recipient, query, offset):
     cursor = await conn.execute(
         f"""SELECT t.operation_id, request->>'prompt', response->>'reply', response->>'memory',
                    request->>'actor_sim_id', COALESCE(request->>'channel', 'in_person'),
-                   request->>'autonomous' = 'true', p.status, p.subject
+                   request->>'autonomous' = 'true', p.status, p.subject, p.kind,
+                   CASE WHEN t.action_outcome IS NOT NULL THEN response->>'action' END, t.action_outcome
             FROM phase0_turn AS t LEFT JOIN townwhisper_promise p USING (operation_id) WHERE (({PAIR_SCOPE}) OR ({PAIR_SCOPE})) AND (
                 %s = '' OR strpos(lower(request->>'prompt'), lower(%s)) > 0
                     OR strpos(lower(response->>'reply'), lower(%s)) > 0
@@ -116,8 +152,10 @@ async def read_entries(conn, branch, actor, recipient, query, offset):
     )
     return [{"operation_id": operation, "player_message": prompt, "recipient_reply": reply,
              "memory": memory, "actor_sim_id": source, "channel": channel, "autonomous": bool(autonomous),
-             "promise_status": status, "promise_subject": subject}
-            for operation, prompt, reply, memory, source, channel, autonomous, status, subject in await cursor.fetchall()]
+             "promise_status": status, "promise_subject": subject, "promise_kind": kind,
+             "action": action, "action_outcome": action_outcome}
+            for operation, prompt, reply, memory, source, channel, autonomous, status, subject, kind,
+            action, action_outcome in await cursor.fetchall()]
 
 
 async def read_phone_thread(conn, branch, actor, recipient, details=False):

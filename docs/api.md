@@ -57,6 +57,8 @@
 
 `POST /v1/memory/entries` accepts the memory scope, a literal substring `query` and optional `offset`. It returns up to six recent `entries` with operation IDs and `has_more`. Both participant directions are visible. `POST /v1/memory/erase` also accepts `mode: "entry"` with `operation_id`. Erasure removes the exchange and associated memory, and retains a content-free replay tombstone.
 
+`POST /v1/dialogue/action-receipt` accepts `branch_id`, `actor_sim_id`, `sim_id`, `operation_id`, `action` and `outcome`. The action must match the stored in-person turn. Supported outcomes are `queued` and `rejected`. An identical retry returns the saved outcome. A mismatched scope, action or outcome returns HTTP 409. Entries expose `action`, `action_outcome` and `promise_kind` when applicable. `queued` records acceptance into the native queue. Confirmation of a completed animation is outside this contract.
+
 ### Promises
 
 A scoped turn with `allow_plans: true` and an integer `game_minute` accepts an optional validated plan. Its fields are `kind` (`visit` or `phone_message`), `with_role: "player"`, `in_minutes` (5–1440), and `subject` (1–160 characters). The server binds both participants to the turn. A private aside or autonomous turn cannot schedule a promise.

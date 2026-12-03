@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from townwhisper_invitations import InvitationRequest, store_invitation
-from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_phone_thread, read_phone_inbox, mark_phone_thread_seen, read_profile, recall_events
+from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_phone_thread, read_phone_inbox, mark_phone_thread_seen, read_profile, recall_events, store_action_receipt
 from townwhisper_local_reply import local_reply
 from townwhisper_phone_api import install_phone
 from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, PromiseScope, DateClaim, claim_due, due_date, record_receipt, store_promise
@@ -157,6 +157,16 @@ class MemoryEntry(RememberedTurn):
     autonomous: bool
     promise_status: Literal["pending", "claimed", "fulfilled", "unfulfilled", "handed_off"] | None
     promise_subject: str | None
+    promise_kind: Literal["visit", "date", "phone_message"] | None = None
+    action: Literal["hug", "high_five"] | None = None
+    action_outcome: Literal["queued", "rejected"] | None = None
+
+
+class ActionReceipt(PromiseScope):
+    operation_id: UUID
+    sim_id: SimId
+    action: Literal["hug", "high_five"]
+    outcome: Literal["queued", "rejected"]
 
 
 class PhoneLine(BaseModel):
@@ -395,10 +405,16 @@ def fixture_reply(request, previous_turns, memories):
         reply = ("Помню: " if request.prompt.lower().startswith("помнишь") else "I remember: ") + (
             memories[0].get("memory") or memories[0]["player_message"]
         )[:360]
-        if memories[0].get("outcome") in ("fulfilled", "unfulfilled", "handed_off"):
-            result = {"fulfilled": "Встреча состоялась.", "unfulfilled": "Встреча не состоялась.",
-                      "handed_off": "Мы передали приглашение игре."}
-            reply = (reply[:340].rstrip() + " " + result[memories[0]["outcome"]])[:400]
+        event = memories[0]
+        result = {
+            ("visit", "arrived"): "Визит состоялся.",
+            ("visit", "visit_unavailable"): "Визит не состоялся.",
+            ("visit", "unfulfilled"): "Визит не подтверждён.",
+            ("phone_message", "message_shown"): "Сообщение было доставлено.",
+            ("date", "date_queued"): "Игра приняла приглашение. Итог свидания неизвестен.",
+        }.get((event.get("event_kind"), event.get("outcome")))
+        if result:
+            reply = (reply[:340].rstrip() + " " + result)[:400]
     plan = None
     if request.plans_allowed and memory:
         if any(word in phrase for word in ("напиш", "text you", "message you", "приду", "visit")):
@@ -552,10 +568,12 @@ async def prepare_turn(conn, request, payload):
         scope = request.branch_id, request.actor_sim_id, request.sim_id
         memories = await recall_events(conn, *scope)
         words = memory_terms(request.prompt)
-        if PROVIDER and words and len(memories) < 3:
-            hits = await read_memory(conn, *scope, words, 7)
-            memories.extend(turn for turn in hits if turn not in previous)
-            memories = memories[:3]
+        if PROVIDER and words:
+            already_recalled = {(row["player_message"], row["recipient_reply"]) for row in [*previous, *memories]}
+            for hit in await read_memory(conn, *scope, words, 5):
+                if (hit["player_message"], hit["recipient_reply"]) not in already_recalled:
+                    memories.append(dict(hit, provenance="dialogue_excerpt"))
+                    break
     cursor = await conn.execute(
         """INSERT INTO townwhisper_turn_job (operation_id, request, status) VALUES (%s, %s, 'pending')
            ON CONFLICT (operation_id) DO UPDATE SET status = 'pending', updated_at = clock_timestamp()
@@ -607,6 +625,20 @@ async def create_turn(request: TurnRequest, authorization: str = Header(default=
                                         or request.actor_sim_id == request.sim_id):
         raise HTTPException(status_code=422, detail="Phone messages require a saved pair")
     return (await store_turns([request]))[0]
+
+
+@app.post("/v1/dialogue/action-receipt")
+async def action_receipt(request: ActionReceipt, authorization: str = Header(default="")):
+    require_local_token(authorization)
+    try:
+        async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
+            outcome = await store_action_receipt(conn, request)
+    except psycopg.Error as error:
+        logger.warning("Action receipt failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
+        raise HTTPException(status_code=503, detail="Dialogue storage unavailable") from None
+    if outcome is None:
+        raise HTTPException(status_code=409, detail="Action receipt does not match the stored turn")
+    return {"outcome": outcome}
 
 
 @app.post("/v1/dialogue/scene", response_model=SceneResponse, response_model_exclude_none=True)

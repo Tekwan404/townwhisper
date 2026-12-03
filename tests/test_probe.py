@@ -318,6 +318,55 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(self.api("/v1/memory/erase", dict(scope, mode="pair")), {"erased": 2})
         self.assertEqual(self.api("/v1/phone/thread", scope), {"messages": []})
 
+    def test_recall_distinguishes_confirmed_visit_from_failed_plan_and_dialogue_note(self):
+        pair = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "51", "sim_id": "52"}
+        actor = {key: value for key, value in pair.items() if key != "sim_id"}
+        for at, result in ((120, "arrived"), (125, "arrived"), (130, "arrived"), (135, "visit_unavailable")):
+            visit = dict(pair, operation_id=self.payload()["operation_id"], game_minute=at,
+                         kind="visit", when="now", place="home", eligible=True, adults=True,
+                         busy=False, friendship=40, romance=0, mood="comfortable", channel="phone")
+            self.assertTrue(self.api("/v1/invitations", visit)["accepted"])
+            self.api("/v1/promises/due", dict(actor, game_minute=at))
+            self.api("/v1/promises/receipt", dict(actor, operation_id=visit["operation_id"], result=result))
+        self.send(dict(self.payload(), **pair, prompt="Обещаю принести чай."))
+
+        with patch("server.PROVIDER", Mock(timeout=3)), patch("server.request_reply", new_callable=AsyncMock) as model:
+            model.return_value = {"say": "Помню.", "emotion": "neutral", "action": "none", "memory": None, "importance": 0}
+            self.send(dict(self.payload(), **pair, prompt="Помнишь наш визит?"))
+            recalled = model.call_args.args[1]["remembered_dialogue"]
+            self.assertEqual([(row["provenance"], row.get("event_kind"), row.get("outcome")) for row in recalled], [
+                ("game_receipt", "visit", "arrived"), ("game_receipt", "visit", "visit_unavailable"),
+                ("dialogue_note", None, None),
+            ])
+            self.send(dict(self.payload(), **dict(pair, branch_id=str(uuid.uuid4())), prompt="Помнишь наш визит?"))
+            self.assertEqual(model.call_args.args[1]["remembered_dialogue"], [])
+
+    def test_action_receipt_is_idempotent_scoped_and_recalled_as_queue_outcome(self):
+        pair = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "51", "sim_id": "52"}
+        turn = dict(self.payload(), **pair, prompt="Давай обнимемся.")
+        self.assertEqual(self.send(turn)["action"], "hug")
+        path = "/v1/dialogue/action-receipt"
+        receipt = dict(pair, operation_id=turn["operation_id"], action="hug", outcome="rejected")
+        for invalid in (dict(receipt, sim_id="53"), dict(receipt, action="high_five")):
+            with self.assertRaises(HTTPError) as error:
+                self.api(path, invalid)
+            self.assertEqual(error.exception.code, 409)
+            error.exception.close()
+        self.assertEqual(self.api(path, receipt), {"outcome": "rejected"})
+        self.assertEqual(self.api(path, receipt), {"outcome": "rejected"})
+        with self.assertRaises(HTTPError) as conflict:
+            self.api(path, dict(receipt, outcome="queued"))
+        self.assertEqual(conflict.exception.code, 409)
+        conflict.exception.close()
+        entry = self.api("/v1/memory/entries", pair)["entries"][0]
+        self.assertEqual((entry["action"], entry["action_outcome"]), ("hug", "rejected"))
+        with patch("server.PROVIDER", Mock(timeout=3)), patch("server.request_reply", new_callable=AsyncMock) as model:
+            model.return_value = {"say": "Помню.", "emotion": "neutral", "action": "none", "memory": None, "importance": 0}
+            self.send(dict(self.payload(), **pair, prompt="Что было?"))
+            event = model.call_args.args[1]["remembered_dialogue"][0]
+            self.assertEqual((event["provenance"], event["action"], event["action_outcome"]),
+                             ("game_receipt", "hug", "rejected"))
+
     def test_fixture_phone_shares_memory_and_respects_autonomy_limit(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "51", "sim_id": "52"}
         send = dict(self.payload(), **scope, channel="phone", prompt="Обещаю обнять тебя.")
