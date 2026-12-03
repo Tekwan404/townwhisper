@@ -13,6 +13,7 @@ package
     import flash.events.KeyboardEvent;
     import flash.text.TextField;
     import flash.text.TextFieldType;
+    import flash.text.TextFormat;
     import flash.events.TimerEvent;
     import flash.filters.DropShadowFilter;
     import flash.geom.Matrix;
@@ -38,8 +39,8 @@ package
         private static const CONTACTS_HEX:String = "0xbe0cca8351ab42b7";
         private static const SETTINGS_ID:String = "11975403884092785944";
         private static const SETTINGS_HEX:String = "0xa6312e62592f0518";
-        private static const PALETTES:Array = [[0x273953, TownwhisperTheme.SURFACE, TownwhisperTheme.PANEL], [0x493C61, 0x544364, 0x242337]];
-        private static const TILE_COLORS:Array = [0x3B635E, 0x535481, 0x82584F, 0x43647D, 0x6E554C, 0x69577F];
+        private static const PALETTES:Array = [[0x244552, 0x1C3342, 0x12212F], [0x483B53, 0x302C42, 0x232439]];
+        private static const TILE_COLORS:Array = [0x31534C, 0x3E4567, 0x644843, 0x304B63, 0x375850, 0x504764];
         private static var theme:int = 0;
         private static var hotkeyStage:Stage;
         private static var launcher:DisplayObject;
@@ -290,30 +291,30 @@ package
             addChild(frame);
             var gradient:Matrix = new Matrix();
             gradient.createGradientBox(WIDTH, HEIGHT, 1.15);
-            frame.graphics.lineStyle(2, 0x88A2BE);
+            frame.graphics.lineStyle(1.7, 0x83A4AE);
             frame.graphics.beginGradientFill(GradientType.LINEAR, PALETTES[theme], [1, 1, 1], [0, 130, 255], gradient);
             frame.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 52);
             frame.graphics.endFill();
-            filters = [new DropShadowFilter(10, 90, 0x101626, .65, 20, 20)];
+            filters = [new DropShadowFilter(7, 90, 0x101626, .52, 18, 18)];
             var details:Shape = new Shape();
             addChild(details);
-            capsule(details.graphics, 130, 13, 68, 4, 0x9FB3C5);
-            capsule(details.graphics, 119, 448, 90, 3, 0x789BA8);
-            label(this, "TOWNWHISPER", 21, 33, 1.4, GOLD);
-            pill(274, 27, 33, 29, "X", closePhone);
+            capsule(details.graphics, 139, 12, 50, 3, 0x85A5AE);
+            capsule(details.graphics, 134, 448, 60, 3, 0x668A97);
+            label(this, "Townwhisper", 23, 30, 1.12, GOLD);
+            pill(273, 28, 33, 29, "×", closePhone);
 
             var home:Boolean = !screens.length;
             var section:InteractionCategory = home ? null : screens[screens.length - 1] as InteractionCategory;
             var navTitle:String = home ? "Телефон" : section ? String(section.displayText) : "Действия";
-            label(this, shortText(navTitle, home ? 18 : 24), 21, 63, home ? 2.8 : 1.9, INK);
+            label(this, navTitle, 22, 56, home ? 2.55 : 1.9, INK, 280);
             if (home) drawHome();
             else drawActions(section);
         }
 
         private function drawHome():void
         {
-            pill(225, 102, 40, 31, quiet ? "ТИХО" : "ЗВУК", toggleSilence);
-            pill(269, 102, 39, 31, "ЦВЕТ", changeTheme);
+            pill(203, 103, 50, 28, quiet ? "Тихо" : "Звук", toggleSilence);
+            pill(258, 103, 49, 28, "Цвет", changeTheme);
             pill(106, 407, 143, 27, "Состояние", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.status");
             });
@@ -330,10 +331,15 @@ package
             var title:String = category ? String(category.displayText) : "Действия";
             var isMessenger:Boolean = category != null && (/^(общение|социальное|social|communication|chat)$/i.test(title) ||
                 String(Object(category).CategoryInfo.key) == "105919");
-            var tile:Sprite = widget(20 + (slot % 3) * 98, 151 + int(slot / 3) * 117, 91, 107,
+            var messageLabel:TextField;
+            var tile:Sprite = widget(20 + (slot % 3) * 98, 143 + int(slot / 3) * 115, 91, 104,
                                      TILE_COLORS[index % TILE_COLORS.length],
                                      function():void {
-                                         if (isMessenger) CommunicationManager.PostServerCommand("townwhisper.phone_home", "inbox");
+                                         if (isMessenger)
+                                         {
+                                             messageLabel.text = "Открываем…";
+                                             CommunicationManager.PostServerCommand("townwhisper.phone_home", "inbox");
+                                         }
                                          else openSection(category);
                                      });
             if (isMessenger)
@@ -342,24 +348,31 @@ package
                 art.y = 5;
                 MessengerVisuals.dialogueIcon(art.graphics);
                 tile.addChild(art);
-                label(tile, "Сообщения", 7, 68, 1.0, INK);
+                messageLabel = centeredText(tile, "Сообщения", 5, 65, 81, 13);
                 if (unreadCount)
                 {
-                    capsule(tile.graphics, 62, 5, 25, 20, MessengerVisuals.ACCENT);
+                    var badgeLayer:Shape = new Shape();
+                    capsule(badgeLayer.graphics, 60, 4, 27, 19, MessengerVisuals.MINT);
+                    tile.addChild(badgeLayer);
                     var badge:String = unreadCount > 99 ? "99+" : String(unreadCount);
-                    label(tile, badge, 66, 12, 1.0, INK);
+                    label(tile, badge, 63, 4, 1.0, MessengerVisuals.PANEL, 23);
                 }
                 return;
             }
             var icon:Bitmap = PhoneIconAtlas.forCategory(title, category == null);
-            icon.width = icon.height = 53;
-            icon.x = 19;
-            icon.y = 5;
+            icon.width = icon.height = 52;
+            icon.x = 19.5;
+            icon.y = 7;
             tile.addChild(icon);
             var lines:Array = SpeechLettering.wrap(title, 13);
-            for (var line:int = 0; line < Math.min(3, lines.length); line++)
-                label(tile, lines[line], 7, 62 + line * 12, 1.0, INK);
-            if (category && category.ShouldDisplayNotification()) capsule(tile.graphics, 71, 10, 8, 8, GOLD);
+            for (var line:int = 0; line < Math.min(2, lines.length); line++)
+                centeredText(tile, lines[line], 5, 65 + line * 14, 81, 13);
+            if (category && category.ShouldDisplayNotification())
+            {
+                var dot:Shape = new Shape();
+                capsule(dot.graphics, 73, 9, 8, 8, GOLD);
+                tile.addChild(dot);
+            }
         }
 
         private function drawActions(section:InteractionCategory):void
@@ -387,11 +400,16 @@ package
             var row:Sprite = widget(20, top, 288, 37, highlighted ? 0x6E554C : 0x294959, callback);
             var lines:Array = SpeechLettering.wrap(title, 38);
             var y:int = detail || lines.length > 1 ? 7 : 14;
-            label(row, lines[0], 10, y, 1.1, disabled ? MUTED : INK);
-            if (detail) label(row, shortText(detail, 42), 10, 21, 1, MUTED);
-            else if (lines.length > 1) label(row, shortText(lines.slice(1).join(" "), 38), 10, 21, 1.1, INK);
-            if (child) label(row, ">", 274, 13, 1.2, GOLD);
-            else if (entry.display_notification) capsule(row.graphics, 273, 12, 6, 6, GOLD);
+            label(row, lines[0], 10, y - 3, 1.1, disabled ? MUTED : INK, 250);
+            if (detail) label(row, detail, 10, 18, 1, MUTED, 250);
+            else if (lines.length > 1) label(row, lines.slice(1).join(" "), 10, 18, 1.1, INK, 250);
+            if (child) label(row, ">", 270, 9, 1.2, GOLD, 15);
+            else if (entry.display_notification)
+            {
+                var dot:Shape = new Shape();
+                capsule(dot.graphics, 273, 12, 6, 6, GOLD);
+                row.addChild(dot);
+            }
         }
 
         private function drawPager(total:int):void
@@ -420,13 +438,13 @@ package
         private function actionChip(x:Number, y:Number, width:Number, title:String, click:Function):void
         {
             var item:Sprite = widget(x, y, width, 31, 0x42665C, click);
-            label(item, title, 12, 10, 1.4, INK);
+            label(item, title, 10, 6, 1.4, INK, width - 18);
         }
 
         private function pill(x:Number, y:Number, width:Number, height:Number, title:String, click:Function):void
         {
             var item:Sprite = widget(x, y, width, height, 0x314F60, click);
-            label(item, title, (width - title.length * 8) / 2, (height - 10) / 2, 1.35, INK);
+            centeredText(item, title, 3, (height - 18) / 2, width - 6, 13);
         }
 
         private function widget(x:Number, y:Number, width:Number, height:Number, tint:uint, click:Function):Sprite
@@ -446,16 +464,28 @@ package
             target.endFill();
         }
 
-        private function label(target:Sprite, value:String, x:Number, y:Number, size:Number, color:uint):void
+        private function label(target:Sprite, value:String, x:Number, y:Number, size:Number, color:uint,
+                               width:Number = 180):void
         {
-            var glyphs:Shape = new Shape();
-            SpeechLettering.draw(glyphs.graphics, value, x, y, size, color);
-            target.addChild(glyphs);
+            MessengerVisuals.fit(MessengerVisuals.label(target, "", x, y, width, Math.round(size * 11), color), value);
         }
 
-        private function shortText(value:String, limit:int):String
+        private function centeredText(target:Sprite, value:String, x:Number, y:Number, width:Number, size:int):TextField
         {
-            return value.length > limit ? value.substr(0, limit - 3) + "..." : value;
+            var field:TextField = MessengerVisuals.label(target, "", x, y, width, size);
+            var format:TextFormat = field.defaultTextFormat;
+            format.align = "center";
+            field.defaultTextFormat = format;
+            field.text = value;
+            while (size > 11 && field.textWidth + 4 > field.width)
+            {
+                format.size = --size;
+                field.defaultTextFormat = format;
+                field.setTextFormat(format);
+            }
+            MessengerVisuals.fit(field, value);
+            return field;
         }
+
     }
 }

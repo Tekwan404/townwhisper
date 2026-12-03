@@ -13,6 +13,7 @@ package
     import flash.events.TimerEvent;
     import flash.filters.DropShadowFilter;
     import flash.text.TextField;
+    import flash.text.TextFormat;
     import flash.text.TextFieldType;
     import flash.ui.Keyboard;
     import flash.utils.Timer;
@@ -36,6 +37,8 @@ package
         private static var styleIndex:int;
         private static var threadMode:Boolean;
         private static var threadFields:Array;
+        private static var threadScroll:Number;
+        private static var threadScrollMax:Number;
         private static var phonePending:Boolean;
         private static var pendingText:String = "";
         private static var pendingStatus:String = "";
@@ -51,11 +54,11 @@ package
         private static var fade:Timer;
         private static var expires:Timer;
         private static var pending:Array = [];
-        private static var body:Shape;
-        private static var lines:Array;
+        private static const BUBBLE_WIDTH:int = 324;
+        private static var body:TextField;
+        private static var speechText:String;
         private static var revealTimer:Timer;
-        private static var revealLine:int;
-        private static var revealColumn:int;
+        private static var revealIndex:int;
         private static var bubbleHeight:int;
         private static var emotionIcon:Shape;
         private static var typing:Shape;
@@ -163,9 +166,10 @@ package
             composer.mouseEnabled = true;
             viewport.addChild(composer);
             TownwhisperTheme.panel(composer, WIDTH, HEIGHT);
-            lettering(composer, invitation == "visit" ? "В гости" : invitation == "date" ? "Свидание" : "Разговор с", 20, 19, 1.3, GOLD);
-            lettering(composer, speaker.substr(0, 31), 20, 39, 1.85, INK);
-            button(composer, 364, 16, 32, "X", cancel);
+            MessengerVisuals.label(composer, invitation == "visit" ? "В гости" : invitation == "date" ?
+                                   "Свидание" : "Разговор с", 20, 14, 280, 14, GOLD);
+            MessengerVisuals.fit(MessengerVisuals.label(composer, "", 20, 37, 334, 23), speaker);
+            MessengerVisuals.chip(composer, 362, 16, 34, "×", cancel);
             input = new TextField();
             input.type = TextFieldType.INPUT;
             input.x = 20;
@@ -182,7 +186,7 @@ package
             composer.addChild(input);
             styleIndex = Math.max(0, STYLES.indexOf(style));
             styleButton = button(composer, 20, 158, 114, STYLE_LABELS[styleIndex], changeStyle);
-            lettering(composer, invitation == "" ? "До 500" : "Через час?", 145, 169, 1.05, GOLD);
+            if (invitation != "") MessengerVisuals.label(composer, "Через час?", 146, 166, 93, 13, GOLD);
             button(composer, 243, 158, 153, "Отправить", send);
             viewport.addEventListener(Event.RESIZE, positionComposer);
             positionComposer();
@@ -192,10 +196,15 @@ package
 
         private static function thread(fields:Array, keepState:Boolean = false):void
         {
-            var wasSending:Boolean = phonePending && pendingText != "";
-            var draft:String = threadMode && session == fields[1] && input ? input.text : "";
-            var keepFocus:Boolean = !threadMode || (input && viewport.focus == input);
-            closeComposer();
+            var sameThread:Boolean = threadMode && session == fields[1];
+            var samePage:Boolean = sameThread && threadFields[4] == fields[4] && threadFields[5] == fields[5];
+            var keepScroll:Boolean = samePage && threadScrollMax - threadScroll > 24;
+            var wasSending:Boolean = sameThread && phonePending && pendingText != "";
+            var draft:String = sameThread && input ? input.text : "";
+            var keepFocus:Boolean = sameThread && input && viewport.focus == input;
+            var selectionStart:int = keepFocus ? input.selectionBeginIndex : draft.length;
+            var selectionEnd:int = keepFocus ? input.selectionEndIndex : draft.length;
+            closeComposer(sameThread);
             threadFields = fields;
             if (!keepState)
             {
@@ -207,11 +216,13 @@ package
             session = fields[1];
             threadMode = true;
             composer = new Sprite();
-            MessengerVisuals.box(composer.graphics, 0, 0, 360, 568, 36, MessengerVisuals.PANEL);
+            MessengerVisuals.screen(composer);
+            MessengerVisuals.divider(composer, 62);
+            MessengerVisuals.divider(composer, 450);
             MessengerVisuals.chip(composer, 14, 17, 35, "<", function():void { sendThreadCommand("back"); closeComposer(); });
             MessengerVisuals.portrait(composer, fields[2], 58, 9, 48);
-            MessengerVisuals.label(composer, fields[3], 117, 9, 188, 21);
-            MessengerVisuals.label(composer, phonePending ? "печатает…" : "", 118, 35, 177, 14, MessengerVisuals.MUTED);
+            MessengerVisuals.fit(MessengerVisuals.label(composer, "", 111, 12, 190, 18), fields[3]);
+            MessengerVisuals.label(composer, phonePending ? "Ждём ответ…" : "", 118, 36, 177, 13, MessengerVisuals.MUTED);
             MessengerVisuals.chip(composer, 306, 17, 39, "···", function():void {
                 if (menu.visible) menu.visible = false;
                 else menu.visible = true;
@@ -236,13 +247,19 @@ package
                 if (fields[i+2] && stamp != fields[i+2])
                 {
                     stamp = fields[i+2];
-                    MessengerVisuals.label(content, stamp, 109, y, 160, 12, MessengerVisuals.MUTED);
-                    y += 22;
+                    var stampLabel:TextField = MessengerVisuals.label(content, stamp, 65, y, 204, 12, MessengerVisuals.MUTED);
+                    var stampFormat:TextFormat = stampLabel.defaultTextFormat;
+                    stampFormat.align = "center";
+                    stampLabel.setTextFormat(stampFormat);
+                    y += 23;
                 }
                 var outgoing:Boolean = fields[i] == "1";
+                var grouped:Boolean = i + 5 < fields.length && fields[i+5] == fields[i] &&
+                                      fields[i+7] == fields[i+2] && !fields[i+4];
                 var status:String = fields[i+3] == "read" ? "Прочитано" :
                     fields[i+3] == "delivered" ? "Доставлено" : "";
-                y = addBubble(content, y, fields[i+1], outgoing, status, !keepState && wasSending && i + 5 == fields.length);
+                y = addBubble(content, y, fields[i+1], outgoing, grouped ? "" : status,
+                              !keepState && wasSending && i + 5 == fields.length, grouped);
                 if (fields[i+4]) y = addCard(content, y, fields[i+4], false);
             }
             if (fields[6] == "1") y = addCard(content, y, "Свидание · выберите место", true);
@@ -267,12 +284,13 @@ package
             if (y <= 3) MessengerVisuals.label(content, "Напишите первое сообщение", 50, 37, 278, 16, MessengerVisuals.MUTED);
             const viewHeight:int = 390;
             var maxScroll:Number = Math.max(0, y - viewHeight);
-            var offset:Number = fields[5] == "1" ? 0 : maxScroll;
-            scroller.scrollRect = new Rectangle(0, offset, 334, viewHeight);
+            threadScroll = keepScroll ? Math.min(threadScroll, maxScroll) : fields[5] == "1" ? 0 : maxScroll;
+            threadScrollMax = maxScroll;
+            scroller.scrollRect = new Rectangle(0, threadScroll, 334, viewHeight);
             scroller.addEventListener(MouseEvent.MOUSE_WHEEL, function(event:MouseEvent):void {
                 event.stopPropagation();
-                offset = Math.max(0, Math.min(maxScroll, offset - event.delta * 22));
-                scroller.scrollRect = new Rectangle(0, offset, 334, viewHeight);
+                threadScroll = Math.max(0, Math.min(maxScroll, threadScroll - event.delta * 22));
+                scroller.scrollRect = new Rectangle(0, threadScroll, 334, viewHeight);
             });
 
             MessengerVisuals.chip(composer, 14, 462, 136, "Позвать в гости", function():void { prefill("Приходи в гости"); });
@@ -287,18 +305,28 @@ package
             input.text = draft;
             bindInput();
             composer.addChild(input);
+            var hint:TextField = MessengerVisuals.label(composer, "Сообщение", 24, 516, 245, 15, MessengerVisuals.MUTED);
+            hint.visible = !draft && !keepFocus;
+            input.addEventListener(FocusEvent.FOCUS_IN, function(e:FocusEvent):void { hint.visible = false; });
+            input.addEventListener(FocusEvent.FOCUS_OUT, function(e:FocusEvent):void { hint.visible = !TextField(e.currentTarget).text; });
             var sendButton:Sprite = TownwhisperTheme.button(composer, 307, 503, 40, 48, send, true, MessengerVisuals.ACCENT);
-            sendButton.graphics.lineStyle(2.5, MessengerVisuals.INK, 1, true);
-            sendButton.graphics.moveTo(20, 33); sendButton.graphics.lineTo(20, 13);
-            sendButton.graphics.moveTo(12, 21); sendButton.graphics.lineTo(20, 13); sendButton.graphics.lineTo(28, 21);
+            var arrow:Shape = new Shape();
+            arrow.graphics.lineStyle(2.5, MessengerVisuals.INK, 1, true);
+            arrow.graphics.moveTo(20, 33); arrow.graphics.lineTo(20, 13);
+            arrow.graphics.moveTo(12, 21); arrow.graphics.lineTo(20, 13); arrow.graphics.lineTo(28, 21);
+            sendButton.addChild(arrow);
 
             MessengerVisuals.box(menu.graphics, 183, 56, 158, 86, 20, MessengerVisuals.PANEL);
             MessengerVisuals.chip(menu, 192, 65, 138, "Профиль", function():void { sendThreadCommand("profile"); });
             MessengerVisuals.chip(menu, 192, 103, 138, "Память", function():void { sendThreadCommand("memory"); });
             composer.addChild(menu);
-            if (!keepState) MessengerVisuals.animate(composer);
             TownwhisperPhoneScreen.present(composer, function():void {
-                if (keepFocus) focusInput();
+                if (!sameThread) MessengerVisuals.animate(composer, 0);
+                if (keepFocus)
+                {
+                    focusInput();
+                    input.setSelection(selectionStart, selectionEnd);
+                }
                 if (!keepState) CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-thread-received");
             }, true);
         }
@@ -325,7 +353,8 @@ package
             CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + session + "x" + action);
         }
 
-        private static function addBubble(owner:Sprite, y:Number, text:String, outgoing:Boolean, status:String, animate:Boolean = false):Number
+        private static function addBubble(owner:Sprite, y:Number, text:String, outgoing:Boolean, status:String,
+                                          animate:Boolean = false, grouped:Boolean = false):Number
         {
             var bubble:Sprite = new Sprite();
             var width:Number = Math.max(87, Math.min(256, text.length * 7.7 + 37));
@@ -334,15 +363,17 @@ package
             owner.addChild(bubble);
             var line:TextField = MessengerVisuals.label(bubble, text, 12, 6, width - 24, 16, MessengerVisuals.INK, true);
             var height:Number = Math.max(33, line.height + 12);
-            MessengerVisuals.box(bubble.graphics, 0, 0, width, height, 24,
-                                  outgoing ? MessengerVisuals.ACCENT : MessengerVisuals.SURFACE);
+            var color:uint = outgoing ? MessengerVisuals.ACCENT : MessengerVisuals.SURFACE;
+            MessengerVisuals.box(bubble.graphics, 0, 0, width, height, 24, color);
+            if (!grouped)
+                MessengerVisuals.box(bubble.graphics, outgoing ? width - 12 : 0, height - 12, 12, 12, 5, color);
             if (status)
             {
                 MessengerVisuals.label(bubble, status, Math.max(6, width - 84), height + 1, 84, 11, MessengerVisuals.MUTED);
                 height += 17;
             }
             if (animate) MessengerVisuals.animate(bubble);
-            return y + height + 7;
+            return y + height + (grouped ? 3 : 8);
         }
 
         private static function addCard(owner:Sprite, y:Number, value:String, choose:Boolean):Number
@@ -350,10 +381,21 @@ package
             var card:Sprite = new Sprite();
             card.x = 3; card.y = y;
             owner.addChild(card);
-            var title:TextField = MessengerVisuals.label(card, value, 13, 9, 249, 15, MessengerVisuals.MINT, true);
-            var height:Number = title.height + (choose ? 55 : 18);
-            MessengerVisuals.box(card.graphics, 0, 0, 275, height, 20, MessengerVisuals.SURFACE);
-            if (choose) MessengerVisuals.chip(card, 13, title.height + 13, 147, "Выбрать место", function():void {
+            var split:int = value.indexOf(" · ");
+            var title:String = split >= 0 ? value.slice(0, split) : value;
+            var detail:String = split >= 0 ? value.slice(split + 3) : "";
+            MessengerVisuals.label(card, title, 43, 8, 217, 16, MessengerVisuals.AMBER);
+            var detailLine:TextField = MessengerVisuals.label(card, detail, 43, 31, 218, 14, MessengerVisuals.INK, true);
+            var bottom:Number = detail ? 38 + detailLine.height : 36;
+            var height:Number = bottom + (choose ? 40 : 4);
+            MessengerVisuals.box(card.graphics, 0, 0, 275, height, 23, 0x323A42);
+            card.graphics.lineStyle(1.5, MessengerVisuals.AMBER);
+            card.graphics.drawRoundRect(14, 14, 19, 17, 4);
+            card.graphics.moveTo(14, 20); card.graphics.lineTo(33, 20);
+            card.graphics.moveTo(19, 12); card.graphics.lineTo(19, 17);
+            card.graphics.moveTo(28, 12); card.graphics.lineTo(28, 17);
+            card.graphics.lineStyle();
+            if (choose) MessengerVisuals.chip(card, 43, bottom, 154, "Выбрать место", function():void {
                 sendThreadCommand("dateplace");
             });
             return y + height + 8;
@@ -390,9 +432,7 @@ package
         private static function changeStyle():void
         {
             styleIndex = (styleIndex + 1) % STYLES.length;
-            styleButton.removeChildAt(0);
-            var title:String = STYLE_LABELS[styleIndex];
-            lettering(styleButton, title, (114 - title.length * 9) / 2, 11, 1.5, INK);
+            TextField(styleButton.getChildAt(0)).text = STYLE_LABELS[styleIndex];
         }
 
         private static const OPTION_LABELS:Object = {
@@ -600,7 +640,7 @@ package
             closeComposer();
         }
 
-        private static function closeComposer():void
+        private static function closeComposer(replacing:Boolean = false):void
         {
             if (!composer) return;
             if (dotsTimer) { dotsTimer.stop(); dotsTimer = null; }
@@ -615,7 +655,7 @@ package
                 input.removeEventListener(KeyboardEvent.KEY_UP, consumeKey);
             }
             viewport.removeEventListener(Event.RESIZE, positionComposer);
-            TownwhisperPhoneScreen.discard(composer);
+            if (!replacing) TownwhisperPhoneScreen.discard(composer);
             if (composer.parent) composer.parent.removeChild(composer);
             composer = null;
             styleButton = null;
@@ -683,35 +723,44 @@ package
         {
             if (!EMOTIONS.hasOwnProperty(emotion)) emotion = "neutral";
             var palette:Array = EMOTIONS[emotion];
-            lines = SpeechLettering.wrap(text, 33);
-            revealLine = revealColumn = 0;
-            var height:int = 51 + lines.length * 15;
-            bubbleHeight = height;
+            speechText = text;
+            revealIndex = 0;
             anchor = new Sprite();
             var canReply:Boolean = !player && /^[0-9a-f]{32}$/.test(continuation);
             anchor.mouseEnabled = false;
             anchor.mouseChildren = canReply;
             card = new Sprite();
             card.mouseEnabled = false;
-            card.x = -175;
+            body = MessengerVisuals.label(card, text, 16, 43, BUBBLE_WIDTH - 32, 17, 0x272132, true);
+            var textHeight:int = Math.ceil(body.textHeight) + 6;
+            body.autoSize = "none";
+            body.height = textHeight;
+            body.text = "";
+            var height:int = 54 + textHeight;
+            bubbleHeight = height;
+            card.x = -BUBBLE_WIDTH / 2;
             card.y = -height - 13;
-            card.graphics.lineStyle(1, palette[0], .85);
+            card.graphics.lineStyle(1.2, palette[0], .78);
             card.graphics.beginFill(palette[1], style == "whisper" ? .88 : 1);
-            card.graphics.drawRoundRect(0, 0, 350, height, style == "shout" ? 9 : style == "thought" ? 48 : 30);
+            card.graphics.drawRoundRect(0, 0, BUBBLE_WIDTH, height, style == "shout" ? 10 : style == "thought" ? 50 : 34);
             card.graphics.endFill();
+            var trim:Shape = new Shape();
+            MessengerVisuals.box(trim.graphics, 15, 36, BUBBLE_WIDTH - 30, 2, 2, palette[0]);
+            card.addChild(trim);
             var tail:Shape = new Shape();
             tail.graphics.beginFill(palette[1]);
+            var center:Number = BUBBLE_WIDTH / 2;
             if (style == "thought")
             {
-                tail.graphics.drawCircle(175, height + 3, 5);
-                tail.graphics.drawCircle(175, height + 13, 3);
+                tail.graphics.drawCircle(center, height + 3, 5);
+                tail.graphics.drawCircle(center, height + 13, 3);
             }
             else
             {
-                tail.graphics.moveTo(163, height - 2);
-                tail.graphics.lineTo(style == "shout" ? 183 : 175, height + 12);
-                tail.graphics.lineTo(187, height - 2);
-                tail.graphics.lineTo(163, height - 2);
+                tail.graphics.moveTo(center - 12, height - 2);
+                tail.graphics.curveTo(center - 7, height + 1, center + (style == "shout" ? 7 : 0), height + 12);
+                tail.graphics.curveTo(center + 7, height + 1, center + 12, height - 2);
+                tail.graphics.lineTo(center - 12, height - 2);
             }
             tail.graphics.endFill();
             card.addChild(tail);
@@ -721,17 +770,15 @@ package
             drawMood(face, emotion);
             card.addChild(face);
             emotionIcon = face;
-            lettering(card, speaker.substr(0, canReply ? 14 : 28), 41, 16, 1.65, palette[0]);
+            MessengerVisuals.fit(MessengerVisuals.label(card, "", 42, 10, canReply ? 165 : 264, 17, palette[0]), speaker);
             if (canReply)
             {
-                var reply:Sprite = button(card, 215, 8, 121, "Продолжить", function():void {
+                var reply:Sprite = MessengerVisuals.chip(card, 213, 6, 100, "Продолжить", function():void {
                     if (reply.parent) reply.parent.removeChild(reply);
                     CommunicationManager.PostServerCommand("townwhisper.continue", "r" + continuation);
                 });
-                reply.scaleY = .76;
+                reply.scaleY = .86;
             }
-            body = new Shape();
-            card.addChild(body);
             typing = new Shape();
             for (var dot:int = 0; dot < 3; dot++)
             {
@@ -795,7 +842,7 @@ package
             emotionIcon.x = 23 * (1 - pulse);
             emotionIcon.y = 23 * (1 - pulse);
             card.scaleX = card.scaleY = .92 + .08 * progress;
-            card.x = -175 * card.scaleX;
+            card.x = -BUBBLE_WIDTH / 2 * card.scaleX;
             card.y = -bubbleHeight * card.scaleY - 13;
         }
 
@@ -808,19 +855,14 @@ package
                 card.removeChild(typing);
                 typing = null;
             }
-            var remaining:int = 2;
-            while (remaining > 0 && revealLine < lines.length)
+            revealIndex = Math.min(speechText.length, revealIndex + 2);
+            if (revealIndex < speechText.length)
             {
-                var line:String = lines[revealLine];
-                var count:int = Math.min(remaining, line.length - revealColumn);
-                if (count > 0)
-                    SpeechLettering.draw(body.graphics, line.substr(revealColumn, count),
-                                          18 + revealColumn * 8.88, 42 + revealLine * 15, 1.48, 0x272132);
-                remaining -= count;
-                revealColumn += count;
-                if (revealColumn >= line.length) { revealLine++; revealColumn = 0; }
+                var last:int = speechText.charCodeAt(revealIndex - 1);
+                if (last >= 0xD800 && last <= 0xDBFF) revealIndex++;
             }
-            if (revealLine >= lines.length) revealTimer.stop();
+            body.text = speechText.substr(0, revealIndex);
+            if (revealIndex >= speechText.length) revealTimer.stop();
         }
 
         private static function beginExit(event:TimerEvent):void
@@ -846,22 +888,21 @@ package
             CommunicationManager.CallGameService("UnbindDisplayObject", {displayObject:anchor});
             if (anchor.parent) anchor.parent.removeChild(anchor);
             anchor = card = null;
+            body = null;
+            speechText = null;
             emotionIcon = typing = null;
         }
 
         private static function clear(ignored:Object = null):void { pending.length = 0; closeComposer(); dismissSpeech(); }
 
-        private static function lettering(owner:Sprite, text:String, x:Number, y:Number, size:Number, color:uint):void
-        {
-            var layer:Shape = new Shape();
-            SpeechLettering.draw(layer.graphics, text, x, y, size, color);
-            owner.addChild(layer);
-        }
-
         private static function button(owner:Sprite, x:Number, y:Number, width:Number, title:String, click:Function):Sprite
         {
             var item:Sprite = TownwhisperTheme.button(owner, x, y, width, 36, click);
-            lettering(item, title, Math.max(4, (width - title.length * 9) / 2), 11, 1.5, INK);
+            var label:TextField = MessengerVisuals.label(item, title, 3, 7, width - 6, 16, INK);
+            var format:TextFormat = label.defaultTextFormat;
+            format.align = "center";
+            label.defaultTextFormat = format;
+            label.setTextFormat(format);
             return item;
         }
     }

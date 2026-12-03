@@ -1,11 +1,13 @@
 package
 {
     import flash.display.Graphics;
+    import flash.display.GradientType;
     import flash.display.Sprite;
     import flash.events.Event;
     import flash.events.TimerEvent;
     import flash.display.Shape;
     import flash.geom.Rectangle;
+    import flash.geom.Matrix;
     import flash.text.TextField;
     import flash.text.TextFieldAutoSize;
     import flash.utils.Timer;
@@ -16,13 +18,40 @@ package
     {
         public static const WIDTH:int = 360;
         public static const HEIGHT:int = 568;
-        public static const PANEL:uint = 0x142A31;
-        public static const SURFACE:uint = 0x213B43;
+        public static const PANEL:uint = 0x152531;
+        public static const SURFACE:uint = 0x243846;
         public static const INK:uint = 0xF5F5EA;
         public static const MUTED:uint = 0xB0C7CA;
-        public static const ACCENT:uint = 0x247B73;
+        public static const ACCENT:uint = 0x276C62;
         public static const MINT:uint = 0x9FE5D5;
         public static const ERROR:uint = 0x542F38;
+        public static const LINE:uint = 0x426071;
+        public static const AMBER:uint = 0xF5CD96;
+
+        public static function screen(owner:Sprite):void
+        {
+            var g:Graphics = owner.graphics;
+            var light:Matrix = new Matrix();
+            light.createGradientBox(WIDTH, HEIGHT, Math.PI * .44);
+            g.beginGradientFill(GradientType.LINEAR, [0x233E4B, PANEL, 0x111E2B], [1, 1, 1], [0, 105, 255], light);
+            g.drawRoundRect(0, 0, WIDTH, HEIGHT, 36);
+            g.endFill();
+            var frame:Shape = new Shape();
+            frame.graphics.lineStyle(1.5, 0x7794A0, .90);
+            frame.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 36);
+            owner.addChild(frame);
+            box(g, 150, 560, 60, 3, 3, LINE);
+        }
+
+        public static function divider(owner:Sprite, y:Number, left:Number = 16, right:Number = 344):void
+        {
+            var line:Shape = new Shape();
+            var g:Graphics = line.graphics;
+            g.lineStyle(1, LINE, .62);
+            g.moveTo(left, y);
+            g.lineTo(right, y);
+            owner.addChild(line);
+        }
 
         public static function box(g:Graphics, x:Number, y:Number, w:Number, h:Number, r:Number, color:uint):void
         {
@@ -51,6 +80,16 @@ package
             var chip:Sprite = TownwhisperTheme.button(owner, x, y, w, 31, action, false, SURFACE);
             label(chip, value, 9, 5, w - 12, 14);
             return chip;
+        }
+
+        public static function fit(field:TextField, value:String):void
+        {
+            field.text = value;
+            while (value.length > 1 && field.textWidth + 4 > field.width)
+            {
+                value = value.slice(0, -1);
+                field.text = value + "…";
+            }
         }
 
         public static function portrait(owner:Sprite, simId:String, x:Number, y:Number, size:int):void
@@ -85,7 +124,12 @@ package
                 function loadPortrait(e:Event):void
                 {
                     art.removeEventListener(Event.ADDED_TO_STAGE, loadPortrait);
-                    try { Utils.LoadSimThumbnail(image, simId, Utils.SIM_THUMBNAIL_TYPE_FACE); }
+                    try
+                    {
+                        image.imageRegion = new Rectangle(0, 0, size, size);
+                        image.smoothing = true;
+                        Utils.LoadSimThumbnail(image, simId, Utils.SIM_THUMBNAIL_TYPE_FACE);
+                    }
                     catch (loadError:Error) { portraitUnavailable(); }
                 }
                 art.addEventListener(Event.ADDED_TO_STAGE, loadPortrait);
@@ -102,11 +146,17 @@ package
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-portrait-unavailable");
         }
 
-        public static function animate(owner:Sprite):void
+        public static function animate(owner:Sprite, rise:Number = 4):void
         {
-            owner.alpha = .25;
+            var restingY:Number = owner.y;
+            owner.alpha = .55;
+            owner.y += rise;
             var timer:Timer = new Timer(25, 6);
-            timer.addEventListener(TimerEvent.TIMER, function(e:TimerEvent):void { owner.alpha = .25 + .125 * timer.currentCount; });
+            timer.addEventListener(TimerEvent.TIMER, function(e:TimerEvent):void {
+                var remaining:Number = 1 - timer.currentCount / 6;
+                owner.alpha = 1 - .45 * remaining * remaining;
+                owner.y = restingY + rise * remaining * remaining;
+            });
             timer.start();
         }
 

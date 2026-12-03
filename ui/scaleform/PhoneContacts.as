@@ -1,5 +1,6 @@
 package
 {
+    import flash.display.Shape;
     import flash.display.Sprite;
     import flash.events.Event;
     import flash.events.FocusEvent;
@@ -16,11 +17,12 @@ package
         private var search:TextField;
         private var debounce:Timer;
         private var data:Object;
+        private var loading:Sprite;
 
         public function PhoneContacts(directory:Object, close:Function)
         {
             data = directory;
-            MessengerVisuals.box(graphics, 0, 0, 360, 568, 36, MessengerVisuals.PANEL);
+            MessengerVisuals.screen(this);
             MessengerVisuals.chip(this, 16, 20, 34, "<", function():void {
                 if (data.inbox) close(); else go("inbox");
             });
@@ -28,14 +30,20 @@ package
             var gear:Sprite = new Sprite();
             MessengerVisuals.gearIcon(gear.graphics);
             settings.addChild(gear);
-            MessengerVisuals.label(this, data.inbox ? "Сообщения" : "Новое сообщение", 60, 16, 235, 24);
+            MessengerVisuals.label(this, data.inbox ? "Сообщения" : "Новое сообщение", 60, 20, 236, 22);
             MessengerVisuals.box(graphics, 16, 62, 328, 35, 18, MessengerVisuals.SURFACE);
-            search = MessengerVisuals.label(this, data.query, 27, 68, 301, 16);
+            var lens:Shape = new Shape();
+            lens.graphics.lineStyle(1.6, MessengerVisuals.MUTED);
+            lens.graphics.drawCircle(32, 78, 4.5);
+            lens.graphics.moveTo(35, 81);
+            lens.graphics.lineTo(39, 85);
+            addChild(lens);
+            search = MessengerVisuals.label(this, data.query, 48, 68, 285, 16);
             search.autoSize = "none"; search.height = 24;
             search.type = TextFieldType.INPUT;
             search.selectable = search.mouseEnabled = true;
             search.maxChars = 40;
-            var hint:TextField = MessengerVisuals.label(this, "Поиск по имени", 27, 68, 285, 16, MessengerVisuals.MUTED);
+            var hint:TextField = MessengerVisuals.label(this, "Поиск по имени", 48, 68, 285, 16, MessengerVisuals.MUTED);
             hint.visible = !search.text;
             debounce = new Timer(240, 1);
             debounce.addEventListener(TimerEvent.TIMER, searchNow);
@@ -55,7 +63,10 @@ package
             search.addEventListener(KeyboardEvent.KEY_DOWN, consumeKey);
             search.addEventListener(KeyboardEvent.KEY_UP, consumeKey);
             if (data.inbox)
-                MessengerVisuals.chip(this, 16, 106, 156, "+ Новое сообщение", function():void { go("contacts"); });
+            {
+                MessengerVisuals.chip(this, 16, 106, 166, "+ Новое сообщение", function():void { go("contacts"); });
+                MessengerVisuals.divider(this, 142);
+            }
             if (data.error)
             {
                 MessengerVisuals.label(this, data.error, 18, 164, 322, 16, MessengerVisuals.MUTED, true);
@@ -103,6 +114,18 @@ package
 
         private function open(contact:Object):void
         {
+            if (!loading)
+            {
+                loading = new Sprite();
+                loading.mouseEnabled = loading.mouseChildren = false;
+                MessengerVisuals.box(loading.graphics, 16, 100, 328, 39, 18, MessengerVisuals.PANEL);
+                MessengerVisuals.label(loading, "Открываем переписку…", 24, 107, 300, 16, MessengerVisuals.MINT);
+                addChild(loading);
+                setTimeout(function():void {
+                    if (loading.parent) loading.parent.removeChild(loading);
+                    loading = null;
+                }, 3000);
+            }
             CommunicationManager.PostServerCommand("townwhisper.phone_select", data.session + "xmessagex" + contact.key);
         }
 
@@ -110,15 +133,18 @@ package
         {
             var item:Sprite = TownwhisperTheme.button(this, 14, top, 332, 58, function():void { open(contact); },
                                                         false, MessengerVisuals.SURFACE);
-            MessengerVisuals.portrait(item, contact.sim, 7, 6, 46);
-            MessengerVisuals.label(item, elide(contact.name, 22), 64, 5, 200, 17);
-            MessengerVisuals.label(item, elide(contact.preview, 30), 64, 29, 250, 13, MessengerVisuals.MUTED);
-            MessengerVisuals.label(item, contact.stamp, 273, 7, 54, 13, MessengerVisuals.MUTED);
+            MessengerVisuals.portrait(item, contact.sim, 8, 7, 44);
+            MessengerVisuals.fit(MessengerVisuals.label(item, "", 64, 6, 188, 17,
+                                 contact.unread ? MessengerVisuals.INK : MessengerVisuals.MUTED), contact.name);
+            MessengerVisuals.fit(MessengerVisuals.label(item, "", 64, 30, 240, 13), contact.preview);
+            MessengerVisuals.fit(MessengerVisuals.label(item, "", 255, 7, 70, 12, MessengerVisuals.MUTED), contact.stamp);
             if (contact.unread)
             {
-                item.graphics.beginFill(MessengerVisuals.MINT);
-                item.graphics.drawCircle(320, 40, 4);
-                item.graphics.endFill();
+                var mark:Shape = new Shape();
+                mark.graphics.beginFill(MessengerVisuals.MINT);
+                mark.graphics.drawCircle(316, 40, 4);
+                mark.graphics.endFill();
+                item.addChild(mark);
             }
         }
 

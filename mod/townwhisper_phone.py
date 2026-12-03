@@ -117,7 +117,6 @@ def phone_select(command: str = "", _connection=None):
 
     from townwhisper_thread import open_thread
     log("CONTACT_SELECT", "Контакт выбран", "{} sim_id={}".format(action, sim_id))
-    show_native_notice(actor, recipient, "Townwhisper", "Открываем переписку.")
     if open_thread(actor, recipient, from_hub=True, invitation_kind=action if action != "message" else None):
         _phone = None
 
@@ -213,8 +212,6 @@ def open_inbox(actor, badge_only=False):
         if not badge_only:
             render(None, "Откройте сохранение с настроенным сервером [SMS-02].")
         return
-    if not badge_only:
-        notify("Загружаем сообщения.")
     service_request(actor, "/v1/phone/inbox", {"branch_id": branch, "actor_sim_id": str(actor.sim_id), "messenger": True},
                     token, valid, render)
 

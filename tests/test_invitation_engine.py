@@ -20,6 +20,7 @@ class InvitationEngineTests(unittest.TestCase):
             "clock": SimpleNamespace(interval_in_real_seconds=lambda seconds: seconds),
             "services": self.services,
             "relationships.relationship_track": SimpleNamespace(RelationshipTrack=Mock()),
+            "townwhisper_diagnostics": SimpleNamespace(log=Mock()),
             "townwhisper_forms": SimpleNamespace(confirm=Mock(), service_request=Mock(), text_form=Mock()),
             "townwhisper_native_speech": SimpleNamespace(_trace=Mock()),
             "townwhisper_settings": SimpleNamespace(current=Mock(), get_setting=Mock()),
