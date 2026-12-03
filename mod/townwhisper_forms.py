@@ -86,7 +86,7 @@ def service_request(actor, path, payload, token, is_current, callback, timeout=1
         except queue.Empty:
             if time.monotonic() < deadline:
                 return
-            result = None
+            result = "request_timeout"
         stop(alarm)
         if endpoint != "/v1/promises/due" or isinstance(result, dict) and result.get("promise"):
             if isinstance(result, dict):

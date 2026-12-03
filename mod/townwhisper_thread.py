@@ -16,6 +16,8 @@ from townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, decode_compose_command,
 
 _thread = None
 _inflight = {}
+_failed_outgoing = {}
+MAX_FAILED_THREADS = 16
 
 
 class PhoneSession:
@@ -30,8 +32,8 @@ class PhoneSession:
         self.revision = 0
         self.messages = []
         self.date_ready = False
-        self.send_error = ""
-        self.retry_turn = None
+        self.history_error = ""
+        self.retry_turn, self.send_error = _failed_outgoing.get(self.request_key, (None, ""))
         self.retry_invitation = None
         self.page_ends = []
         self.older_end = 0
@@ -47,10 +49,10 @@ class PhoneSession:
             show_hub_status(self.actor, "messages", "idle" if result else "error", self.visible)
         if not result:
             log("THREAD_ERROR", "Нет связи с сервисом переписки")
-            self.send_error = "Нет связи с сервисом переписки [NET-01]."
+            self.history_error = "Нет связи с сервисом переписки [NET-01]."
             self.show_page(len(self.messages))
             return
-        self.send_error = ""
+        self.history_error = ""
         self.messages = result["messages"]
         self.date_ready = bool(result.get("date_ready"))
         self.page_ends = []
@@ -63,7 +65,7 @@ class PhoneSession:
         self.parts = []
         self.shown_end = end
         header = (self.key, self.scope["sim_id"], sim_name(self.recipient)[:42])
-        flags = (int(self.date_ready), self.send_error)
+        flags = (int(self.date_ready), self.send_error or self.history_error)
         fields = []
         frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread_v2", *header, "0", "0", *flags)
         start = end
@@ -158,16 +160,22 @@ class PhoneSession:
     def event(self, state, message=""):
         if self.visible():
             frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread_event", self.key, state, message)
-            send_widget_frame(self.actor, frame, self.visible, HUD_DIALOGUE_PREFIX)
+            return send_widget_frame(self.actor, frame, self.visible, HUD_DIALOGUE_PREFIX)
+        return False
 
     def send_failed(self, message):
+        from phase0_dialogue import show_native_notice
+
+        self.send_error = message
         log("SMS_FAILED", message, "sim_id=" + self.scope["sim_id"])
-        self.event("error", message)
+        if not self.event("error", message) and self.current():
+            show_native_notice(self.actor, self.recipient, "Переписка · Townwhisper", message)
 
     def retry(self):
         if self.retry_invitation is not None:
             action = self.retry_invitation
             self.retry_invitation = None
+            self.send_error = ""
             self.event("pending")
             action()
         elif self.retry_turn is not None:
@@ -182,10 +190,14 @@ class PhoneSession:
         for key, expires in tuple(_inflight.items()):
             if expires <= now:
                 _inflight.pop(key, None)
-        if not self.current() or (not incoming and not self.visible()) or self.request_key in _inflight:
+        if not self.current() or (not incoming and not self.visible()):
+            if not incoming:
+                self.send_failed("СМС не принято: сменился контакт или участок [SMS-01].")
             return False
-        if not incoming:
-            log("SMS_ACCEPT", "СМС принято", "sim_id=" + self.scope["sim_id"])
+        if self.request_key in _inflight:
+            if not incoming:
+                self.send_failed("Предыдущее сообщение ещё обрабатывается [SMS-05].")
+            return False
         if retrying:
             turn = self.retry_turn
         else:
@@ -193,15 +205,25 @@ class PhoneSession:
             self.retry_invitation = None
             try:
                 prompt = normalize_prompt(prompt)
+            except ValueError:
+                if not incoming:
+                    self.send_failed("Введите сообщение от 1 до 500 символов [SMS-04].")
+                return False
+            try:
                 profile = collect_context(self.actor, self.recipient, RelationshipTrack.FRIENDSHIP_TRACK,
                                           RelationshipTrack.ROMANCE_TRACK)
             except (AttributeError, TypeError, ValueError):
+                if not incoming:
+                    self.send_failed("Не удалось прочитать данные контакта [SMS-06].")
                 return False
             if not incoming:
                 from townwhisper_invitation_text import parse_invitation
                 kind, when = parse_invitation(prompt, self.invitation_kind)
                 if kind:
                     from townwhisper_invitation_ui import open_invitation
+
+                    self.send_error = ""
+                    log("SMS_ACCEPT", "Принято приглашение из переписки", "sim_id=" + self.scope["sim_id"])
 
                     def accepted():
                         self.retry_invitation = None
@@ -238,25 +260,43 @@ class PhoneSession:
                 _inflight.pop(self.request_key)
 
         def valid():
-            valid_now = self.current()
+            valid_now = _inflight.get(self.request_key) == expires and self.current()
             if not valid_now:
                 release()
             return valid_now
 
         def finished(result, error=None):
+            if _inflight.get(self.request_key) != expires:
+                return
             release()
             if result and incoming:
                 show_native_notice(self.actor, self.recipient, sim_name(self.recipient) + " · Сообщение", result["reply"])
-            elif result and not incoming:
-                self.retry_turn = None
-                self.event("delivered")
-                log("SMS_REPLY", "Ответ получен в переписке", "sim_id=" + self.scope["sim_id"])
-                if _thread and _thread.request_key == self.request_key and _thread.visible():
-                    _thread.refresh()
             elif not incoming:
-                self.send_failed(dialogue_error(error))
+                visible = _thread if _thread and _thread.request_key == self.request_key and _thread.visible() else None
+                target = visible or self
+                detail = "sim_id={} operation={}".format(self.scope["sim_id"], turn["operation_id"])
+                if result:
+                    self.retry_turn = target.retry_turn = None
+                    self.send_error = target.send_error = ""
+                    log("SMS_REPLY", "Ответ сохранён в переписке", detail)
+                    if visible is not None:
+                        visible.refresh()
+                    else:
+                        log("SMS_REPLY_BACKGROUND", "Ответ сохранён при закрытом диалоге", detail)
+                        show_native_notice(self.actor, self.recipient, sim_name(self.recipient) + " · Сообщение",
+                                           "Получен ответ. Откройте переписку в телефоне.")
+                else:
+                    message = dialogue_error(error)
+                    _failed_outgoing[self.request_key] = (turn, message)
+                    if len(_failed_outgoing) > MAX_FAILED_THREADS:
+                        _failed_outgoing.pop(next(iter(_failed_outgoing)))
+                    target.retry_turn = turn
+                    target.send_failed(message)
 
         if not incoming:
+            _failed_outgoing.pop(self.request_key, None)
+            self.send_error = ""
+            log("SMS_ACCEPT", "СМС принято", "sim_id={} operation={}".format(self.scope["sim_id"], turn["operation_id"]))
             self.event("pending")
         service_request(self.actor, None, turn, self.token, valid, finished,
                         timeout=CHAT_TIMEOUT_SECONDS, transport=exchange, on_error=lambda error: finished(None, error))
@@ -345,9 +385,8 @@ def phone_compose(command: str = "", _connection=None):
             except ValueError:
                 prompt = None
             if prompt is not None:
-                if thread.send(prompt):
-                    return
-                error = "Не удалось отправить. Проверьте текст или дождитесь ответа на предыдущее сообщение."
+                thread.send(prompt)
+                return
         thread.send_failed(error + " [SMS-03].")
         return
     if (action == str(len(thread.parts)) and len(thread.parts) < 42 and 0 < len(chunk) <= 96

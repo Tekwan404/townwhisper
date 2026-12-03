@@ -1,0 +1,97 @@
+import importlib.util
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+
+class PhoneDeliveryTests(unittest.TestCase):
+    def setUp(self):
+        source = Path(__file__).resolve().parents[1] / "mod" / "townwhisper_thread.py"
+        spec = importlib.util.spec_from_file_location("phone_delivery_test", source)
+        self.module = importlib.util.module_from_spec(spec)
+        self.request, self.notice, self.log = Mock(), Mock(), Mock()
+        self.actor, self.recipient = SimpleNamespace(sim_id=7), SimpleNamespace(sim_id=8)
+        game = SimpleNamespace(sim_info_manager=lambda: {8: self.recipient})
+        commands = SimpleNamespace(Command=lambda *args, **kw: lambda fn: fn,
+                                   CommandType=SimpleNamespace(Live=0))
+        modules = {
+            "services": game,
+            "sims4": SimpleNamespace(commands=commands),
+            "sims4.commands": commands,
+            "relationships.relationship_track": SimpleNamespace(RelationshipTrack=SimpleNamespace(
+                FRIENDSHIP_TRACK=1, ROMANCE_TRACK=2)),
+            "phase0_context": SimpleNamespace(collect_context=Mock(return_value={})),
+            "phase0_wire": SimpleNamespace(exchange=Mock(), normalize_prompt=str.strip),
+            "phase0_dialogue": SimpleNamespace(
+                CHAT_TIMEOUT_SECONDS=45, dialogue_error=lambda code: code, sim_name=lambda sim: str(sim.sim_id),
+                show_native_notice=self.notice, turn_payload=lambda sim_id, prompt, **kw: {
+                    "operation_id": "operation-a", "prompt": prompt}),
+            "townwhisper_branch": SimpleNamespace(current_branch=lambda services: "branch"),
+            "townwhisper_diagnostics": SimpleNamespace(log=self.log),
+            "townwhisper_forms": SimpleNamespace(service_request=self.request),
+            "townwhisper_native_speech": SimpleNamespace(send_widget_frame=Mock(return_value=True), show_hub_status=Mock()),
+            "townwhisper_settings": SimpleNamespace(current=lambda *args: True, get_setting=lambda key: key == "phone_messages"),
+            "townwhisper_speech_wire": SimpleNamespace(HUD_DIALOGUE_PREFIX="tw", decode_compose_command=Mock(),
+                                                      encode_hud=lambda *args: args),
+            "townwhisper_invitation_text": SimpleNamespace(parse_invitation=lambda *args: (None, None)),
+            "townwhisper_phone": SimpleNamespace(message_time=lambda *args, **kw: ""),
+        }
+        self.enterContext(patch.dict(sys.modules, modules))
+        spec.loader.exec_module(self.module)
+
+    def open_thread(self):
+        phone = self.module.PhoneSession(self.actor, self.recipient, "token", object(), "branch")
+        self.module._thread = phone
+        return phone
+
+    def test_closed_thread_reports_saved_reply_once(self):
+        phone = self.open_thread()
+        self.assertTrue(phone.send("Как дела?"))
+        request = self.request.call_args.args
+        phone.close()
+        self.assertTrue(request[4]())
+        request[5]({"reply": "Хорошо"})
+        self.notice.assert_called_once()
+        self.log.assert_any_call("SMS_REPLY_BACKGROUND", "Ответ сохранён при закрытом диалоге",
+                                 "sim_id=8 operation=operation-a")
+
+    def test_reopened_thread_gets_error_and_retries_original_operation(self):
+        phone = self.open_thread()
+        self.assertTrue(phone.send("Как дела?"))
+        original = self.request.call_args
+        phone.close()
+        reopened = self.open_thread()
+        original.kwargs["on_error"]("request_timeout")
+        self.assertEqual(self.module.send_widget_frame.call_args.args[1][-3:],
+                         (reopened.key, "error", "request_timeout"))
+        reopened.render({"messages": []})
+        self.assertEqual(self.module.send_widget_frame.call_args.args[1][-1], "request_timeout")
+        reopened.retry()
+        self.assertIs(self.request.call_args.args[2], original.args[2])
+
+    def test_error_that_arrives_while_closed_is_restored_on_reopen(self):
+        phone = self.open_thread()
+        self.assertTrue(phone.send("Как дела?"))
+        original = self.request.call_args
+        phone.close()
+        original.kwargs["on_error"]("request_timeout")
+        self.notice.assert_called_once()
+        reopened = self.open_thread()
+        reopened.render({"messages": []})
+        self.assertEqual(self.module.send_widget_frame.call_args.args[1][-1], "request_timeout")
+        reopened.retry()
+        self.assertIs(self.request.call_args.args[2], original.args[2])
+
+    def test_expired_request_cannot_replace_the_new_retry(self):
+        phone = self.open_thread()
+        with patch.object(self.module, "monotonic", side_effect=[100, 146]):
+            self.assertTrue(phone.send("Первое сообщение"))
+            old = self.request.call_args
+            self.assertTrue(phone.send("Второе сообщение"))
+        latest = self.request.call_args.args[2]
+        old.kwargs["on_error"]("request_timeout")
+        self.assertIs(phone.retry_turn, latest)
+        self.assertEqual(phone.retry_turn["prompt"], "Второе сообщение")
+        self.assertEqual(phone.send_error, "")
