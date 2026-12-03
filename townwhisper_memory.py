@@ -136,26 +136,30 @@ def memory_terms(message: str) -> list[str]:
     return [word for word in dict.fromkeys(words) if word not in stop_words][:4]
 
 
-async def read_entries(conn, branch, actor, recipient, query, offset):
+async def read_entries(conn, branch, actor, recipient, query, offset, moments=False):
+    confirmed = "AND p.kind = 'visit' AND p.status = 'fulfilled'" if moments else ""
+    occurred_at = "COALESCE(p.delivered_at, t.created_at)" if moments else "t.created_at"
     cursor = await conn.execute(
         f"""SELECT t.operation_id, request->>'prompt', response->>'reply', response->>'memory',
                    request->>'actor_sim_id', COALESCE(request->>'channel', 'in_person'),
                    request->>'autonomous' = 'true', p.status, p.subject, p.kind,
-                   CASE WHEN t.action_outcome IS NOT NULL THEN response->>'action' END, t.action_outcome
-            FROM phase0_turn AS t LEFT JOIN townwhisper_promise p USING (operation_id) WHERE (({PAIR_SCOPE}) OR ({PAIR_SCOPE})) AND (
+                   CASE WHEN t.action_outcome IS NOT NULL THEN response->>'action' END, t.action_outcome,
+                   {occurred_at} AS occurred_at
+            FROM phase0_turn AS t LEFT JOIN townwhisper_promise p USING (operation_id)
+            WHERE (({PAIR_SCOPE}) OR ({PAIR_SCOPE})) {confirmed} AND (
                 %s = '' OR strpos(lower(request->>'prompt'), lower(%s)) > 0
                     OR strpos(lower(response->>'reply'), lower(%s)) > 0
                     OR strpos(lower(response->>'memory'), lower(%s)) > 0
                     OR strpos(lower(p.subject), lower(%s)) > 0
-            ) ORDER BY created_at DESC, t.operation_id DESC LIMIT 7 OFFSET %s""",
+            ) ORDER BY occurred_at DESC, t.operation_id DESC LIMIT 7 OFFSET %s""",
         (str(branch), actor, recipient, str(branch), recipient, actor, query, query, query, query, query, offset),
     )
     return [{"operation_id": operation, "player_message": prompt, "recipient_reply": reply,
              "memory": memory, "actor_sim_id": source, "channel": channel, "autonomous": bool(autonomous),
              "promise_status": status, "promise_subject": subject, "promise_kind": kind,
-             "action": action, "action_outcome": action_outcome}
+             "action": action, "action_outcome": action_outcome, "occurred_at": happened.isoformat()}
             for operation, prompt, reply, memory, source, channel, autonomous, status, subject, kind,
-            action, action_outcome in await cursor.fetchall()]
+            action, action_outcome, happened in await cursor.fetchall()]
 
 
 async def read_phone_thread(conn, branch, actor, recipient, details=False):

@@ -17,8 +17,22 @@ def read_contacts(actor, find_sim, friendship_track, romance_track, household_me
 def describe_relationship(friendship, romance):
     return "Дружба {:+.0f} · Романтика {:+.0f}".format(friendship, romance)
 
-def strongest_relationships(contacts, limit=8):
-    return sorted(
-        (row for row in contacts if row[1] or row[2]),
-        key=lambda row: -max(abs(row[1]), abs(row[2])),
-    )[:limit]
+def relationship_role(owner, contact):
+    if contact.sim_id == getattr(owner, "spouse_sim_id", None):
+        return "Брак"
+    if contact.sim_id == getattr(owner, "fiance_sim_id", None):
+        return "Помолвка"
+    household_id = getattr(owner, "household_id", None)
+    if household_id and household_id == getattr(contact, "household_id", None):
+        return "Домочадцы"
+    return ""
+
+
+def strongest_relationships(contacts, limit=8, owner=None):
+    priority = {"Брак": 0, "Помолвка": 1, "Домочадцы": 2, "": 3}
+    ranked = []
+    for sim, friendship, romance in contacts:
+        role = relationship_role(owner, sim) if owner is not None else ""
+        if role or friendship or romance:
+            ranked.append((priority[role], -max(abs(friendship), abs(romance)), (sim, friendship, romance)))
+    return [entry[2] for entry in sorted(ranked, key=lambda entry: entry[:2])[:limit]]

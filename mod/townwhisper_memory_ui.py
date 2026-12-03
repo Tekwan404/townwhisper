@@ -29,8 +29,17 @@ PAGE_SIZE = 6
 _journal = None
 
 
-def journal_entry(entry, actor_id, contact_name):
-    channel = "СМС" if entry.get("channel") == "phone" else "Разговор"
+def journal_entry(entry, actor_id, contact_name, mode="history"):
+    stamp = ""
+    if entry.get("occurred_at"):
+        from townwhisper_phone import message_time
+        try:
+            stamp = " · " + message_time(entry["occurred_at"], include_day=True)
+        except (TypeError, ValueError):
+            pass
+    if mode == "moments":
+        return "Событие" + stamp, "Визит состоялся", entry.get("promise_subject") or "", "", ""
+    channel = ("СМС" if entry.get("channel") == "phone" else "Разговор") + stamp
     first, second = ("Вы", contact_name) if entry.get("actor_sim_id") == str(actor_id) else (contact_name, "Вы")
     written = "" if entry.get("autonomous") else first + ": " + entry["player_message"]
     reply = second + ": " + entry["recipient_reply"]
@@ -70,6 +79,8 @@ class JournalSession:
         self.pending = True
         scope = {"branch_id": self.branch, "actor_sim_id": str(self.actor.sim_id),
                  "sim_id": str(self.recipient.sim_id), "offset": offset}
+        if mode == "moments":
+            scope["view"] = "moments"
 
         def unavailable():
             self.notify("Дневник не загрузился [UI-01].")
@@ -77,16 +88,19 @@ class JournalSession:
         def render(result):
             self.pending = False
             if result is None:
-                self.notify("Нет связи с сервисом памяти [NET-01].")
+                error = ("Моменты недоступны. Проверьте версию локального сервера [MEM-03]."
+                         if mode == "moments" else "Нет связи с сервисом памяти [NET-01].")
+                self.notify(error)
                 return
             self.mode, self.offset = mode, offset
             self.has_more = result.get("has_more", False)
-            rows = [journal_entry(entry, self.actor.sim_id, self.name) for entry in result["entries"]]
+            rows = [journal_entry(entry, self.actor.sim_id, self.name, mode) for entry in result["entries"]]
             if not show_game_memory(self.actor, self.key, self.name, mode, offset // PAGE_SIZE + 1,
                                     self.has_more, self.profile_key, rows, self.valid, unavailable):
                 unavailable()
 
-        service_request(self.actor, "/v1/memory/entries", scope, self.token, self.valid, render)
+        service_request(self.actor, "/v1/memory/entries", scope, self.token, self.valid, render,
+                        on_error=lambda _: render(None))
 
 
 def close_journal():
@@ -109,8 +123,9 @@ def journal_nav(command: str = "", _connection=None):
         session.request(session.mode, session.offset + PAGE_SIZE)
     elif action == "newer" and session.offset:
         session.request(session.mode, session.offset - PAGE_SIZE)
-    elif action in ("memory", "history") and action != session.mode:
-        session.request(action, session.offset)
+    elif action in ("memory", "history", "moments") and action != session.mode:
+        offset = 0 if "moments" in (action, session.mode) else session.offset
+        session.request(action, offset)
 
 
 def open_memory_panel(actor, recipient, from_hub=False, profile_key=None, profile_current=None, mode="memory"):

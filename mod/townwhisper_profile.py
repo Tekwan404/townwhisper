@@ -16,7 +16,7 @@ from phase0_context import collect_context, collect_scene
 from phase0_dialogue import CHAT_TIMEOUT_SECONDS, localized, read_local_token, request_async, show_reply, sim_name, valid_token
 from phase0_wire import exchange_memory, post_json
 from townwhisper_branch import current_branch
-from townwhisper_contacts import describe_relationship, read_contacts, strongest_relationships
+from townwhisper_contacts import describe_relationship, read_contacts, relationship_role, strongest_relationships
 from townwhisper_diagnostics import log
 
 
@@ -96,7 +96,7 @@ def profile_nav(command: str = "", _connection=None):
     elif action == "sms":
         from townwhisper_thread import open_thread
         open_thread(actor, recipient, from_hub=True)
-    elif action in ("memory", "history"):
+    elif action in ("memory", "history", "moments"):
         from townwhisper_memory_ui import open_memory_panel
         open_memory_panel(actor, recipient, from_hub=True, profile_key=key, profile_current=valid, mode=action)
     elif action.startswith("rel-") and action[4:] in related:
@@ -120,19 +120,35 @@ def open_profile(actor, recipient):
     detail = "sim_id=" + str(recipient.sim_id)
     try:
         snapshot = collect_context(actor, recipient, RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK)
+        try:
+            collect_scene(snapshot, recipient, ())
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            pass
         details = []
+        age_name = {"BABY": "Младенец", "INFANT": "Малыш", "TODDLER": "Ребёнок ясельного возраста",
+                    "CHILD": "Ребёнок", "TEEN": "Подросток", "YOUNGADULT": "Молодой взрослый",
+                    "YOUNG_ADULT": "Молодой взрослый", "ADULT": "Взрослый", "ELDER": "Пожилой"}
+        age = age_name.get(snapshot.get("age"))
+        if age:
+            details.append(age)
         scores = snapshot.get("relationship", {})
         if "friendship" in scores and "romance" in scores:
-            details.append(describe_relationship(scores["friendship"], scores["romance"]))
-        if snapshot.get("personality_traits"):
-            details.append("Черты: " + ", ".join(snapshot["personality_traits"][:6]))
+            role = relationship_role(recipient, actor)
+            scores_label = describe_relationship(scores["friendship"], scores["romance"])
+            details.append(" · ".join(filter(None, (role, scores_label))))
         if snapshot.get("mood"):
             details.append("Настроение: " + snapshot["mood"])
+        if snapshot.get("careers"):
+            details.append("Работа: " + ", ".join(snapshot["careers"][:2]))
+        if snapshot.get("personality_traits"):
+            details.append("Черты: " + ", ".join(snapshot["personality_traits"][:6]))
         summary = "\n\n".join(details) or "У этого сима пока нет доступных сведений."
+        household = recipient.household.sim_info_gen() if recipient.household is not None else ()
         contacts = read_contacts(recipient, services.sim_info_manager().get,
-                                 RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK)
-        links = strongest_relationships(contacts)
-        relationships = [(str(sim.sim_id), sim_name(sim), friendship, romance)
+                                 RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK,
+                                 household_members=household)
+        links = strongest_relationships(contacts, owner=recipient)
+        relationships = [(str(sim.sim_id), sim_name(sim), friendship, romance, relationship_role(recipient, sim))
                          for sim, friendship, romance in links]
         related = {str(sim.sim_id): sim for sim, _, _ in links}
     except (AttributeError, TypeError, ValueError, RuntimeError):

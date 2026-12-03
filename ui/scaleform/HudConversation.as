@@ -145,8 +145,8 @@ package
                 options(fields);
                 return;
             }
-            if (fields[0] == "profile_v3" && fields.length >= 5 && fields.length <= 37 &&
-                (fields.length - 5) % 4 == 0 && /^[0-9a-f]{32}$/.test(fields[1]))
+            if (fields[0] == "profile_v4" && fields.length >= 5 && fields.length <= 45 &&
+                (fields.length - 5) % 5 == 0 && /^[0-9a-f]{32}$/.test(fields[1]))
             {
                 contactProfile(fields);
                 return;
@@ -590,9 +590,9 @@ package
             if (showRelationships)
             {
                 if (fields.length == 5) panelText("У сима пока нет выраженных отношений.", 22, 126, 368, 60, 16);
-                for (var index:int = 5; index < fields.length; index += 4)
+                for (var index:int = 5; index < fields.length; index += 5)
                     relationshipRow(key, fields[index], fields[index + 1], Number(fields[index + 2]),
-                                    Number(fields[index + 3]), 121 + (index - 5) / 4 * 53);
+                                    Number(fields[index + 3]), fields[index + 4], 121 + (index - 5) / 5 * 53);
             }
             else
             {
@@ -600,12 +600,15 @@ package
                 MessengerVisuals.chip(composer, 20, 365, 102, "СМС", function():void {
                     CommunicationManager.PostServerCommand("townwhisper.profile_nav", key + "xsms");
                 });
+                MessengerVisuals.chip(composer, 133, 365, 131, "Моменты", function():void {
+                    CommunicationManager.PostServerCommand("townwhisper.profile_nav", key + "xmoments");
+                });
             }
             presentPage(showRelationships ? "" : "hud-profile-received", null, true);
         }
 
         private static function relationshipRow(key:String, sim:String, name:String, friendship:Number, romance:Number,
-                                                y:Number):void
+                                                role:String, y:Number):void
         {
             var row:Sprite = new Sprite();
             row.buttonMode = true;
@@ -616,7 +619,12 @@ package
             });
             composer.addChild(row);
             MessengerVisuals.portrait(row, sim, 7, 5, 36);
-            MessengerVisuals.fit(MessengerVisuals.label(row, "", 51, 4, 278, 15), name);
+            MessengerVisuals.fit(MessengerVisuals.label(row, "", 51, 4, role ? 187 : 278, 15), name);
+            if (role)
+            {
+                MessengerVisuals.box(row.graphics, 242, 4, 99, 18, 8, 0x354F47);
+                MessengerVisuals.fit(MessengerVisuals.label(row, "", 249, 5, 85, 11, TownwhisperTheme.GOLD), role);
+            }
             MessengerVisuals.label(row, "›", 351, 9, 20, 19, TownwhisperTheme.GOLD);
             relationshipMeter(row, 51, "Дружба", friendship, 0x7FC8AA);
             relationshipMeter(row, 200, "Романтика", romance, 0xE2A6B1);
@@ -638,6 +646,7 @@ package
             closeComposer();
             var key:String = fields[1];
             var history:Boolean = fields[3] == "history";
+            var moments:Boolean = fields[3] == "moments";
             panelHeight = 560;
             composer = new Sprite();
             TownwhisperTheme.panel(composer, WIDTH, panelHeight);
@@ -646,17 +655,22 @@ package
                 CommunicationManager.PostServerCommand("townwhisper.journal_nav", key + "xclose");
                 closeComposer();
             });
-            MessengerVisuals.chip(composer, 20, 61, 110, "Память", function():void {
+            MessengerVisuals.chip(composer, 20, 61, 81, "Память", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.journal_nav", key + "xmemory");
             });
-            MessengerVisuals.chip(composer, 140, 61, 110, "История", function():void {
+            MessengerVisuals.chip(composer, 107, 61, 88, "История", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.journal_nav", key + "xhistory");
             });
-            if (fields[6] == "1") MessengerVisuals.chip(composer, 280, 61, 115, "К профилю", function():void {
+            MessengerVisuals.chip(composer, 202, 61, 90, "Моменты", function():void {
+                CommunicationManager.PostServerCommand("townwhisper.journal_nav", key + "xmoments");
+            });
+            if (fields[6] == "1") MessengerVisuals.chip(composer, 299, 61, 96, "К профилю", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.journal_nav", key + "xprofile");
             });
-            panelText(history ? "История разговоров и СМС" : "Память пары", 22, 107, 360, 28, 17);
-            if (fields.length == 7) panelText("Записей пока нет.", 22, 149, 355, 35, 16);
+            var title:String = moments ? "Подтверждённые события" : history ? "История разговоров и СМС" : "Память пары";
+            panelText(title, 22, 107, 360, 28, 17);
+            if (fields.length == 7)
+                panelText(moments ? "Подтверждённых событий пока нет." : "Записей пока нет.", 22, 149, 355, 35, 16);
             for (var i:int = 7; i < fields.length; i += 4)
             {
                 var rowY:Number = 140 + (i - 7) / 4 * 60;

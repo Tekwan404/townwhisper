@@ -56,3 +56,18 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(self.journal.journal_entry(entry, 11, "Мира"),
                          ("СМС", "Визит состоялся", "Мира: Привет", "Вы: Как дела?", "Договорились о встрече"))
         self.assertEqual(self.journal.journal_entry(dict(entry, autonomous=True), 11, "Мира")[2], "")
+
+    def test_moments_starts_a_new_page_sequence_and_shows_only_game_fact(self):
+        session = self.journal.JournalSession(
+            self.actor, self.recipient, object(), "branch", "token", "history", None, None)
+        self.journal._journal = session
+        session.offset = 6
+        self.journal.journal_nav(session.key + "xmoments")
+        self.assertEqual(self.request.call_args.args[2], {
+            "branch_id": "branch", "actor_sim_id": "11", "sim_id": "22", "offset": 0, "view": "moments"})
+        self.request.call_args.args[5]({"entries": [{
+            "promise_kind": "visit", "promise_status": "fulfilled", "promise_subject": "Чай",
+            "memory": "Заметка модели", "player_message": "Обещание", "recipient_reply": "Ладно",
+        }]})
+        rows = self.render.call_args.args[7]
+        self.assertEqual(rows, [("Событие", "Визит состоялся", "Чай", "", "")])

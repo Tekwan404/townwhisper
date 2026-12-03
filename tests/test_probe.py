@@ -383,6 +383,14 @@ class ProbeTests(unittest.TestCase):
             self.api("/v1/promises/due", dict(actor, game_minute=at))
             self.api("/v1/promises/receipt", dict(actor, operation_id=visit["operation_id"], result=result))
         self.send(dict(self.payload(), **pair, prompt="Обещаю принести чай."))
+        path = "/v1/memory/entries"
+        moments = self.api(path, dict(pair, view="moments"))
+        self.assertEqual([row["promise_status"] for row in moments["entries"]], ["fulfilled"] * 3)
+        self.assertTrue(all(row["occurred_at"] for row in moments["entries"]))
+        reverse = dict(pair, actor_sim_id=pair["sim_id"], sim_id=pair["actor_sim_id"])
+        self.assertEqual(self.api(path, dict(reverse, view="moments")), moments)
+        excluded = self.api(path, dict(pair, branch_id=str(uuid.uuid4()), view="moments"))
+        self.assertEqual(excluded, {"entries": [], "has_more": False})
 
         with patch("server.PROVIDER", Mock(timeout=3)), patch("server.request_reply", new_callable=AsyncMock) as model:
             model.return_value = {"say": "Помню.", "emotion": "neutral", "action": "none", "memory": None, "importance": 0}

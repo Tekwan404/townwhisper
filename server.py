@@ -147,11 +147,13 @@ class EraseRequest(MemoryRequest):
 
 
 class EntryRequest(MemoryRequest):
+    view: Literal["all", "moments"] = "all"
     offset: int = Field(default=0, ge=0, le=6000)
 
 
 class MemoryEntry(RememberedTurn):
     operation_id: UUID
+    occurred_at: str
     memory: str | None
     actor_sim_id: SimId
     channel: Literal["in_person", "phone"]
@@ -348,7 +350,7 @@ async def list_memory(request: EntryRequest, authorization: str = Header(default
     try:
         async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
             rows = await read_entries(conn, request.branch_id, request.actor_sim_id, request.sim_id,
-                                      request.query, request.offset)
+                                      request.query, request.offset, moments=request.view == "moments")
         return EntriesResponse(entries=rows[:6], has_more=len(rows) > 6 and request.offset < 6000)
     except psycopg.Error as error:
         logger.warning("Memory listing failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)

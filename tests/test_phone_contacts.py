@@ -2,7 +2,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from mod.townwhisper_contacts import read_contacts, strongest_relationships
+from mod.townwhisper_contacts import read_contacts, relationship_role, strongest_relationships
 
 
 class ContactTests(unittest.TestCase):
@@ -31,3 +31,14 @@ class ContactTests(unittest.TestCase):
                 (sim("Нора"), 8, 0), (sim("Джо"), 0, 0)]
         self.assertEqual([row[0].full_name for row in strongest_relationships(rows, limit=2)], ["Мира", "Алекс"])
         self.assertEqual(len(strongest_relationships(rows)), 3)
+
+    def test_confirmed_family_links_rank_before_strong_scores(self):
+        owner = SimpleNamespace(sim_id=1, spouse_sim_id=2, fiance_sim_id=3, household_id=7)
+        spouse = SimpleNamespace(sim_id=2, household_id=8)
+        fiance = SimpleNamespace(sim_id=3, household_id=9)
+        housemate = SimpleNamespace(sim_id=4, household_id=7)
+        rival = SimpleNamespace(sim_id=5, household_id=0)
+        rows = [(rival, -100, 0), (housemate, 20, 0), (fiance, 0, 0), (spouse, 0, 0)]
+        self.assertEqual([row[0].sim_id for row in strongest_relationships(rows, owner=owner)], [2, 3, 4, 5])
+        self.assertEqual([relationship_role(owner, sim) for sim in (spouse, fiance, housemate, rival)],
+                         ["Брак", "Помолвка", "Домочадцы", ""])
