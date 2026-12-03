@@ -16,3 +16,9 @@ def read_contacts(actor, find_sim, friendship_track, romance_track, household_me
 
 def describe_relationship(friendship, romance):
     return "Дружба {:+.0f} · Романтика {:+.0f}".format(friendship, romance)
+
+def strongest_relationships(contacts, limit=8):
+    return sorted(
+        (row for row in contacts if row[1] or row[2]),
+        key=lambda row: -max(abs(row[1]), abs(row[2])),
+    )[:limit]

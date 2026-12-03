@@ -129,3 +129,7 @@ Townwhisper сохраняет свою очередь последовател�
 ### Кандидат для реплики в штатном действии
 
 В тюнинге игры `mixer_social_AskAboutDay_targeted_Friendly_alwaysOn (26909)` используется `SocialMixerInteraction` с ветвями исхода. В установленном Python найдены `Interaction.global_outcome_result`, `Interaction.is_user_directed` и значения `OutcomeResult.NONE`, `SUCCESS`, `FAILURE`. Штатное `InteractionComplete` публикуется для участников в ходе выхода из пайплайна. Для игрового прогона нужно сравнить значение исхода при нормальном завершении и при отмене и проверить, приходит ли событие дважды для одной пары. Реплики этого действия пока выключены.
+
+### Подход без фоновой беседы
+
+В установленном `server_commands.sim_commands.gohere` подтверждены `TerrainPoint`, `PickInfo(PICK_TERRAIN)` и `Sim.push_super_affordance` для `terrain-gohere (14410)`. `Sim.routing_surface` берётся из положения сима или его родительского объекта. Для знакомых Townwhisper использует эту цепочку для подхода, затем сверяет расстояние. Для незнакомых оставлен отдельный маршрут знакомства через `sim_Chat`. Работу нейтрального подхода в самой игре 1.130.60.1030 ещё нужно подтвердить.

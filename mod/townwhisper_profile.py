@@ -1,9 +1,11 @@
 import queue
 import time
+from uuid import uuid4
 
 import alarms
 import clock
 import services
+import sims4.commands
 from distributor.shared_messages import IconInfoData
 from relationships.relationship_track import RelationshipTrack
 from sims4.collections import AttributeDict
@@ -14,11 +16,12 @@ from phase0_context import collect_context, collect_scene
 from phase0_dialogue import CHAT_TIMEOUT_SECONDS, localized, read_local_token, request_async, show_reply, sim_name, valid_token
 from phase0_wire import exchange_memory, post_json
 from townwhisper_branch import current_branch
-from townwhisper_contacts import describe_relationship
+from townwhisper_contacts import describe_relationship, read_contacts, strongest_relationships
 from townwhisper_diagnostics import log
 
 
 _pending_erase = None
+_profile_session = None
 
 
 def erase_memory(actor, recipient, mode):
@@ -74,15 +77,41 @@ def confirm_erase(key):
     service_request(actor, "/v1/memory/erase", scope, token, valid, done)
 
 
+def close_profile():
+    global _profile_session
+    _profile_session = None
+
+
+@sims4.commands.Command("townwhisper.profile_nav", command_type=sims4.commands.CommandType.Live)
+def profile_nav(command: str = "", _connection=None):
+    key, _, action = command.partition("x")
+    session = _profile_session
+    if session is None or session[0] != key or not session[3]():
+        return
+    _, actor, recipient, valid, display = session
+    if action == "profile":
+        display()
+    elif action == "history":
+        from townwhisper_thread import open_thread
+        open_thread(actor, recipient, from_hub=True)
+    elif action == "memory":
+        from townwhisper_memory_ui import open_memory_panel
+        open_memory_panel(actor, recipient, from_hub=True, profile_key=key, profile_current=valid)
+    elif action == "close":
+        close_profile()
+
+
 def open_profile(actor, recipient):
+    global _profile_session
     from phase0_dialogue import show_native_notice
     from townwhisper_native_speech import show_game_profile
     from townwhisper_settings import current
+    from townwhisper_thread import close_thread
 
     zone = services.current_zone()
     title = sim_name(recipient)
+    key, branch = uuid4().hex, current_branch(services)
     detail = "sim_id=" + str(recipient.sim_id)
-    show_native_notice(actor, recipient, "Townwhisper", "Открываем профиль.")
     try:
         snapshot = collect_context(actor, recipient, RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK)
         details = []
@@ -94,6 +123,12 @@ def open_profile(actor, recipient):
         if snapshot.get("mood"):
             details.append("Настроение: " + snapshot["mood"])
         summary = "\n\n".join(details) or "У этого сима пока нет доступных сведений."
+        contacts = read_contacts(recipient, services.sim_info_manager().get,
+                                 RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK)
+        relationships = "\n\n".join(
+            "{}\n{}".format(sim_name(sim)[:35], describe_relationship(friendship, romance))
+            for sim, friendship, romance in strongest_relationships(contacts)
+        ) or "У сима пока нет выраженных отношений."
     except (AttributeError, TypeError, ValueError, RuntimeError):
         log("PROFILE_ERROR", "Профиль сима недоступен [PF-01]", detail)
         show_native_notice(actor, recipient, "Профиль Townwhisper", "Не удалось получить сведения об этом симе [PF-01].")
@@ -103,9 +138,19 @@ def open_profile(actor, recipient):
         log("PROFILE_ERROR", "Экран профиля недоступен [UI-01]", detail)
         show_native_notice(actor, recipient, title, "Профиль не открылся [UI-01].")
 
-    log("PROFILE_LOCAL", "Локальный профиль прочитан", detail)
-    if not show_game_profile(actor, title, summary, lambda: current(actor, zone), fallback):
-        fallback()
+    def valid():
+        return (_profile_session is not None and _profile_session[0] == key and current(actor, zone)
+                and current_branch(services) == branch
+                and services.sim_info_manager().get(recipient.sim_id) is recipient)
+
+    def display():
+        if not show_game_profile(actor, key, title, summary, relationships, valid, fallback):
+            fallback()
+
+    close_thread()
+    _profile_session = (key, actor, recipient, valid, display)
+    log("PROFILE_LOCAL", "Локальный профиль и связи прочитаны", detail)
+    display()
     return True
 
 

@@ -161,7 +161,9 @@ def phone_home(page: str = "", _connection=None):
         open_inbox(actor, badge_only=True)
         return
     _navigation += 1
+    from townwhisper_profile import close_profile
     from townwhisper_thread import close_thread
+    close_profile()
     close_thread()
     if page == "home":
         _phone = None

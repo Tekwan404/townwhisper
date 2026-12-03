@@ -33,6 +33,7 @@ class HudFallbackTests(unittest.TestCase):
             ))),
             "zone": SimpleNamespace(Zone=type("Zone", (), {"on_teardown": Mock()})),
             "townwhisper_branch": SimpleNamespace(local_data_path=lambda name: None),
+            "townwhisper_diagnostics": SimpleNamespace(log=Mock()),
             "townwhisper_speech_wire": townwhisper_speech_wire,
         }
         with patch.dict(sys.modules, mocks):
@@ -53,3 +54,12 @@ class HudFallbackTests(unittest.TestCase):
         schedules[3](schedules[3])
         second.assert_called_once_with()
         self.assertEqual(events.count(townwhisper_speech_wire.HUD_DIALOGUE_PREFIX + "End"), 2)
+
+        appeared = Mock()
+        self.assertTrue(hud.show_anchored_speech("actor", SimpleNamespace(id=1), "Мира", "Ответ", "neutral",
+                                                lambda: True, on_presented=appeared))
+        ticket, = hud._presentation_callbacks
+        appeared.assert_not_called()
+        hud.speech_presented(ticket)
+        hud.speech_presented(ticket)
+        appeared.assert_called_once_with()

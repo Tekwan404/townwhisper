@@ -34,7 +34,7 @@ class InPersonTests(unittest.TestCase):
         with patch.dict(sys.modules, modules):
             spec.loader.exec_module(self.module)
 
-    def start_route(self, known, already_talking=False):
+    def start_route(self, known, already_talking=False, nearby=False):
         tracker = SimpleNamespace(has_bit=Mock(return_value=known))
         actor = SimpleNamespace(position=SimpleNamespace(x=0, y=0, z=0), queue=[self.enqueued],
                                 get_groups_for_sim_gen=lambda: (),
@@ -44,17 +44,23 @@ class InPersonTests(unittest.TestCase):
                                     sim_info=SimpleNamespace(sim_id=8))
         arrived = Mock()
         actor_info = SimpleNamespace(sim_id=7, relationship_tracker=tracker, get_sim_instance=lambda: actor)
-        if already_talking:
+        if nearby or already_talking:
             recipient.position.x = 2
+        if already_talking:
             self.enqueued.social_group = object()
             actor.running_interactions_with_target_gen.return_value = (self.enqueued,)
+        self.module.queue_approach = Mock(return_value=True)
         self.module.start_conversation(actor_info, SimpleNamespace(sim_id=8, get_sim_instance=lambda: recipient),
                                        lambda: True, arrived, Mock())
-        if already_talking:
+        if already_talking or nearby:
             return actor, arrived
-        self.context.assert_called_once_with(actor, self.context.SOURCE_SCRIPT, 1, insert_strategy=1,
-                                             cancel_if_incompatible_in_queue=False)
-        actor.push_super_affordance.assert_called_once_with(self.chat, recipient, self.context.return_value)
+        if known:
+            self.module.queue_approach.assert_called_once_with(actor, recipient)
+            actor.push_super_affordance.assert_not_called()
+        else:
+            self.context.assert_called_once_with(actor, self.context.SOURCE_SCRIPT, 1, insert_strategy=1,
+                                                 cancel_if_incompatible_in_queue=False)
+            actor.push_super_affordance.assert_called_once_with(self.chat, recipient, self.context.return_value)
         self.mixer.potential_interactions.assert_not_called()
         return actor, recipient, arrived, tracker, self.alarms.add_alarm_real_time.call_args.args[2]
 
@@ -70,18 +76,20 @@ class InPersonTests(unittest.TestCase):
         actor.push_super_affordance.assert_not_called()
         self.alarms.add_alarm_real_time.assert_called_once()
 
-    def test_waits_until_actor_has_a_nearby_running_social(self):
+    def test_waits_for_a_neutral_approach_without_requiring_a_social_group(self):
         actor, recipient, arrived, _, tick = self.start_route(known=True)
-        tick(self.timer)
-        actor.running_interactions_with_target_gen.return_value = (
-            SimpleNamespace(affordance=self.chat, social_group=object()),
-        )
         tick(self.timer)
         arrived.assert_not_called()
         recipient.position.x = 2
         tick(self.timer)
         arrived.assert_called_once_with()
         self.alarms.cancel_alarm.assert_called_once_with(self.timer)
+
+    def test_known_nearby_sim_needs_no_placeholder_social(self):
+        actor, arrived = self.start_route(known=True, nearby=True)
+        arrived.assert_called_once_with()
+        actor.push_super_affordance.assert_not_called()
+        self.module.queue_approach.assert_not_called()
 
     def test_introduction_waits_for_the_game_relationship_bit(self):
         actor, recipient, arrived, tracker, tick = self.start_route(known=False)

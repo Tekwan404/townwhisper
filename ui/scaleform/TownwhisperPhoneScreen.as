@@ -39,7 +39,7 @@ package
         private static const CONTACTS_HEX:String = "0xbe0cca8351ab42b7";
         private static const SETTINGS_ID:String = "11975403884092785944";
         private static const SETTINGS_HEX:String = "0xa6312e62592f0518";
-        private static const PALETTES:Array = [[0x244552, 0x1C3342, 0x12212F], [0x483B53, 0x302C42, 0x232439]];
+        private static const PALETTES:Array = [[0x2B4D48, 0x203D3A, 0x162D2C], [0x513E35, 0x3D3235, 0x282731]];
         private static const TILE_COLORS:Array = [0x31534C, 0x3E4567, 0x644843, 0x304B63, 0x375850, 0x504764];
         private static var theme:int = 0;
         private static var hotkeyStage:Stage;
@@ -293,32 +293,49 @@ package
             addChild(frame);
             var gradient:Matrix = new Matrix();
             gradient.createGradientBox(WIDTH, HEIGHT, 1.15);
-            frame.graphics.lineStyle(1.7, 0x83A4AE);
+            frame.graphics.lineStyle(2, 0xB48D66);
+            frame.graphics.beginFill(0x1A211F);
+            frame.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 44);
+            frame.graphics.endFill();
+            frame.graphics.lineStyle(1, 0xB48D66, .55);
             frame.graphics.beginGradientFill(GradientType.LINEAR, PALETTES[theme], [1, 1, 1], [0, 130, 255], gradient);
-            frame.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 52);
+            frame.graphics.drawRoundRect(7, 7, WIDTH - 14, HEIGHT - 14, 33);
             frame.graphics.endFill();
             filters = [new DropShadowFilter(7, 90, 0x101626, .52, 18, 18)];
             var details:Shape = new Shape();
             addChild(details);
-            capsule(details.graphics, 139, 12, 50, 3, 0x85A5AE);
-            capsule(details.graphics, 134, 448, 60, 3, 0x668A97);
+            capsule(details.graphics, 148, 14, 32, 3, 0xBEA382);
+            capsule(details.graphics, 146, 446, 36, 3, 0xBEA382);
             label(this, "Townwhisper", 23, 30, 1.12, GOLD);
             pill(273, 28, 33, 29, "×", closePhone);
 
             var home:Boolean = !screens.length;
             var section:InteractionCategory = home ? null : screens[screens.length - 1] as InteractionCategory;
             var navTitle:String = home ? "Телефон" : section ? String(section.displayText) : "Действия";
-            label(this, navTitle, 22, 56, home ? 2.55 : 1.9, INK, 280);
+            label(this, navTitle, 22, 54, home ? 2.45 : 1.9, INK, 280);
             if (home) drawHome();
             else drawActions(section);
         }
 
         private function drawHome():void
         {
-            pill(203, 103, 50, 28, quiet ? "Тихо" : "Звук", toggleSilence);
-            pill(258, 103, 49, 28, "Цвет", changeTheme);
-            pill(106, 407, 143, 27, "Состояние", function():void {
+            pill(200, 101, 48, 27, quiet ? "Тихо" : "Звук", toggleSilence);
+            pill(254, 101, 53, 27, "Цвет", changeTheme);
+            pill(21, 101, 88, 27, "Состояние", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.status");
+            });
+            var dock:Shape = new Shape();
+            addChild(dock);
+            capsule(dock.graphics, 16, 391, 296, 48, 0x182925);
+            var inboxTitle:String = unreadCount ? "СМС · " + (unreadCount > 99 ? "99+" : unreadCount) : "СМС";
+            pill(23, 398, 84, 34, inboxTitle, function():void {
+                CommunicationManager.PostServerCommand("townwhisper.phone_home", "inbox");
+            });
+            pill(122, 398, 84, 34, "Контакты", function():void {
+                CommunicationManager.PostServerCommand("townwhisper.phone_home", "contacts");
+            });
+            pill(221, 398, 84, 34, "Настройки", function():void {
+                CommunicationManager.PostServerCommand("townwhisper.phone_home", "settings");
             });
             var apps:Array = categories.slice();
             if (tools.length) apps.push(null);
@@ -334,7 +351,7 @@ package
             var isMessenger:Boolean = category != null && (/^(общение|социальное|social|communication|chat)$/i.test(title) ||
                 String(Object(category).CategoryInfo.key) == "105919");
             var messageLabel:TextField;
-            var tile:Sprite = widget(20 + (slot % 3) * 98, 143 + int(slot / 3) * 115, 91, 104,
+            var tile:Sprite = widget(20 + (slot % 3) * 98, 140 + int(slot / 3) * 106, 91, 100,
                                      TILE_COLORS[index % TILE_COLORS.length],
                                      function():void {
                                          if (isMessenger)
@@ -417,8 +434,9 @@ package
         private function drawPager(total:int):void
         {
             var pages:int = Math.max(1, Math.ceil(total / 6));
-            if (page > 0) pill(screens.length ? 20 : 253, 407, 24, 27, "<", function():void { page--; draw(); });
-            if (page + 1 < pages) pill(281, 407, 27, 27, ">", function():void { page++; draw(); });
+            var top:int = screens.length ? 407 : 357;
+            if (page > 0) pill(screens.length ? 20 : 253, top, 24, 25, "<", function():void { page--; draw(); });
+            if (page + 1 < pages) pill(281, top, 27, 25, ">", function():void { page++; draw(); });
             if (pages > 1 && screens.length)
             {
                 var count:String = (page + 1) + " / " + pages;

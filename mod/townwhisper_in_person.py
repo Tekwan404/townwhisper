@@ -4,12 +4,14 @@ import services
 from interactions.context import InteractionContext, QueueInsertStrategy
 from interactions.priority import Priority
 from sims4.resources import Types
+from math import hypot
 from time import monotonic
 
 from townwhisper_diagnostics import log
 
 
 CHAT_AFFORDANCE = 13998  # sim_Chat
+TERRAIN_GO_HERE = 14410
 FRIENDLY_INTRODUCTION = 26177
 HAS_MET = 15803
 ACTION_AFFORDANCES = {"hug": 39825, "high_five": 228605}
@@ -91,13 +93,37 @@ def route_detail(actor, recipient):
     )
 
 
+def route_context(actor, **kwargs):
+    return InteractionContext(actor, InteractionContext.SOURCE_SCRIPT, Priority.High,
+                              insert_strategy=QueueInsertStrategy.NEXT, cancel_if_incompatible_in_queue=False,
+                              **kwargs)
+
+
+def queue_approach(actor, recipient):
+    from objects.terrain import TerrainPoint
+    from server.pick_info import PickInfo, PickType
+    from sims4.math import Location, Transform, Vector3
+
+    affordance = services.get_instance_manager(Types.INTERACTION).get(TERRAIN_GO_HERE)
+    if affordance is None:
+        return False
+    source, destination = actor.position, recipient.position
+    dx, dz = source.x - destination.x, source.z - destination.z
+    offset = 1.4 / max(1.0, hypot(dx, dz))
+    point = Vector3(destination.x + dx * offset, destination.y, destination.z + dz * offset)
+    surface = recipient.routing_surface
+    target = TerrainPoint(Location(Transform(point), surface))
+    pick = PickInfo(pick_type=PickType.PICK_TERRAIN, target=target, location=point, routing_surface=surface)
+    return bool(actor.push_super_affordance(affordance, target, route_context(actor, pick=pick, group_id=1)))
+
+
 def start_conversation(actor_info, recipient_info, is_current, on_arrival, on_failure):
     actor = actor_info.get_sim_instance()
     recipient = recipient_info.get_sim_instance()
     manager = services.get_instance_manager(Types.INTERACTION)
     chat = manager.get(CHAT_AFFORDANCE)
     met = services.get_instance_manager(Types.RELATIONSHIP_BIT).get(HAS_MET)
-    if actor is None or recipient is None or chat is None or met is None:
+    if actor is None or recipient is None or met is None:
         log("ROUTE_REJECT", "Контекст разговора недоступен", "target={}".format(recipient_info.sim_id))
         on_failure("Сим ушёл с участка или тюнинг разговора недоступен [RT-01].")
         return None
@@ -111,24 +137,30 @@ def start_conversation(actor_info, recipient_info, is_current, on_arrival, on_fa
 
     tracker = actor_info.relationship_tracker
     introduction = not tracker.has_bit(recipient_info.sim_id, met)
-    active_chat = running()
-    has_group = (active_chat is not None and active_chat.social_group is not None
-                 or shared_social_group(actor, recipient) is not None)
-    if (not introduction and has_group
-            and within_talking_distance(actor, recipient) and is_current()):
-        trace("ROUTE_GROUP_REUSED", "Продолжаем разговор в существующей социальной группе")
+    if not introduction and within_talking_distance(actor, recipient) and is_current():
+        active_chat = running()
+        if shared_social_group(actor, recipient) is not None or (active_chat and active_chat.social_group is not None):
+            trace("ROUTE_GROUP_REUSED", "Продолжаем разговор в существующей социальной группе")
+        else:
+            trace("ROUTE_ARRIVED", "Собеседник уже рядом")
         on_arrival()
         return None
-    if active_chat is None:
-        context = InteractionContext(actor, InteractionContext.SOURCE_SCRIPT, Priority.High,
-                                     insert_strategy=QueueInsertStrategy.NEXT, cancel_if_incompatible_in_queue=False)
-        trace("ROUTE_TRY", "Ставим основу игрового разговора")
-        result = actor.push_super_affordance(chat, recipient, context)
-        if not result:
-            trace("ROUTE_REJECT", "Игра отклонила начало разговора", repr(result))
-            on_failure("Игра не начала разговор [RT-02].")
+    if not introduction:
+        if not queue_approach(actor, recipient):
+            trace("ROUTE_REJECT", "Игра отклонила подход")
+            on_failure("Игра не начала подход [RT-02].")
             return None
-        trace("ROUTE_QUEUED", "Основа разговора добавлена в очередь", repr(result))
+        trace("ROUTE_QUEUED", "Штатный подход добавлен в очередь")
+    elif chat is None:
+        on_failure("Тюнинг знакомства недоступен [RT-01].")
+        return None
+    elif running() is None:
+        result = actor.push_super_affordance(chat, recipient, route_context(actor))
+        if not result:
+            trace("ROUTE_REJECT", "Игра отклонила знакомство", repr(result))
+            on_failure("Игра не начала знакомство [RT-02].")
+            return None
+        trace("ROUTE_QUEUED", "Штатное знакомство добавлено в очередь", repr(result))
 
     deadline = monotonic() + WAIT_SECONDS
     group_seen = False
@@ -146,13 +178,13 @@ def start_conversation(actor_info, recipient_info, is_current, on_arrival, on_fa
             stop(alarm)
             on_failure(None)
             return
-        active = running()
+        active = running() if introduction else None
         group = active.social_group if active is not None else None
         near = within_talking_distance(actor, recipient)
         if group is not None and not group_seen:
             group_seen = True
             trace("ROUTE_GROUP_READY", "Игра создала социальную группу")
-        if near and (tracker.has_bit(recipient_info.sim_id, met) if introduction else group is not None):
+        if near and (not introduction or tracker.has_bit(recipient_info.sim_id, met)):
             if introduction:
                 trace("ROUTE_INTRO_DONE", "Игра отметила знакомство")
             trace("ROUTE_ARRIVED", "Симы подошли для разговора")

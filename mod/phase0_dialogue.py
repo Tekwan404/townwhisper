@@ -358,16 +358,20 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
     route = "/v1/dialogue/scene" if len(turns) > 1 else "/v1/dialogue/turn"
     if context[3] and not autonomous:
         start_live_window(live, style, group)
-    deadline = time.monotonic() + CHAT_TIMEOUT_SECONDS
+    started_at = time.monotonic()
+    deadline = started_at + CHAT_TIMEOUT_SECONDS
+    waiting_shown = False
 
     def check_reply(_alarm):
+        nonlocal waiting_shown
         if not is_current_owner(context) or (context[4] and context[4] != current_branch(services)):
             clear_chat_alarm()
             return
         try:
             response = result.get_nowait()
         except queue.Empty:
-            if time.monotonic() >= deadline:
+            now = time.monotonic()
+            if now >= deadline:
                 clear_chat_alarm()
                 live = current_conversation(context)
                 if live:
@@ -376,6 +380,9 @@ def send_chat(sim_info, context, token, prompt, previous_operation_id, style="no
                     log("DIALOGUE_TIMEOUT", "Истекло ожидание ответа", route)
                     show_native_notice(sim_info, recipient, "Townwhisper",
                                        "Ответ не пришёл за {} с [NET-02].".format(CHAT_TIMEOUT_SECONDS))
+            elif not autonomous and not waiting_shown and now - started_at >= 4:
+                waiting_shown = True
+                show_native_notice(sim_info, recipient, "Townwhisper", "Ждём ответ собеседника…")
             return
         clear_chat_alarm()
         if isinstance(response, str):
@@ -494,29 +501,33 @@ def show_turn(sim_info, context, turn, style="normal", continuation="", token=No
         return not context[3] or (actor is not None and sim_info.get_sim_instance() is actor
                                  and within_talking_distance(actor, target))
 
-    outcome = None
-    if context[3]:
-        if actor is None or target is None or not within_talking_distance(actor, target):
-            log("DIALOGUE_REPLY_NOTICE", "Собеседник отошёл, ответ передан уведомлением", str(recipient.sim_id))
-            show_native_notice(sim_info, recipient, title, turn["reply"])
+    if context[3] and (actor is None or target is None or not within_talking_distance(actor, target)):
+        log("DIALOGUE_REPLY_NOTICE", "Собеседник отошёл, ответ передан уведомлением", str(recipient.sim_id))
+        show_native_notice(sim_info, recipient, title, turn["reply"])
+        return
+
+    actions = context[3] and style not in ("thought", "whisper") and get_setting("actions")
+    weighted = context[3] and style not in ("thought", "whisper") and get_setting("weighted_outcomes")
+
+    def apply_effects():
+        if not (actions or weighted) or not can_present() or current_branch(services) != branch_id:
             return
-    if context[3] and style not in ("thought", "whisper"):
-        actions, weighted = get_setting("actions"), get_setting("weighted_outcomes")
-        if actions or weighted:
+        try:
+            outcome = apply_outcome(sim_info, recipient, turn, weighted=weighted, branch=branch_id, actions=actions)
+        except (AttributeError, TypeError, ValueError, RuntimeError) as error:
+            log("OUTCOME_ERROR", "Не удалось обработать последствия реплики", type(error).__name__)
+            return
+        if outcome:
             try:
-                outcome = apply_outcome(sim_info, recipient, turn, weighted=weighted, branch=branch_id, actions=actions)
+                report_action_receipt(sim_info, context, token, turn, outcome)
             except (AttributeError, TypeError, ValueError, RuntimeError) as error:
-                log("OUTCOME_ERROR", "Не удалось обработать последствия реплики", type(error).__name__)
-    if outcome:
-        try:
-            report_action_receipt(sim_info, context, token, turn, outcome)
-        except (AttributeError, TypeError, ValueError, RuntimeError) as error:
-            log("ACTION_RECEIPT_ERROR", "Не удалось передать итог очереди [ACT-03]", type(error).__name__)
-    if outcome == "rejected":
-        try:
-            show_native_notice(sim_info, recipient, "Townwhisper", "Игра отклонила предложенное действие [ACT-02].")
-        except (AttributeError, TypeError, ValueError, RuntimeError) as error:
-            log("ACTION_NOTICE_ERROR", "Уведомление об отказе не показано", type(error).__name__)
+                log("ACTION_RECEIPT_ERROR", "Не удалось передать итог очереди [ACT-03]", type(error).__name__)
+        if outcome == "rejected":
+            try:
+                show_native_notice(sim_info, recipient, "Townwhisper", "Игра отклонила предложенное действие [ACT-02].")
+            except (AttributeError, TypeError, ValueError, RuntimeError) as error:
+                log("ACTION_NOTICE_ERROR", "Уведомление об отказе не показано", type(error).__name__)
+
     moods = {"joy": "Радость", "sadness": "Грусть", "anger": "Злость", "flirt": "Флирт",
              "embarrassment": "Смущение", "fear": "Страх", "boredom": "Скука", "surprise": "Удивление"}
     emotion = turn.get("emotion")
@@ -526,10 +537,11 @@ def show_turn(sim_info, context, turn, style="normal", continuation="", token=No
 
     def fallback():
         show_native_notice(sim_info, recipient, title + (" · " + label if label else ""), turn["reply"])
+        apply_effects()
 
     if not get_setting("bubbles") or not show_anchored_speech(
         sim_info, target, title, turn["reply"], emotion, can_present, style, fallback,
-        continuation=continuation,
+        continuation=continuation, on_presented=apply_effects if actions or weighted else None,
     ):
         fallback()
 
@@ -667,11 +679,6 @@ def submit_prompt(actor, context, token, previous_operation_id, prompt, style, i
             show_native_notice(actor, recipient, "Townwhisper", "Реплика относится к другой ветке или сим ушёл [CHAT-01].")
         return
     log("DIALOGUE_ACCEPT", "Реплика принята", style)
-    speaker = actor.get_sim_instance()
-    if context[3] and speaker is not None and get_setting("bubbles"):
-        if show_anchored_speech(actor, speaker, sim_name(actor), prompt, "neutral",
-                                lambda: is_current_owner(context), style, speaker_role="player"):
-            log("PLAYER_SPEECH_QUEUED", "Облачко реплики игрока отправлено", str(actor.sim_id))
     kind, when = None, None
     if style in ("normal", "shout") or invitation_kind:
         from townwhisper_invitation_text import parse_invitation
@@ -680,6 +687,19 @@ def submit_prompt(actor, context, token, previous_operation_id, prompt, style, i
     def respond():
         if current_branch(services) != context[4]:
             return
+        if context[3]:
+            speaker, target = actor.get_sim_instance(), recipient.get_sim_instance()
+            if speaker is None or target is None or not within_talking_distance(speaker, target):
+                show_native_notice(actor, recipient, "Townwhisper", "Собеседник успел отойти [RT-01].")
+                return
+
+            def can_show_speech():
+                return (is_current_context(context) and actor.get_sim_instance() is speaker
+                        and recipient.get_sim_instance() is target and within_talking_distance(speaker, target))
+
+            if get_setting("bubbles") and show_anchored_speech(
+                    actor, speaker, sim_name(actor), prompt, "neutral", can_show_speech, style, speaker_role="player"):
+                log("PLAYER_SPEECH_QUEUED", "Облачко реплики игрока отправлено после сближения", str(actor.sim_id))
         if kind:
             from townwhisper_invitation_ui import open_invitation
             open_invitation(actor, recipient, kind, when, message=prompt, channel="live")
@@ -709,8 +729,9 @@ def submit_prompt(actor, context, token, previous_operation_id, prompt, style, i
         else:
             show_native_notice(actor, recipient, "Townwhisper", message)
 
-    feedback = "Реплика принята. Продолжаем разговор." if previous_operation_id else "Реплика принята. Начинаем разговор."
-    show_native_notice(actor, recipient, "Townwhisper", feedback)
+    left, right = actor.get_sim_instance(), recipient.get_sim_instance()
+    if left is not None and right is not None and not within_talking_distance(left, right):
+        show_native_notice(actor, recipient, "Townwhisper", "Сим подходит к собеседнику…")
     _route_context = context
     try:
         _route_alarm = start_conversation(actor, recipient, lambda: is_current_context(context), arrive, failed)

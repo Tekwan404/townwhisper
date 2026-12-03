@@ -410,7 +410,9 @@ def make_session(actor, recipient, from_hub=False, invitation_kind=None):
 def open_thread(actor, recipient, from_hub=False, invitation_kind=None):
     global _thread
     from phase0_dialogue import show_reply
+    from townwhisper_profile import close_profile
 
+    close_profile()
     _thread = make_session(actor, recipient, from_hub, invitation_kind)
     if _thread is None:
         log("THREAD_ERROR", "Нет сохранения или локального ключа [SMS-02]", "sim_id=" + str(recipient.sim_id))

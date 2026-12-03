@@ -23,7 +23,7 @@ def outcome_labels(entry):
         yield "{} · {}".format(action, action_outcome)
 
 
-def open_memory_panel(actor, recipient, from_hub=False):
+def open_memory_panel(actor, recipient, from_hub=False, profile_key=None, profile_current=None):
     from phase0_dialogue import read_local_token, show_native_notice, sim_name, valid_token
 
     zone, branch, token = services.current_zone(), current_branch(services), read_local_token()
@@ -42,7 +42,8 @@ def open_memory_panel(actor, recipient, from_hub=False):
     scope = {"branch_id": branch, "actor_sim_id": str(actor.sim_id), "sim_id": str(recipient.sim_id)}
 
     def valid():
-        return current(actor, zone) and current_branch(services) == branch
+        return (current(actor, zone) and current_branch(services) == branch
+                and (profile_current is None or profile_current()))
 
     def unavailable():
         notify("Экран памяти не загрузился [UI-01].")
@@ -57,7 +58,9 @@ def open_memory_panel(actor, recipient, from_hub=False):
             if entry.get("promise_subject"):
                 exchange.append(entry["promise_subject"][:24])
             lines.append("\n".join(exchange))
-        if not show_game_memory(actor, title, "\n\n".join(lines) or "Записей пока нет.", valid, unavailable):
+        summary = "\n\n".join(lines) or "Записей пока нет."
+        summary = summary.replace("|", "｜").replace("%", "％").encode("utf-8")[:1500].decode("utf-8", "ignore")
+        if not show_game_memory(actor, title, summary, valid, unavailable, profile_key=profile_key):
             unavailable()
 
     notify("Загружаем память пары.")

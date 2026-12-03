@@ -151,3 +151,29 @@ class LiveConversationTests(unittest.TestCase):
         self.branch.return_value = "replacement"
         arrive()
         self.dialogue.request_async.assert_not_called()
+
+    def test_player_speech_waits_for_arrival_before_dispatch(self):
+        self.dialogue.start_conversation.side_effect = None
+        self.dialogue.submit_prompt(self.actor, self.context, "local", None, "Реплика", "whisper")
+        self.speech.assert_not_called()
+        self.dialogue.request_async.assert_not_called()
+        arrive = self.dialogue.start_conversation.call_args.args[3]
+        arrive()
+        self.speech.assert_called_once()
+        self.assertEqual(self.speech.call_args.kwargs["speaker_role"], "player")
+        self.dialogue.request_async.assert_called_once()
+
+    def test_relationship_effects_wait_for_the_reply_bubble_and_recheck_branch(self):
+        self.dialogue.get_setting = lambda key: key in ("bubbles", "weighted_outcomes")
+        self.dialogue.apply_outcome.return_value = None
+        reply = {"operation_id": "op", "reply": "Ответ", "emotion": "anger"}
+        self.dialogue.show_turn(self.actor, self.context, reply)
+        self.dialogue.apply_outcome.assert_not_called()
+        presented = self.speech.call_args.kwargs["on_presented"]
+        self.branch.return_value = "other"
+        presented()
+        self.dialogue.apply_outcome.assert_not_called()
+        self.branch.return_value = "original"
+        presented()
+        self.dialogue.apply_outcome.assert_called_once_with(
+            self.actor, self.recipient, reply, weighted=True, branch="original", actions=False)

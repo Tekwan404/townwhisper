@@ -2,7 +2,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from mod.townwhisper_contacts import read_contacts
+from mod.townwhisper_contacts import read_contacts, strongest_relationships
 
 
 class ContactTests(unittest.TestCase):
@@ -24,3 +24,10 @@ class ContactTests(unittest.TestCase):
         self.assertEqual([(sim.sim_id, friendship, romance) for sim, friendship, romance in contacts],
                          [(3, -55.0, 0.0), (2, 32.0, -5.0)])
         self.assertEqual(tracker.get_relationship_score.call_count, 4)
+
+    def test_profile_prioritizes_strong_ties_and_keeps_negative_relationships(self):
+        sim = lambda name: SimpleNamespace(full_name=name)
+        rows = [(sim("Алекс"), -55, 0), (sim("Мира"), 32, 80),
+                (sim("Нора"), 8, 0), (sim("Джо"), 0, 0)]
+        self.assertEqual([row[0].full_name for row in strongest_relationships(rows, limit=2)], ["Мира", "Алекс"])
+        self.assertEqual(len(strongest_relationships(rows)), 3)

@@ -1,4 +1,6 @@
 from functools import wraps
+from time import monotonic
+from uuid import uuid4
 
 import alarms
 import clock
@@ -16,6 +18,7 @@ _ready = set()
 _sending = None
 _awaiting = None
 _frames = []
+_presentation_callbacks = {}
 BATCH_SIZE = 96
 
 
@@ -75,16 +78,36 @@ def phone_ready():
     return HUD_PHONE_PREFIX in _ready and HUD_DIALOGUE_PREFIX in _ready
 
 
-def show_anchored_speech(owner, target, speaker, text, emotion, is_current, style="normal", fallback=None, *, speaker_role="", continuation=""):
+@sims4.commands.Command("townwhisper.speech_presented", command_type=sims4.commands.CommandType.Live)
+def speech_presented(key: str = "", _connection=None):
+    entry = _presentation_callbacks.pop(key, None)
+    if entry is not None:
+        expires, callback = entry
+        if monotonic() < expires:
+            callback()
+
+
+def show_anchored_speech(owner, target, speaker, text, emotion, is_current, style="normal", fallback=None, *,
+                         speaker_role="", continuation="", on_presented=None):
     if target is None:
         return False
     try:
         if HUD_DIALOGUE_PREFIX in _ready:
             fields = (target.id, speaker[:80], text[:400], emotion if emotion in EMOTIONS else "neutral", style)
-            if speaker_role or continuation:
+            ticket = "p" + uuid4().hex if on_presented else ""
+            if speaker_role or continuation or ticket:
                 fields += (speaker_role or "recipient", continuation)
+            if ticket:
+                fields += (ticket,)
             frame = encode_hud(HUD_DIALOGUE_PREFIX, "speech", *fields)
-            return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-speech-queued", fallback)
+            queued = send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-speech-queued", fallback)
+            if queued and ticket:
+                if len(_presentation_callbacks) >= 16:
+                    _presentation_callbacks.pop(next(iter(_presentation_callbacks)))
+                _presentation_callbacks[ticket] = (monotonic() + 90, on_presented)
+            return queued
+        if on_presented:
+            return False
         frame = encode_frame(target.id, speaker, text, emotion)
     except (UnicodeError, ValueError):
         return False
@@ -112,8 +135,12 @@ def show_game_options(owner, session, settings, is_current, fallback=None):
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-options-received", fallback)
 
 
-def show_game_profile(owner, name, summary, is_current, fallback):
-    frame = encode_hud(HUD_DIALOGUE_PREFIX, "profile", name[:80], summary[:600])
+def show_game_profile(owner, key, name, summary, relationships, is_current, fallback):
+    def compact(value, limit):
+        return value.replace("|", "｜").replace("%", "％").encode("utf-8")[:limit].decode("utf-8", "ignore")
+
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "profile_v2", key, compact(name, 100),
+                       compact(summary, 580), compact(relationships, 1220))
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-profile-received", fallback)
 
 
@@ -122,8 +149,11 @@ def show_game_confirmation(owner, key, title, recipient, is_current, fallback):
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-confirm-received", fallback)
 
 
-def show_game_memory(owner, title, summary, is_current, fallback):
-    frame = encode_hud(HUD_DIALOGUE_PREFIX, "memory", title[:80], summary[:820])
+def show_game_memory(owner, title, summary, is_current, fallback, profile_key=None):
+    fields = [title[:80], summary[:820]]
+    if profile_key:
+        fields.append(profile_key)
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "memory", *fields)
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-memory-received", fallback)
 
 
@@ -199,6 +229,7 @@ def _clear_at_zone_end(original):
     def on_teardown(zone, client):
         global _sending, _awaiting
         _frames[:] = []
+        _presentation_callbacks.clear()
         if _sending is not None:
             alarms.cancel_alarm(_sending)
             _sending = None
