@@ -57,6 +57,22 @@ def polling_enabled():
     return get_setting("promises") or get_setting("invitations")
 
 
+def request_promise_receipt(actor, payload, token, valid, on_status):
+    payload = dict(payload, confirm=True)
+
+    def post(can_retry):
+        def stored(result):
+            status = result.get("status") if result else None
+            if status is None and can_retry:
+                post(False)
+            else:
+                on_status(status)
+
+        service_request(actor, "/v1/promises/receipt", payload, token, valid, stored)
+
+    post(True)
+
+
 def poll_due(alarm):
     global _pending
     from phase0_dialogue import read_local_token, show_native_notice, sim_name, valid_token
@@ -119,24 +135,14 @@ def poll_due(alarm):
                         outcome = "sim_unavailable"
                     _trace("promise-notification-unavailable")
 
-            payload = dict(scope, operation_id=operation, result=outcome, confirm=True)
+            payload = dict(scope, operation_id=operation, result=outcome)
             if reason:
                 payload["reason"] = reason
             if (home_visit and outcome == "arrived" and get_setting("autonomy")
                     and get_setting("phone_messages") and get_setting("phone_initiative")):
                 payload["visit_sms_limit"] = get_setting("autonomy_limit")
-            attempts = 0
 
-            def post_receipt():
-                nonlocal attempts
-                attempts += 1
-                service_request(actor, "/v1/promises/receipt", payload, token, valid, stored)
-
-            def stored(result):
-                status = result.get("status") if result else None
-                if status is None and attempts < 2:
-                    post_receipt()
-                    return
+            def stored(status):
                 release()
                 if status is None:
                     log("INV_RECEIPT_ERROR", "Сервер не подтвердил итог [NET-02]", detail)
@@ -151,7 +157,7 @@ def poll_due(alarm):
                                    else "В переписке есть итог приглашения.")
                         show_native_notice(actor, recipient, sim_name(recipient) + " · Townwhisper", message)
 
-            post_receipt()
+            request_promise_receipt(actor, payload, token, valid, stored)
 
         if recipient is None:
             complete("sim_unavailable")

@@ -130,3 +130,36 @@ class PhoneDeliveryTests(unittest.TestCase):
         self.assertIs(phone.retry_turn, latest)
         self.assertEqual(phone.retry_turn["prompt"], "Второе сообщение")
         self.assertEqual(phone.send_error, "")
+
+    def test_date_queue_receipt_can_retry_without_opening_the_native_picker_twice(self):
+        phone = self.open_thread()
+        phone.date_ready = True
+        phone.refresh = Mock()
+        self.module.services.current_zone = lambda: phone.zone
+        start_date = Mock(return_value=True)
+        helper_path = Path(__file__).resolve().parents[1] / "mod" / "townwhisper_promise_ui.py"
+        spec = importlib.util.spec_from_file_location("phone_date_receipt_fixture", helper_path)
+        promises = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"alarms": SimpleNamespace(), "clock": SimpleNamespace(),
+                                      "townwhisper_native_speech": SimpleNamespace(_trace=Mock())}):
+            spec.loader.exec_module(promises)
+        promises.game_minute = lambda: 1920
+        with patch.dict(sys.modules, {"townwhisper_promise_ui": promises,
+                                      "townwhisper_invitation_ui": SimpleNamespace(start_native_date=start_date)}),                 patch.object(self.module, "get_setting", return_value=True):
+            phone.choose_date_place()
+            claim = self.request.call_args.args
+            self.assertEqual(claim[1], "/v1/promises/date/claim")
+            claim[5]({"date": {"operation_id": "date-op", "place": "venue"}})
+
+            first_receipt = self.request.call_args.args
+            self.assertEqual(first_receipt[1], "/v1/promises/receipt")
+            self.assertTrue(first_receipt[2].get("confirm"))
+            self.assertEqual(first_receipt[2]["result"], "date_queued")
+            first_receipt[5](None)
+
+            retry = self.request.call_args.args
+            self.assertIs(retry[2], first_receipt[2])
+            retry[5]({"status": "handed_off"})
+            start_date.assert_called_once_with(self.actor, self.recipient, "venue")
+            phone.refresh.assert_called_once_with(mark_seen=False)
+            self.log.assert_any_call("INV_RECEIPT_OK", "Итог передан в историю", "date date_queued operation=date-op")

@@ -333,9 +333,12 @@ class ProbeTests(unittest.TestCase):
         invitation = dict(scope, kind="date", when="now", place="current_lot", game_minute=120, eligible=True,
                           adults=True, busy=False, friendship=40, romance=35, mood="comfortable", operation_id=operation)
         self.assertTrue(self.api("/v1/invitations", invitation)["accepted"])
-        self.api("/v1/promises/due", dict(actor_scope, game_minute=120))
-        receipt = dict(actor_scope, operation_id=operation, result="date_queued")
+        self.assertEqual(self.api("/v1/promises/date/claim", dict(scope, game_minute=120))["date"]["operation_id"],
+                         operation)
+        receipt = dict(actor_scope, operation_id=operation, result="date_queued", confirm=True)
         self.assertEqual(self.api("/v1/promises/receipt", receipt)["status"], "handed_off")
+        self.assertEqual(self.api("/v1/promises/receipt", receipt)["status"], "handed_off")
+        self.assertIsNone(self.api("/v1/promises/date/claim", dict(scope, game_minute=120))["date"])
         self.assertEqual(self.api("/v1/memory/entries", scope)["entries"][0]["promise_status"], "handed_off")
 
     def test_fixture_promises_claim_once_report_visits_and_feed_phone_memory(self):

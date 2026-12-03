@@ -147,7 +147,7 @@ class PhoneSession:
     def choose_date_place(self):
         from phase0_dialogue import show_native_notice
         from townwhisper_invitation_ui import start_native_date
-        from townwhisper_promise_ui import game_minute
+        from townwhisper_promise_ui import game_minute, request_promise_receipt
 
         def notify(text):
             show_native_notice(self.actor, self.recipient, "Свидание Townwhisper", text)
@@ -158,6 +158,7 @@ class PhoneSession:
             notify("Нет активного свидания или приглашения выключены [INV-05].")
             return
         self.date_ready = False
+        self.show_page(self.shown_end)
         notify("Запрашиваем выбор места.")
 
         def claimed(result):
@@ -172,15 +173,31 @@ class PhoneSession:
             except (AttributeError, TypeError, ValueError, RuntimeError) as error:
                 log("DATE_PLACE_ERROR", "Игра не открыла выбор места [INV-04]", repr(error))
                 accepted = False
+            operation = date["operation_id"]
             if accepted:
-                log("DATE_PLACE_QUEUED", "Штатный выбор места передан игре")
+                log("DATE_PLACE_QUEUED", "Штатный выбор места передан игре", "operation=" + operation)
             else:
                 log("DATE_PLACE_ERROR", "Игра отклонила выбор места [INV-04]")
                 notify("Игра не открыла выбор места. Проверьте доступность сима [INV-04].")
-            scope = {k: v for k, v in self.scope.items() if k != "sim_id"}
-            payload = dict(scope, operation_id=date["operation_id"],
-                           result="date_queued" if accepted else "date_unavailable")
-            service_request(self.actor, "/v1/promises/receipt", payload, self.token, self.current, lambda _: None)
+            outcome = "date_queued" if accepted else "date_unavailable"
+            payload = dict(branch_id=self.branch, actor_sim_id=self.scope["actor_sim_id"],
+                           operation_id=operation, result=outcome)
+            detail = "date {} operation={}".format(outcome, operation)
+
+            def same_save():
+                return services.current_zone() is self.zone and current_branch(services) == self.branch
+
+            def stored(status):
+                if status is None:
+                    log("INV_RECEIPT_ERROR", "Сервер не подтвердил итог [NET-02]", detail)
+                    if self.current():
+                        notify("Сервис не подтвердил запись итога [NET-02].")
+                    return
+                log("INV_RECEIPT_OK", "Итог передан в историю", detail)
+                if _thread and _thread.request_key == self.request_key and _thread.visible():
+                    _thread.refresh(mark_seen=False)
+
+            request_promise_receipt(self.actor, payload, self.token, same_save, stored)
 
         service_request(self.actor, "/v1/promises/date/claim", dict(self.scope, game_minute=minute),
                         self.token, self.current, claimed)
