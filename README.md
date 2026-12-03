@@ -27,7 +27,7 @@ python -m tools.build_menu_package Townwhisper.package
 
 Для `.ts4script` нужен CPython 3.7 с игровым форматом байткода. Сервер использует CPython 3.13. Сборка GFx идёт из установленного `Data/Client/UI.package` и опубликованных исходников интерфейса. [Инструкция для GFx](docs/scaleform-workshop.md)
 
-Для тестов используй отдельную тестовую базу или локальный Compose. Перед запуском тестов укажи `PHASE0_DSN` для базы с миграциями и локальный `PHASE0_TOKEN`. Убери `TOWNWHISPER_MODEL` и `PHASE0_OPENAI_MODEL` из окружения тестов.
+Для тестов используй чистую отдельную базу. Игровая сессия с fixture расходует тот же серверный лимит инициатив, который проверяют тесты. Перед запуском тестов укажи `PHASE0_DSN` для базы с миграциями и локальный `PHASE0_TOKEN`. Убери `TOWNWHISPER_MODEL` и `PHASE0_OPENAI_MODEL` из окружения тестов.
 
 ```powershell
 python -m unittest discover -s tests -q

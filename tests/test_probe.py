@@ -189,6 +189,57 @@ class ProbeTests(unittest.TestCase):
         self.api("/v1/phone/thread", scope)
         self.assertFalse(self.api("/v1/phone/inbox", actor_scope)["threads"][0]["unread"])
 
+    def test_busy_contact_suggests_another_time_without_scheduling(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "91", "sim_id": "92"}
+        request = dict(scope, operation_id=self.payload()["operation_id"], game_minute=120,
+                       kind="date", when="now", place="current_lot", eligible=True, adults=True,
+                       busy=True, friendship=40, romance=40, mood="comfortable",
+                       message="Пойдём на свидание сейчас", channel="phone")
+        result = self.api("/v1/invitations", request)
+        self.assertFalse(result["accepted"])
+        self.assertIsNone(result["due_minute"])
+        self.assertEqual(result["offered_minute"], 240)
+        thread = self.api("/v1/phone/thread", dict(scope, messenger=True, game_minute=240))
+        self.assertFalse(thread["date_ready"])
+        self.assertIn("Предложено", thread["messages"][-1]["card"])
+
+    def test_phone_read_receipt_only_marks_displayed_activity(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "91", "sim_id": "92"}
+        actor_scope = {key: value for key, value in scope.items() if key != "sim_id"}
+        request = dict(self.payload(), **scope, channel="phone")
+        self.api("/v1/dialogue/turn", request)
+        first = self.api("/v1/phone/thread", dict(scope, display_receipt=True))["seen_cursor"]
+        self.assertTrue(self.api("/v1/phone/inbox", actor_scope)["threads"][0]["unread"])
+        self.api("/v1/dialogue/turn", dict(self.payload(), **scope, channel="phone"))
+        self.api("/v1/phone/seen", dict(scope, seen_cursor=first))
+        self.assertTrue(self.api("/v1/phone/inbox", actor_scope)["threads"][0]["unread"])
+        second = self.api("/v1/phone/thread", dict(scope, display_receipt=True))["seen_cursor"]
+        self.api("/v1/phone/seen", dict(scope, seen_cursor=second))
+        self.assertFalse(self.api("/v1/phone/inbox", actor_scope)["threads"][0]["unread"])
+
+    def test_confirmed_arrival_can_trigger_one_contextual_sms_for_a_read_thread(self):
+        for read in (False, True):
+            with self.subTest(read=read):
+                scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "91", "sim_id": "92"}
+                actor_scope = {key: value for key, value in scope.items() if key != "sim_id"}
+                visit = dict(scope, operation_id=self.payload()["operation_id"], game_minute=120,
+                             kind="visit", when="later", place="home", eligible=True, adults=True,
+                             busy=False, friendship=40, romance=0, mood="comfortable",
+                             delay_minutes=120, message="Приходи через два часа", channel="phone")
+                self.assertTrue(self.api("/v1/invitations", visit)["accepted"])
+                if read:
+                    self.api("/v1/phone/thread", scope)
+                self.api("/v1/promises/due", dict(actor_scope, game_minute=240))
+                receipt = dict(actor_scope, operation_id=visit["operation_id"], result="arrived",
+                               visit_sms_limit=3, confirm=True)
+                for _ in range(2):
+                    self.assertEqual(self.api("/v1/promises/receipt", receipt)["status"], "fulfilled")
+                thread = self.api("/v1/phone/thread", dict(scope, mark_seen=False))["messages"]
+                self.assertEqual(len(thread), 3)
+                self.assertEqual("спасибо" in thread[-1]["body"].casefold(), read)
+                inbox = self.api("/v1/phone/inbox", actor_scope)["threads"]
+                self.assertTrue(inbox[0]["unread"])
+
     def test_expired_home_visit_leaves_one_message_and_is_not_replayed(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "93", "sim_id": "94"}
         visit = dict(scope, operation_id=self.payload()["operation_id"], game_minute=120,

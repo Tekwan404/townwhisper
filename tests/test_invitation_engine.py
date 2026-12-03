@@ -1,6 +1,7 @@
 import importlib.util
 import sys
 import unittest
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -83,6 +84,26 @@ class InvitationEngineTests(unittest.TestCase):
         self.game.observe_home_visit(self.actor, self.recipient, lambda: True, complete)
         complete.assert_called_once_with("arrived")
         self.services.get_zone_situation_manager.assert_not_called()
+
+    def test_visit_keeps_game_alarm_alive_until_arrival(self):
+        class AlarmHandle:
+            pass
+
+        def weak_alarm(owner, interval, callback, **options):
+            handle = AlarmHandle()
+            self.alarm_ref, self.watch = weakref.ref(handle), callback
+            return handle
+
+        self.alarms.add_alarm_real_time.side_effect = weak_alarm
+        self.services.get_zone_situation_manager.return_value.create_situation.return_value = 19
+        complete = Mock()
+        self.game.observe_home_visit(self.actor, self.recipient, lambda: True, complete)
+        handle = self.alarm_ref()
+        self.assertIsNotNone(handle)
+        self.recipient.get_sim_instance.return_value = SimpleNamespace(is_on_active_lot=lambda: True)
+        self.watch(handle)
+        self.alarms.cancel_alarm.assert_called_once_with(handle)
+        complete.assert_called_once_with("arrived")
 
     def test_guest_busy_has_a_specific_outcome_without_a_situation(self):
         self.recipient.career_tracker.currently_at_work = True

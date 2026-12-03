@@ -173,7 +173,13 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False):
                 UNION ALL
                 SELECT operation_id, sent_at, recipient, reply, 1, source, card, card_kind FROM conversation
                 UNION ALL
-                SELECT operation_id, delivered_at, sim_id, message, 2, NULL::text, NULL::text, NULL::text
+                SELECT operation_id, delivered_at, sim_id, message, 2, NULL::text,
+                       CASE receipt_result
+                           WHEN 'arrived' THEN 'Сим на участке'
+                           WHEN 'visit_unavailable' THEN 'Визит сорвался'
+                           WHEN 'date_queued' THEN 'Игра приняла выбор места'
+                           WHEN 'date_unavailable' THEN 'Игра не открыла выбор места'
+                       END, kind
                 FROM townwhisper_promise WHERE branch_id = %s AND actor_sim_id = %s AND sim_id = %s
                     AND delivered_at IS NOT NULL AND message IS NOT NULL
             )
@@ -216,13 +222,27 @@ async def read_phone_inbox(conn, branch, actor, details=False):
     return threads
 
 
-async def mark_phone_thread_seen(conn, branch, actor, recipient):
-    await conn.execute(f"""
+async def phone_activity_cursor(conn, branch, actor, recipient):
+    cursor = await conn.execute(f"""
         WITH activity AS ({PHONE_ACTIVITY})
-        INSERT INTO townwhisper_phone_seen (branch_id, actor_sim_id, sim_id, operation_id, position)
-        SELECT %(branch)s, %(actor)s, contact, operation_id, position FROM activity
-        WHERE contact = %(recipient)s
+        SELECT operation_id, position FROM activity WHERE contact = %(recipient)s
         ORDER BY sent_at DESC, operation_id DESC, position DESC LIMIT 1
+    """, {"branch": branch, "branch_text": str(branch), "actor": actor, "recipient": recipient})
+    row = await cursor.fetchone()
+    return row and f"{row[0].hex}.{row[1]}"
+
+
+async def mark_phone_thread_seen(conn, branch, actor, recipient, expected=None):
+    await conn.execute(f"""
+        WITH activity AS ({PHONE_ACTIVITY}), latest AS (
+            SELECT contact, operation_id, position FROM activity WHERE contact = %(recipient)s
+            ORDER BY sent_at DESC, operation_id DESC, position DESC LIMIT 1
+        )
+        INSERT INTO townwhisper_phone_seen (branch_id, actor_sim_id, sim_id, operation_id, position)
+        SELECT %(branch)s, %(actor)s, contact, operation_id, position FROM latest
+        WHERE %(expected)s::text IS NULL
+            OR replace(operation_id::text, '-', '') || '.' || position = %(expected)s
         ON CONFLICT (branch_id, actor_sim_id, sim_id)
         DO UPDATE SET operation_id = EXCLUDED.operation_id, position = EXCLUDED.position
-    """, {"branch": branch, "branch_text": str(branch), "actor": actor, "recipient": recipient})
+    """, {"branch": branch, "branch_text": str(branch), "actor": actor,
+          "recipient": recipient, "expected": expected})

@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from townwhisper_memory import PHONE_ACTIVITY
+
 
 class PromisePlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -37,6 +39,7 @@ class PromiseReceipt(PromiseScope):
     result: Literal["message_shown", "visit_unavailable", "sim_unavailable", "arrived", "date_unavailable", "date_queued"]
     reason: Literal["host_away", "same_household", "guest_busy", "guest_unavailable", "game_rejected", "arrival_timeout"] | None = None
     confirm: bool = False
+    visit_sms_limit: int = Field(default=0, strict=True, ge=0, le=12)
 
 
 VISIT_FAILURES = {
@@ -120,6 +123,10 @@ async def due_date(conn, branch, actor, sim_id, minute, claim=False):
 
 
 async def record_receipt(conn, request):
+    visit_sms = request.result == "arrived" and request.visit_sms_limit > 0
+    if visit_sms:
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s), 31460)",
+                           (f"{request.branch_id}:{request.actor_sim_id}",))
     visit_failure = VISIT_FAILURES.get(request.reason or ("guest_unavailable" if request.result == "sim_unavailable" else ""))
     cursor = await conn.execute(
         """WITH receipt(result, visit_failure) AS (VALUES (%s::text, %s::text))
@@ -148,10 +155,12 @@ async def record_receipt(conn, request):
                   OR (kind = 'visit' AND (receipt.result = 'visit_unavailable' OR
                                           (place IS NOT NULL AND receipt.result = 'arrived')))
                   OR (kind = 'date' AND receipt.result IN ('date_queued', 'date_unavailable')))
-           RETURNING status""",
+           RETURNING status, sim_id""",
         (request.result, visit_failure, request.reason, request.branch_id, request.actor_sim_id, request.operation_id),
     )
     row = await cursor.fetchone()
+    if row and row[0] == "fulfilled" and visit_sms:
+        await deliver_visit_sms(conn, request, row[1])
     if row is None and request.confirm:
         cursor = await conn.execute(
             """SELECT status FROM townwhisper_promise WHERE branch_id = %s AND actor_sim_id = %s AND operation_id = %s
@@ -160,3 +169,32 @@ async def record_receipt(conn, request):
         )
         row = await cursor.fetchone()
     return row[0] if row else None
+
+
+async def deliver_visit_sms(conn, request, recipient):
+    await conn.execute(f"""
+        WITH activity AS ({PHONE_ACTIVITY}), previous AS (
+            SELECT operation_id, position FROM activity WHERE contact = %(recipient)s
+              AND (operation_id, position) <> (%(operation)s, 2)
+            ORDER BY sent_at DESC, operation_id DESC, position DESC LIMIT 1
+        ), recent_sms AS (
+            SELECT visit_sms_at FROM townwhisper_promise
+            WHERE branch_id = %(branch)s AND actor_sim_id = %(actor)s
+              AND visit_sms_at > now() - interval '1 hour'
+        )
+        UPDATE townwhisper_promise SET message = 'Я уже на участке. Спасибо за приглашение!',
+            visit_sms_at = clock_timestamp()
+        WHERE operation_id = %(operation)s
+          AND EXISTS (SELECT 1 FROM phase0_turn WHERE operation_id = %(operation)s
+                      AND request->>'channel' = 'phone'
+                      AND (request->>'friendship')::double precision >= 35)
+          AND NOT EXISTS (
+              SELECT 1 FROM previous
+              LEFT JOIN townwhisper_phone_seen seen ON seen.branch_id = %(branch)s
+                  AND seen.actor_sim_id = %(actor)s AND seen.sim_id = %(recipient)s
+              WHERE (seen.operation_id, seen.position) IS DISTINCT FROM (previous.operation_id, previous.position)
+          )
+          AND (SELECT count(*) FROM recent_sms) < %(limit)s
+          AND NOT EXISTS (SELECT 1 FROM recent_sms WHERE visit_sms_at > now() - interval '2 minutes')
+    """, {"branch": request.branch_id, "branch_text": str(request.branch_id), "actor": request.actor_sim_id,
+          "recipient": recipient, "operation": request.operation_id, "limit": request.visit_sms_limit})

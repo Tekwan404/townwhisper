@@ -1,3 +1,4 @@
+from hashlib import sha256
 from time import monotonic
 
 import services
@@ -29,12 +30,16 @@ class PhoneSession:
         self.parts = []
         self.scope = {"branch_id": branch, "actor_sim_id": str(actor.sim_id), "sim_id": str(recipient.sim_id)}
         self.request_key = (branch, actor.sim_id, recipient.sim_id)
+        self.view_key = sha256(":".join(map(str, self.request_key)).encode("ascii")).hexdigest()[:32]
         self.revision = 0
         self.messages = []
         self.date_ready = False
         self.history_error = ""
-        self.retry_turn, self.send_error = _failed_outgoing.get(self.request_key, (None, ""))
-        self.retry_invitation = None
+        self.retry_turn, self.send_error, self.retry_invitation = _failed_outgoing.get(
+            self.request_key, (None, "", None))
+        self.loading_reply = False
+        self.seen_cursor = ""
+        self.receipted = ""
         self.page_ends = []
         self.older_end = 0
         self.shown_end = 0
@@ -55,6 +60,8 @@ class PhoneSession:
         self.history_error = ""
         self.messages = result["messages"]
         self.date_ready = bool(result.get("date_ready"))
+        self.seen_cursor = result.get("seen_cursor") or ""
+        self.loading_reply = False
         self.page_ends = []
         self.show_page(len(self.messages))
 
@@ -65,9 +72,13 @@ class PhoneSession:
         self.parts = []
         self.shown_end = end
         header = (self.key, self.scope["sim_id"], sim_name(self.recipient)[:42])
-        flags = (int(self.date_ready), self.send_error or self.history_error)
+        pending = _inflight.get(self.request_key)
+        phase = "pending" if pending is not None and pending > monotonic() else (
+            "delivered" if self.loading_reply and not self.history_error else "")
+        seen_cursor = self.seen_cursor if end == len(self.messages) else ""
+        flags = (int(self.date_ready), phase, self.view_key, seen_cursor, self.send_error or self.history_error)
         fields = []
-        frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread_v2", *header, "0", "0", *flags)
+        frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread_v3", *header, "0", "0", *flags)
         start = end
         for index in range(end - 1, max(-1, end - 7), -1):
             row = self.messages[index]
@@ -75,10 +86,14 @@ class PhoneSession:
                          message_time(row.get("sent_at"), include_day=True), row.get("status") or "",
                          row.get("card") or "", *fields]
             try:
-                frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread_v2", *header,
+                frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread_v3", *header,
                                    int(index > 0), int(bool(self.page_ends)), *flags, *candidate)
             except ValueError:
-                break
+                if fields:
+                    break
+                candidate[1] = row["body"].encode("utf-8")[:480].decode("utf-8", "ignore") + "…"
+                frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread_v3", *header,
+                                   int(index > 0), int(bool(self.page_ends)), *flags, *candidate)
             start, fields = index, candidate
         self.older_end = start if start < end else 0
 
@@ -112,11 +127,22 @@ class PhoneSession:
         if self.from_hub:
             show_hub_status(self.actor, "messages", "loading", self.visible)
         from townwhisper_promise_ui import game_minute
-        scope = dict(self.scope, messenger=True, game_minute=game_minute() if get_setting("invitations") else None)
-        if not mark_seen:
-            scope["mark_seen"] = False
+        scope = dict(self.scope, messenger=True, mark_seen=False, display_receipt=mark_seen,
+                     game_minute=game_minute() if get_setting("invitations") else None)
         service_request(self.actor, "/v1/phone/thread", scope, self.token,
                         lambda: revision == self.revision and self.visible(), self.render)
+
+    def mark_displayed(self, cursor):
+        if not cursor or cursor != self.seen_cursor or cursor == self.receipted:
+            return
+        self.receipted = cursor
+
+        def marked(result):
+            if not result and self.receipted == cursor:
+                self.receipted = ""
+
+        service_request(self.actor, "/v1/phone/seen", dict(self.scope, seen_cursor=cursor),
+                        self.token, self.current, marked)
 
     def choose_date_place(self):
         from phase0_dialogue import show_native_notice
@@ -173,13 +199,66 @@ class PhoneSession:
         if not self.event("error", message) and self.current():
             show_native_notice(self.actor, self.recipient, "Переписка · Townwhisper", message)
 
+    def active_thread(self):
+        if _thread and _thread.request_key == self.request_key and _thread.visible():
+            return _thread
+        return None
+
+    def remember_failure(self, message, turn=None, invitation=None):
+        _failed_outgoing[self.request_key] = (turn, message, invitation)
+        if len(_failed_outgoing) > MAX_FAILED_THREADS:
+            _failed_outgoing.pop(next(iter(_failed_outgoing)))
+        target = self.active_thread() or self
+        target.retry_turn = turn
+        target.retry_invitation = invitation
+        target.send_failed(message)
+
+    def reply_saved(self):
+        target = self.active_thread()
+        if target is None:
+            return False
+        target.retry_turn = target.retry_invitation = None
+        target.send_error = ""
+        target.loading_reply = True
+        target.event("delivered")
+        target.refresh()
+        return True
+
+    def submit_invitation(self, submit):
+        from phase0_dialogue import CHAT_TIMEOUT_SECONDS
+
+        deadline = monotonic() + CHAT_TIMEOUT_SECONDS
+        _inflight[self.request_key] = deadline
+        _failed_outgoing.pop(self.request_key, None)
+        self.send_error = ""
+        self.event("pending")
+
+        def finish():
+            if _inflight.get(self.request_key) != deadline:
+                return False
+            _inflight.pop(self.request_key)
+            return self.current()
+
+        def accepted():
+            if finish() and not self.reply_saved():
+                from phase0_dialogue import show_native_notice
+                show_native_notice(self.actor, self.recipient, "Переписка · Townwhisper",
+                                   "Получен ответ на приглашение. Откройте переписку в телефоне.")
+
+        def rejected(message, retry=None):
+            if finish():
+                self.remember_failure(message, invitation=retry)
+
+        return submit(accepted, rejected)
+
     def retry(self):
+        if _inflight.get(self.request_key, 0) > monotonic():
+            self.event("pending")
+            return
         if self.retry_invitation is not None:
             action = self.retry_invitation
             self.retry_invitation = None
-            self.send_error = ""
-            self.event("pending")
-            action()
+            self.submit_invitation(lambda accepted, rejected: action(accepted, rejected, self))
         elif self.retry_turn is not None:
             self.send(self.retry_turn["prompt"], retrying=True)
         else:
@@ -198,7 +277,7 @@ class PhoneSession:
             return False
         if self.request_key in _inflight:
             if not incoming:
-                self.send_failed("Предыдущее сообщение ещё обрабатывается [SMS-05].")
+                self.event("pending")
             return False
         if retrying:
             turn = self.retry_turn
@@ -220,25 +299,15 @@ class PhoneSession:
                 return False
             if not incoming:
                 from townwhisper_invitation_text import parse_invitation
-                kind, when = parse_invitation(prompt, self.invitation_kind)
+                from townwhisper_promise_ui import game_minute
+                kind, when = parse_invitation(prompt, self.invitation_kind, game_minute())
                 if kind:
                     from townwhisper_invitation_ui import open_invitation
 
-                    self.send_error = ""
                     log("SMS_ACCEPT", "Принято приглашение из переписки", "sim_id=" + self.scope["sim_id"])
-
-                    def accepted():
-                        self.retry_invitation = None
-                        self.event("delivered")
-                        if self.visible():
-                            self.refresh()
-
-                    def rejected(message, retry=None):
-                        self.retry_invitation = retry or (lambda: self.send(prompt))
-                        self.send_failed(message)
-
-                    return open_invitation(self.actor, self.recipient, kind, when, message=prompt, channel="phone",
-                                           on_result=accepted, on_error=rejected)
+                    return self.submit_invitation(lambda accepted, rejected: open_invitation(
+                        self.actor, self.recipient, kind, when, message=prompt, channel="phone",
+                        on_result=accepted, on_error=rejected))
             turn = turn_payload(self.scope["sim_id"], prompt, actor_sim_id=self.scope["actor_sim_id"],
                             game_context=profile, branch_id=self.branch, scene_id=str(uuid4()), autonomous=incoming)
             turn["channel"] = "phone"
@@ -271,29 +340,22 @@ class PhoneSession:
             if _inflight.get(self.request_key) != expires:
                 return
             release()
-            if result and incoming:
-                show_native_notice(self.actor, self.recipient, sim_name(self.recipient) + " · Сообщение", result["reply"])
-            elif not incoming:
-                visible = _thread if _thread and _thread.request_key == self.request_key and _thread.visible() else None
-                target = visible or self
+            if incoming:
+                target = self.active_thread()
+                if target is not None:
+                    target.refresh(mark_seen=bool(result))
+                elif result:
+                    show_native_notice(self.actor, self.recipient, sim_name(self.recipient) + " · Сообщение", result["reply"])
+            else:
                 detail = "sim_id={} operation={}".format(self.scope["sim_id"], turn["operation_id"])
                 if result:
-                    self.retry_turn = target.retry_turn = None
-                    self.send_error = target.send_error = ""
                     log("SMS_REPLY", "Ответ сохранён в переписке", detail)
-                    if visible is not None:
-                        visible.refresh()
-                    else:
+                    if not self.reply_saved():
                         log("SMS_REPLY_BACKGROUND", "Ответ сохранён при закрытом диалоге", detail)
                         show_native_notice(self.actor, self.recipient, sim_name(self.recipient) + " · Сообщение",
                                            "Получен ответ. Откройте переписку в телефоне.")
                 else:
-                    message = dialogue_error(error)
-                    _failed_outgoing[self.request_key] = (turn, message)
-                    if len(_failed_outgoing) > MAX_FAILED_THREADS:
-                        _failed_outgoing.pop(next(iter(_failed_outgoing)))
-                    target.retry_turn = turn
-                    target.send_failed(message)
+                    self.remember_failure(dialogue_error(error), turn=turn)
 
         if not incoming:
             _failed_outgoing.pop(self.request_key, None)
@@ -303,6 +365,11 @@ class PhoneSession:
         service_request(self.actor, None, turn, self.token, valid, finished,
                         timeout=CHAT_TIMEOUT_SECONDS, transport=exchange, on_error=lambda error: finished(None, error))
         return True
+
+
+def close_thread():
+    if _thread is not None:
+        _thread.close()
 
 
 def refresh_delivery(actor, branch, recipient_id):
@@ -369,6 +436,9 @@ def phone_compose(command: str = "", _connection=None):
         return
     if action == "retry":
         thread.retry()
+        return
+    if action == "seen":
+        thread.mark_displayed(chunk)
         return
     if action == "dateplace":
         thread.choose_date_place()

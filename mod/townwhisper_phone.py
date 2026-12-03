@@ -147,7 +147,7 @@ def open_contacts(actor):
 
 @sims4.commands.Command("townwhisper.phone_home", command_type=sims4.commands.CommandType.Live)
 def phone_home(page: str = "", _connection=None):
-    global _navigation
+    global _navigation, _phone
     from townwhisper_settings import show_options
 
     if page.startswith("erase-"):
@@ -161,7 +161,10 @@ def phone_home(page: str = "", _connection=None):
         open_inbox(actor, badge_only=True)
         return
     _navigation += 1
+    from townwhisper_thread import close_thread
+    close_thread()
     if page == "home":
+        _phone = None
         return
     log("PHONE_OPEN", "Открыт раздел телефона", page)
     {"contacts": open_contacts, "settings": show_options, "inbox": open_inbox}[page](actor)

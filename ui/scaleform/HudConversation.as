@@ -39,6 +39,8 @@ package
         private static var threadFields:Array;
         private static var threadScroll:Number;
         private static var threadScrollMax:Number;
+        private static var threadViews:Object = {};
+        private static var threadViewOrder:Array = [];
         private static var phonePending:Boolean;
         private static var pendingText:String = "";
         private static var pendingStatus:String = "";
@@ -114,8 +116,9 @@ package
                 thread(threadFields, true);
                 return;
             }
-            if (fields[0] == "thread_v2" && fields.length >= 8 && fields.length <= 38 &&
-                (fields.length - 8) % 5 == 0 && /^[0-9a-f]{32}$/.test(fields[1]))
+            if (fields[0] == "thread_v3" && fields.length >= 11 && fields.length <= 41 &&
+                (fields.length - 11) % 5 == 0 && /^[0-9a-f]{32}$/.test(fields[1]) &&
+                /^[0-9a-f]{32}$/.test(fields[8]))
             {
                 thread(fields);
                 return;
@@ -200,7 +203,9 @@ package
             var samePage:Boolean = sameThread && threadFields[4] == fields[4] && threadFields[5] == fields[5];
             var keepScroll:Boolean = samePage && threadScrollMax - threadScroll > 24;
             var wasSending:Boolean = sameThread && phonePending && pendingText != "";
-            var draft:String = sameThread && input ? input.text : "";
+            var saved:Object = threadViews[fields[8]];
+            var draft:String = sameThread && input ? input.text : saved ? saved.draft : "";
+            var savedScroll:Number = !sameThread && saved && fields[5] == "0" ? saved.scroll : -1;
             var keepFocus:Boolean = sameThread && input && viewport.focus == input;
             var selectionStart:int = keepFocus ? input.selectionBeginIndex : draft.length;
             var selectionEnd:int = keepFocus ? input.selectionEndIndex : draft.length;
@@ -208,10 +213,11 @@ package
             threadFields = fields;
             if (!keepState)
             {
-                phonePending = false;
-                pendingText = "";
-                pendingStatus = "";
-                phoneError = fields[7];
+                phonePending = fields[7] != "";
+                pendingText = phonePending || fields[10] ?
+                    (sameThread ? pendingText : saved ? saved.pending : "") : "";
+                pendingStatus = fields[7] == "delivered" ? "Доставлено" : "Отправлено";
+                phoneError = fields[10];
             }
             session = fields[1];
             threadMode = true;
@@ -222,7 +228,9 @@ package
             MessengerVisuals.chip(composer, 14, 17, 35, "<", function():void { sendThreadCommand("back"); closeComposer(); });
             MessengerVisuals.portrait(composer, fields[2], 58, 9, 48);
             MessengerVisuals.fit(MessengerVisuals.label(composer, "", 111, 12, 190, 18), fields[3]);
-            MessengerVisuals.label(composer, phonePending ? "Ждём ответ…" : "", 118, 36, 177, 13, MessengerVisuals.MUTED);
+            MessengerVisuals.label(composer, phonePending ?
+                (pendingStatus == "Доставлено" ? "Загружаем ответ…" : "Ждём ответ…") : "",
+                111, 36, 190, 13, MessengerVisuals.MUTED);
             MessengerVisuals.chip(composer, 306, 17, 39, "···", function():void {
                 if (menu.visible) menu.visible = false;
                 else menu.visible = true;
@@ -242,7 +250,7 @@ package
                 y += 38;
             }
             var stamp:String = "";
-            for (var i:int = 8; i < fields.length; i += 5)
+            for (var i:int = 11; i < fields.length; i += 5)
             {
                 if (fields[i+2] && stamp != fields[i+2])
                 {
@@ -270,7 +278,7 @@ package
             }
             if (pendingText) y = addBubble(content, y, pendingText, true, pendingStatus, animatePending);
             animatePending = false;
-            if (phonePending) y = typingDots(content, y);
+            if (phonePending && pendingStatus != "Доставлено") y = typingDots(content, y);
             if (phoneError)
             {
                 var errorCard:Sprite = new Sprite();
@@ -284,13 +292,15 @@ package
             if (y <= 3) MessengerVisuals.label(content, "Напишите первое сообщение", 50, 37, 278, 16, MessengerVisuals.MUTED);
             const viewHeight:int = 390;
             var maxScroll:Number = Math.max(0, y - viewHeight);
-            threadScroll = keepScroll ? Math.min(threadScroll, maxScroll) : fields[5] == "1" ? 0 : maxScroll;
+            threadScroll = keepScroll ? Math.min(threadScroll, maxScroll) :
+                savedScroll >= 0 ? Math.min(savedScroll, maxScroll) : fields[5] == "1" ? 0 : maxScroll;
             threadScrollMax = maxScroll;
             scroller.scrollRect = new Rectangle(0, threadScroll, 334, viewHeight);
             scroller.addEventListener(MouseEvent.MOUSE_WHEEL, function(event:MouseEvent):void {
                 event.stopPropagation();
                 threadScroll = Math.max(0, Math.min(maxScroll, threadScroll - event.delta * 22));
                 scroller.scrollRect = new Rectangle(0, threadScroll, 334, viewHeight);
+                markDisplayed(fields);
             });
 
             MessengerVisuals.chip(composer, 14, 462, 136, "Позвать в гости", function():void { prefill("Приходи в гости"); });
@@ -327,8 +337,18 @@ package
                     focusInput();
                     input.setSelection(selectionStart, selectionEnd);
                 }
-                if (!keepState) CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-thread-received");
+                if (!keepState)
+                {
+                    CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-thread-received");
+                    markDisplayed(fields);
+                }
             }, true);
+        }
+
+        private static function markDisplayed(fields:Array):void
+        {
+            if (fields[9] && threadScrollMax - threadScroll <= 3)
+                CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + fields[1] + "xseenx" + fields[9]);
         }
 
         private static function retryPhone():void
@@ -336,6 +356,7 @@ package
             if (phonePending) return;
             phoneError = "";
             phonePending = true;
+            pendingStatus = "Отправлено";
             sendThreadCommand("retry");
             thread(threadFields, true);
         }
@@ -633,6 +654,11 @@ package
 
         public static function closeFromHub():void { cancel(); }
 
+        internal static function phoneDetached(page:Sprite):void
+        {
+            if (page && page == composer && threadMode) cancel();
+        }
+
         private static function cancel():void
         {
             if (session) CommunicationManager.PostServerCommand(
@@ -643,6 +669,16 @@ package
         private static function closeComposer(replacing:Boolean = false):void
         {
             if (!composer) return;
+            if (threadMode && input && !replacing)
+            {
+                var key:String = threadFields[8];
+                var known:int = threadViewOrder.indexOf(key);
+                if (known >= 0) threadViewOrder.splice(known, 1);
+                var scroll:Number = threadFields[5] == "0" && threadScrollMax - threadScroll > 24 ? threadScroll : -1;
+                threadViews[key] = {draft:input.text, pending:pendingText, scroll:scroll};
+                threadViewOrder.push(key);
+                if (threadViewOrder.length > 16) delete threadViews[threadViewOrder.shift()];
+            }
             if (dotsTimer) { dotsTimer.stop(); dotsTimer = null; }
             if (input)
             {

@@ -27,7 +27,7 @@ class InPersonTests(unittest.TestCase):
             "services": SimpleNamespace(get_instance_manager=lambda kind: {13998: self.chat,
                                                                                26177: self.mixer, 15803: self.met}),
             "interactions.context": SimpleNamespace(InteractionContext=self.context, QueueInsertStrategy=SimpleNamespace(NEXT=1)),
-            "interactions.priority": SimpleNamespace(Priority=SimpleNamespace(High=1)),
+            "interactions.priority": SimpleNamespace(Priority=SimpleNamespace(High=1, Critical=2)),
             "sims4.resources": SimpleNamespace(Types=SimpleNamespace(INTERACTION=1, RELATIONSHIP_BIT=2)),
             "townwhisper_diagnostics": SimpleNamespace(log=Mock()),
         }
@@ -37,6 +37,7 @@ class InPersonTests(unittest.TestCase):
     def start_route(self, known, already_talking=False):
         tracker = SimpleNamespace(has_bit=Mock(return_value=known))
         actor = SimpleNamespace(position=SimpleNamespace(x=0, y=0, z=0), queue=[self.enqueued],
+                                get_groups_for_sim_gen=lambda: (),
                                 sim_info=SimpleNamespace(sim_id=7), running_interactions_with_target_gen=Mock(return_value=()),
                                 push_super_affordance=Mock(return_value=SimpleNamespace(interaction=self.enqueued)))
         recipient = SimpleNamespace(position=SimpleNamespace(x=9, y=0, z=0), queue=[],
@@ -121,8 +122,20 @@ class InPersonTests(unittest.TestCase):
         self.assertEqual(self.module.reserve_conversation_floor(actor_info, recipient_info), "leaving")
         for sim in (actor, recipient):
             sim.autonomy_component.set_last_autonomous_action_time.assert_not_called()
+        recipient.queue[0] = SimpleNamespace(affordance=SimpleNamespace(guid64=9112), priority=2)
+        self.assertEqual(self.module.reserve_conversation_floor(actor_info, recipient_info), "critical_action")
 
     def test_nearby_sims_on_different_floors_are_not_in_talking_distance(self):
         a = SimpleNamespace(position=SimpleNamespace(x=0, y=0, z=0))
         b = SimpleNamespace(position=SimpleNamespace(x=0, y=3, z=0))
         self.assertFalse(self.module.within_talking_distance(a, b))
+
+    def test_existing_social_group_excludes_nearer_bystanders(self):
+        def sim(sim_id, x):
+            return SimpleNamespace(sim_info=SimpleNamespace(sim_id=sim_id, is_human=True),
+                                   position=SimpleNamespace(x=x, y=0, z=0))
+
+        actor, primary, member, bystander = (sim(1, 0), sim(2, 1), sim(3, 2), sim(4, .5))
+        actor.get_groups_for_sim_gen = lambda: iter(([actor, primary, member], [actor, bystander]))
+        self.assertEqual(self.module.nearby_speakers(actor, primary, [bystander, member]),
+                         [primary.sim_info, member.sim_info])

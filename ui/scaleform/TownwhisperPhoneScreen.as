@@ -137,7 +137,7 @@ package
 
         private function showPage(content:Sprite, messenger:Boolean):void
         {
-            removeChildren();
+            if (numChildren) removeChildren();
             activePage = content;
             expanded = messenger;
             var frameWidth:Number = expanded ? MessengerVisuals.WIDTH : WIDTH;
@@ -203,8 +203,8 @@ package
             if (layoutStage == stage) return;
             layoutStage = stage;
             layoutStage.addEventListener(Event.RESIZE, fitViewport);
-            opening = new Timer(230, 1);
-            opening.addEventListener(TimerEvent.TIMER_COMPLETE, fitViewport);
+            opening = new Timer(50, 20);
+            opening.addEventListener(TimerEvent.TIMER, fitViewport);
             opening.start();
         }
 
@@ -242,6 +242,8 @@ package
             if (mounted == this) mounted = null;
             HudConversation.positionComposer();
             var content:Sprite = activePage;
+            HudConversation.phoneDetached(content);
+            CommunicationManager.PostServerCommand("townwhisper.phone_home", "home");
             activePage = null;
             expanded = false;
             if (content && content.parent == this) removeChild(content);
@@ -253,7 +255,7 @@ package
             if (opening)
             {
                 opening.stop();
-                opening.removeEventListener(TimerEvent.TIMER_COMPLETE, fitViewport);
+                opening.removeEventListener(TimerEvent.TIMER, fitViewport);
                 opening = null;
             }
         }

@@ -122,6 +122,9 @@ def poll_due(alarm):
             payload = dict(scope, operation_id=operation, result=outcome, confirm=True)
             if reason:
                 payload["reason"] = reason
+            if (home_visit and outcome == "arrived" and get_setting("autonomy")
+                    and get_setting("phone_messages") and get_setting("phone_initiative")):
+                payload["visit_sms_limit"] = get_setting("autonomy_limit")
             attempts = 0
 
             def post_receipt():

@@ -17,7 +17,7 @@ class InvitationRequest(PromiseScope):
     sim_id: str = Field(pattern=r"^[0-9]{1,20}$")
     kind: Literal["visit", "date"]
     when: Literal["now", "later", "unspecified"]
-    delay_minutes: int | None = Field(default=None, strict=True, ge=0, le=1440)
+    delay_minutes: int | None = Field(default=None, strict=True, ge=0, le=10080)
     message: str | None = Field(default=None, min_length=1, max_length=500)
     channel: Literal["phone", "live"] | None = None
     place: Literal["home", "current_lot"]
@@ -64,24 +64,24 @@ def format_delay(minutes):
 
 def decide(request, delay):
     if not request.eligible or (request.kind == "date" and not request.adults):
-        return False, "Так не получится. Может, просто поговорим?"
+        return False, "Так не получится. Может, просто поговорим?", None
     if delay is None:
-        return False, "Не понял, когда встречаемся. Напиши время, например «через час» или «в субботу вечером» [INV-03]."
-    if request.busy and delay == 0:
-        return False, "Сейчас не могу вырваться. Давай как-нибудь позже?"
+        return False, "Не понял, когда встречаемся. Напиши время, например «через час» или «в субботу вечером» [INV-03].", None
     if request.mood == "uncomfortable":
-        return False, "Спасибо, что позвали. Мне сейчас хочется немного побыть в одиночестве."
+        return False, "Спасибо, что позвали. Мне сейчас хочется немного побыть в одиночестве.", None
     if request.friendship < (10 if request.mood == "comfortable" else 20):
-        return False, "Давай сначала познакомимся получше."
+        return False, "Давай сначала познакомимся получше.", None
     if request.kind == "date" and request.romance < 15:
-        return False, "Мне нравится с тобой общаться, но я пока не готов к свиданию."
+        return False, "Мне нравится с тобой общаться, но я пока не готов к свиданию.", None
+    if request.busy and delay == 0:
+        return False, "Сейчас я на работе. Давай попробуем через два часа?", request.game_minute + 120
     if delay > 0:
         if delay <= 1440:
-            return True, f"Договорились. Увидимся через {format_delay(delay)}!"
-        return True, "Договорились, увидимся в назначенное время!"
+            return True, f"Договорились. Увидимся через {format_delay(delay)}!", None
+        return True, "Договорились, увидимся в назначенное время!", None
     if request.mood == "comfortable":
-        return True, "С удовольствием! Скоро увидимся."
-    return True, "Хорошо, договорились. Скоро увидимся."
+        return True, "С удовольствием! Скоро увидимся.", None
+    return True, "Хорошо, договорились. Скоро увидимся.", None
 
 
 async def store_invitation(conn, request, planner=None):
@@ -114,24 +114,27 @@ async def store_invitation(conn, request, planner=None):
             delay, place_key = plan
             source = "model"
     async with conn.transaction():
-        accepted, reply = decide(request, delay)
+        accepted, reply, offer = decide(request, delay)
         due = request.game_minute + delay if accepted else None
         subject = "Свидание" if request.kind == "date" else "В гости"
         place = "дома" if place_key == "home" else "на текущем участке"
         result = {"accepted": accepted, "reply": reply, "due_minute": due, "plan_source": source}
-        if due is not None:
+        if due is not None or offer is not None:
             days = ("воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота")
-            day, minutes = divmod(due, 1440)
+            day, minutes = divmod(due if due is not None else offer, 1440)
             today = request.game_minute // 1440
             day_label = "сегодня" if day == today else "завтра" if day == today + 1 else days[day % 7]
-            result["summary"] = f"Договорились: {day_label}, {minutes // 60:02d}:{minutes % 60:02d} · {place}"
+            label = "Договорились" if due is not None else "Предложено"
+            result["summary"] = f"{label}: {day_label}, {minutes // 60:02d}:{minutes % 60:02d} · {place}"
+            if offer is not None:
+                result["offered_minute"] = offer
         payload["prompt"] = request.message or subject
         if request.initiated_by == "sim":
             payload["autonomous"] = True
         history_reply = reply
-        if request.channel == "phone" and due is not None:
+        if request.channel == "phone" and "summary" in result:
             history_reply += "\n" + result["summary"]
-            if request.kind == "date":
+            if request.kind == "date" and due is not None:
                 history_reply += "\nВ назначенный час открой переписку и нажми «Выбрать место»."
         response = {"reply": history_reply, "importance": 2 if accepted else 1,
                     "memory": subject + " " + place + (" · договорились" if accepted else " · отказ"),

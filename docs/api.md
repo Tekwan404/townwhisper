@@ -69,11 +69,15 @@ A scoped turn with `allow_plans: true` and an integer `game_minute` accepts an o
 
 A dialogue turn with `channel: "phone"` requires a branch and two distinct Sims. It stores a regular pair exchange with scripted world effects disabled. An autonomous phone turn stores only the reply as an incoming chat message. `POST /v1/phone/thread` takes the memory scope and returns the latest 12 messages in chronological order as `{outgoing, body}`, including delivered phone promises and visit follow-up messages.
 
+The native phone requests `display_receipt: true` and receives a `seen_cursor` for the latest activity. After rendering that activity it posts the same pair scope and cursor to `POST /v1/phone/seen`. The server compares the cursor to the latest activity before writing the read marker.
+
 If both attempts produce invalid dialogue, or the process has used its provider call budget, the dialogue endpoint returns its local fixture with `source: "fixture"` in developer mode. Player mode, HTTP failures, and transport failures use an error response.
 
 ### Invitations
 
-`POST /v1/invitations` accepts an authenticated pair and operation ID, `kind: "visit" | "date"`, `when: "now" | "later"`, `place: "home" | "current_lot"`, the game minute, and a bounded snapshot of eligibility, age, work, relationship and mood. A visit uses `home`. Later means 60 Sim minutes. The result contains `accepted`, `reply`, and `due_minute`, with null due minute on refusal. No relationship delta is applied for refusal. The game can independently reject the action at delivery.
+`POST /v1/invitations` accepts an authenticated pair and operation ID, `kind: "visit" | "date"`, `when: "now" | "later" | "unspecified"`, `place: "home" | "current_lot"`, the game minute, and a bounded snapshot of eligibility, age, work, relationship and mood. A visit uses `home`. A later request can supply `delay_minutes` up to one Sim week. Its default is 60 Sim minutes. The result contains `accepted`, `reply`, and `due_minute`. A busy Sim can return `offered_minute` with a null `due_minute` until the player sends a new invitation. The game can independently reject the action at delivery.
+
+An `arrived` receipt can include `visit_sms_limit` from 0 to 12. A recent friendship snapshot, the pair's read marker, a two-minute cooldown, and a rolling hourly cap determine whether the receipt is worded as an incoming thank-you SMS. The recorded outcome remains `arrived`, and no provider call is made.
 
 The scheduler reports `arrived` only after seeing the guest on the home lot. `date_queued` records `handed_off`, meaning the game accepted the native interaction. The venue and subsequent outcome belong to the game's date flow. An unsupported or rejected native action records `visit_unavailable` or `date_unavailable` and adds a follow-up message to the thread.
 

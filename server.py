@@ -15,6 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from townwhisper_invitations import InvitationRequest, store_invitation
 from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_phone_thread, read_phone_inbox, mark_phone_thread_seen, read_profile, recall_events, store_action_receipt
+from townwhisper_memory import phone_activity_cursor
 from townwhisper_local_reply import local_reply
 from townwhisper_phone_api import install_phone
 from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, PromiseScope, DateClaim, claim_due, due_date, record_receipt, store_promise
@@ -184,12 +185,18 @@ class PhoneInboxRequest(PromiseScope):
 class PhoneThreadRequest(MemoryRequest):
     messenger: bool = False
     mark_seen: bool = True
+    display_receipt: bool = False
     game_minute: int | None = Field(default=None, strict=True, ge=0, le=1_000_000_000)
 
 
 class PhoneThread(BaseModel):
     messages: list[PhoneLine]
     date_ready: bool | None = None
+    seen_cursor: str | None = None
+
+
+class PhoneSeen(MemoryRequest):
+    seen_cursor: str = Field(pattern=r"^[0-9a-f]{32}\.[12]$")
 
 
 class EntriesResponse(BaseModel):
@@ -284,12 +291,28 @@ async def phone_thread(request: PhoneThreadRequest, authorization: str = Header(
             scope = (request.branch_id, request.actor_sim_id, request.sim_id)
             await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             messages = await read_phone_thread(conn, *scope, details=request.messenger)
-            if request.mark_seen:
+            if request.mark_seen and not request.display_receipt:
                 await mark_phone_thread_seen(conn, *scope)
+            seen_cursor = await phone_activity_cursor(conn, *scope) if request.display_receipt else None
             ready = await due_date(conn, *scope, request.game_minute) if request.game_minute is not None else None
-            return PhoneThread(messages=messages, date_ready=ready)
+            return PhoneThread(messages=messages, date_ready=ready, seen_cursor=seen_cursor)
     except psycopg.Error as error:
         logger.warning("Phone thread failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
+        raise HTTPException(status_code=503, detail="Phone storage unavailable") from None
+
+
+@app.post("/v1/phone/seen")
+async def phone_seen(request: PhoneSeen, authorization: str = Header(default="")):
+    require_local_token(authorization)
+    try:
+        async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
+            scope = f"{request.branch_id}:{request.actor_sim_id}:{request.sim_id}"
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s), 31461)", (scope,))
+            await mark_phone_thread_seen(conn, request.branch_id, request.actor_sim_id, request.sim_id,
+                                         expected=request.seen_cursor)
+        return {"ok": True}
+    except psycopg.Error as error:
+        logger.warning("Phone read receipt failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
         raise HTTPException(status_code=503, detail="Phone storage unavailable") from None
 
 

@@ -23,11 +23,18 @@ def within_talking_distance(actor, recipient):
     return abs(a.y - b.y) < 1.5 and (a.x - b.x) ** 2 + (a.z - b.z) ** 2 <= TALK_DISTANCE_SQUARED
 
 
+def shared_social_group(actor, recipient):
+    return next((group for group in actor.get_groups_for_sim_gen() if recipient in group), None)
+
+
 def nearby_speakers(actor, primary, candidates):
     a = actor.position
     available = []
+    group = shared_social_group(actor, primary)
     for candidate in candidates:
         if candidate is actor or candidate is primary or not candidate.sim_info.is_human:
+            continue
+        if group is not None and candidate not in group:
             continue
         if within_talking_distance(actor, candidate):
             b = candidate.position
@@ -62,6 +69,8 @@ def reserve_conversation_floor(actor_info, recipient_info):
             tuning = getattr(interaction.affordance, "guid64", None)
             if tuning == 24236:  # npc_leave_lot_now, from installed game tuning
                 return "leaving"
+            if getattr(interaction, "priority", None) == Priority.Critical:
+                return "critical_action"
             source = getattr(getattr(interaction, "context", None), "source", None)
             if source == InteractionContext.SOURCE_PIE_MENU and tuning not in (CHAT_AFFORDANCE, FRIENDLY_INTRODUCTION):
                 return "player_action"
@@ -103,7 +112,9 @@ def start_conversation(actor_info, recipient_info, is_current, on_arrival, on_fa
     tracker = actor_info.relationship_tracker
     introduction = not tracker.has_bit(recipient_info.sim_id, met)
     active_chat = running()
-    if (not introduction and active_chat is not None and active_chat.social_group is not None
+    has_group = (active_chat is not None and active_chat.social_group is not None
+                 or shared_social_group(actor, recipient) is not None)
+    if (not introduction and has_group
             and within_talking_distance(actor, recipient) and is_current()):
         trace("ROUTE_GROUP_REUSED", "Продолжаем разговор в существующей социальной группе")
         on_arrival()

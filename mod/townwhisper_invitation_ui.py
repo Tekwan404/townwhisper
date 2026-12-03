@@ -15,6 +15,8 @@ from townwhisper_native_speech import _trace
 from townwhisper_outcome import are_adults
 from townwhisper_settings import current, get_setting
 
+_visit_observers = set()
+
 
 def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *, message=None, channel=None, on_result=None, on_error=None):
     from phase0_dialogue import CHAT_TIMEOUT_SECONDS, read_local_token, show_native_notice, sim_name, valid_token
@@ -25,9 +27,9 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
     def notify(text):
         show_native_notice(actor, recipient, title, text)
 
-    def failed(text, retry=None):
-        if on_error is not None:
-            on_error(text, retry)
+    def failed(text, retry=None, callback=on_error):
+        if callback is not None:
+            callback(text, retry)
         else:
             notify(text)
 
@@ -41,7 +43,7 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
         return True
     zone, branch, token = services.current_zone(), current_branch(services), read_local_token()
     if zone is None or branch is None or not valid_token(token) or not ensure_scheduler(zone):
-        failed("Приглашение сейчас недоступно. Проверьте сохранение и работу локального сервиса.")
+        failed("Приглашение сейчас недоступно. Проверьте сохранение и работу локального сервиса [INV-03].")
         return True
 
     def valid():
@@ -52,7 +54,7 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
         if not valid():
             return
         if kind == "date" and not are_adults(actor, recipient):
-            failed("Свидания доступны только двум взрослым симам.")
+            failed("Свидания доступны только двум взрослым симам [INV-02].")
             return
         try:
             minute = game_minute()
@@ -86,22 +88,18 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
                 payload["channel"] = channel
         except (AttributeError, TypeError, ValueError, RuntimeError):
             _trace("invitation-context-unavailable")
-            failed("Не удалось проверить, свободен ли сим.")
+            failed("Не удалось проверить, свободен ли сим [INV-07].")
             return
 
-        def finished(result):
-            if result is None:
-                log("INV_ERROR", "Приглашение не отправлено")
-                failed("Сервис не подтвердил приглашение [NET-02].", post)
-                return
+        def finish(result, accepted):
             reply = result["reply"]
             if result["accepted"]:
                 log("INV_SCHEDULED", result.get("summary", "Встреча запланирована"),
                     "{} due={} source={}".format(kind, result["due_minute"], result.get("plan_source")))
             else:
                 log("INV_DECLINED", reply)
-            if on_result is not None:
-                on_result()
+            if accepted is not None:
+                accepted()
             elif channel == "live" and reply:
                 from townwhisper_native_speech import show_anchored_speech
                 fallback = lambda: notify(reply)
@@ -114,8 +112,26 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
             if result["accepted"] and result.get("due_minute") == minute:
                 request_due_now()
 
-        def post():
-            service_request(actor, "/v1/invitations", payload, token, valid, finished, timeout=CHAT_TIMEOUT_SECONDS)
+        def post(accepted=on_result, rejected=on_error, session=None):
+            def active():
+                if session is None:
+                    return valid()
+                return (session.branch == branch and session.scope["actor_sim_id"] == payload["actor_sim_id"]
+                        and session.scope["sim_id"] == payload["sim_id"] and session.current()
+                        and get_setting("invitations"))
+
+            def finished(result):
+                if result is None:
+                    log("INV_ERROR", "Приглашение не отправлено")
+                    failed("Сервис не подтвердил приглашение [NET-02].", post, rejected)
+                else:
+                    finish(result, accepted)
+
+            if not active():
+                failed("Приглашение сейчас недоступно [INV-03].", callback=rejected)
+                return
+            service_request(session.actor if session else actor, "/v1/invitations", payload,
+                            session.token if session else token, active, finished, timeout=CHAT_TIMEOUT_SECONDS)
 
         if on_error is None:
             notify("Приглашение принято. Ждём ответа.")
@@ -177,6 +193,7 @@ def observe_home_visit(actor, recipient, still_current, complete):
     def watch(alarm):
         if not still_current():
             alarms.cancel_alarm(alarm)
+            _visit_observers.discard(alarm)
             if services.current_zone() is zone:
                 cancel_visit()
             return
@@ -187,6 +204,7 @@ def observe_home_visit(actor, recipient, still_current, complete):
             on_lot = False
         if on_lot or time.monotonic() >= deadline:
             alarms.cancel_alarm(alarm)
+            _visit_observers.discard(alarm)
             if on_lot:
                 complete("arrived")
             else:
@@ -195,12 +213,15 @@ def observe_home_visit(actor, recipient, still_current, complete):
 
     try:
         handle = alarms.add_alarm_real_time(actor, clock.interval_in_real_seconds(1), watch,
-                                            repeating=True, cross_zone=False)
+                                            repeating=True, cross_zone=True)
     except (AttributeError, TypeError, RuntimeError):
         handle = None
     if handle is None:
         cancel_visit()
         complete("visit_unavailable", "game_rejected")
+    else:
+        # The game stores alarm handles as weak references.
+        _visit_observers.add(handle)
 
 
 BASE_GAME_RELATIONSHIP_DATE = 0x1CF9B  # RelPanel_AskOnDate, base game adult tuning

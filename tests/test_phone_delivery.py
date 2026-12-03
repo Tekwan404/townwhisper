@@ -36,6 +36,7 @@ class PhoneDeliveryTests(unittest.TestCase):
             "townwhisper_speech_wire": SimpleNamespace(HUD_DIALOGUE_PREFIX="tw", decode_compose_command=Mock(),
                                                       encode_hud=lambda *args: args),
             "townwhisper_invitation_text": SimpleNamespace(parse_invitation=lambda *args: (None, None)),
+            "townwhisper_promise_ui": SimpleNamespace(game_minute=lambda: 1920),
             "townwhisper_phone": SimpleNamespace(message_time=lambda *args, **kw: ""),
         }
         self.enterContext(patch.dict(sys.modules, modules))
@@ -83,6 +84,40 @@ class PhoneDeliveryTests(unittest.TestCase):
         self.assertEqual(self.module.send_widget_frame.call_args.args[1][-1], "request_timeout")
         reopened.retry()
         self.assertIs(self.request.call_args.args[2], original.args[2])
+
+    def test_reopened_thread_distinguishes_waiting_from_loading_saved_reply(self):
+        phone = self.open_thread()
+        self.assertTrue(phone.send("Как дела?"))
+        request = self.request.call_args.args
+        phone.close()
+        reopened = self.open_thread()
+        reopened.render({"messages": []})
+        frame = self.module.send_widget_frame.call_args.args[1]
+        self.assertEqual(frame[8], "pending")
+        request[5]({"reply": "Хорошо"})
+        self.assertEqual(self.module.send_widget_frame.call_args.args[1][-2], "delivered")
+        reopened.render({"messages": []})
+        self.assertEqual(self.module.send_widget_frame.call_args.args[1][8], "")
+
+    def test_pending_invitation_is_shared_by_reopened_thread_and_retries_same_request(self):
+        invitation = Mock(return_value=True)
+        parse = Mock(return_value=("date", 600))
+        with patch.dict(sys.modules, {"townwhisper_invitation_ui": SimpleNamespace(open_invitation=invitation),
+                                      "townwhisper_invitation_text": SimpleNamespace(parse_invitation=parse)}):
+            phone = self.open_thread()
+            self.assertTrue(phone.send("Пойдём на свидание вечером"))
+            parse.assert_called_once_with("Пойдём на свидание вечером", None, 1920)
+            phone.close()
+            reopened = self.open_thread()
+            self.assertFalse(reopened.send("Пойдём на свидание вечером"))
+            invitation.assert_called_once()
+            retry = Mock()
+            invitation.call_args.kwargs["on_error"]("Приглашение не подтверждено [NET-02]", retry)
+            reopened.close()
+            resumed = self.open_thread()
+            resumed.retry()
+            self.assertIs(retry.call_args.args[2], resumed)
+            invitation.assert_called_once()
 
     def test_expired_request_cannot_replace_the_new_retry(self):
         phone = self.open_thread()
