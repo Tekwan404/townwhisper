@@ -13,6 +13,14 @@ package
         [Embed(source="phone-icons/shopping.png")] private static const Shopping:Class;
         [Embed(source="phone-icons/settings.png")] private static const Settings:Class;
         [Embed(source="phone-icons/other.png")] private static const Other:Class;
+        [Embed(source="phone-icons/wallpaper.png")] private static const Wallpaper:Class;
+
+        public static function wallpaper():Bitmap
+        {
+            var art:Bitmap = new Wallpaper() as Bitmap;
+            art.smoothing = true;
+            return art;
+        }
 
         private static const ICONS:Array = [
             [/сообщ|общен|социал|social|chat|contact/i, Social],

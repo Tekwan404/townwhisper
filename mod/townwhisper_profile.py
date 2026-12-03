@@ -80,6 +80,8 @@ def confirm_erase(key):
 def close_profile():
     global _profile_session
     _profile_session = None
+    from townwhisper_memory_ui import close_journal
+    close_journal()
 
 
 @sims4.commands.Command("townwhisper.profile_nav", command_type=sims4.commands.CommandType.Live)
@@ -88,15 +90,19 @@ def profile_nav(command: str = "", _connection=None):
     session = _profile_session
     if session is None or session[0] != key or not session[3]():
         return
-    _, actor, recipient, valid, display = session
+    _, actor, recipient, valid, display, related = session
     if action == "profile":
         display()
-    elif action == "history":
+    elif action == "sms":
         from townwhisper_thread import open_thread
         open_thread(actor, recipient, from_hub=True)
-    elif action == "memory":
+    elif action in ("memory", "history"):
         from townwhisper_memory_ui import open_memory_panel
-        open_memory_panel(actor, recipient, from_hub=True, profile_key=key, profile_current=valid)
+        open_memory_panel(actor, recipient, from_hub=True, profile_key=key, profile_current=valid, mode=action)
+    elif action.startswith("rel-") and action[4:] in related:
+        contact = related[action[4:]]
+        if services.sim_info_manager().get(contact.sim_id) is contact:
+            open_profile(actor, contact)
     elif action == "close":
         close_profile()
 
@@ -125,10 +131,10 @@ def open_profile(actor, recipient):
         summary = "\n\n".join(details) or "У этого сима пока нет доступных сведений."
         contacts = read_contacts(recipient, services.sim_info_manager().get,
                                  RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK)
-        relationships = "\n\n".join(
-            "{}\n{}".format(sim_name(sim)[:35], describe_relationship(friendship, romance))
-            for sim, friendship, romance in strongest_relationships(contacts)
-        ) or "У сима пока нет выраженных отношений."
+        links = strongest_relationships(contacts)
+        relationships = [(str(sim.sim_id), sim_name(sim), friendship, romance)
+                         for sim, friendship, romance in links]
+        related = {str(sim.sim_id): sim for sim, _, _ in links}
     except (AttributeError, TypeError, ValueError, RuntimeError):
         log("PROFILE_ERROR", "Профиль сима недоступен [PF-01]", detail)
         show_native_notice(actor, recipient, "Профиль Townwhisper", "Не удалось получить сведения об этом симе [PF-01].")
@@ -144,11 +150,12 @@ def open_profile(actor, recipient):
                 and services.sim_info_manager().get(recipient.sim_id) is recipient)
 
     def display():
-        if not show_game_profile(actor, key, title, summary, relationships, valid, fallback):
+        if not show_game_profile(actor, key, str(recipient.sim_id), title, summary, relationships, valid, fallback):
             fallback()
 
     close_thread()
-    _profile_session = (key, actor, recipient, valid, display)
+    close_profile()
+    _profile_session = (key, actor, recipient, valid, display, related)
     log("PROFILE_LOCAL", "Локальный профиль и связи прочитаны", detail)
     display()
     return True

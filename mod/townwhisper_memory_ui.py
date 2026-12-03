@@ -1,5 +1,7 @@
 """Read the latest exchanges on the phone."""
 import services
+import sims4.commands
+from uuid import uuid4
 
 from townwhisper_branch import current_branch
 from townwhisper_diagnostics import log
@@ -23,46 +25,110 @@ def outcome_labels(entry):
         yield "{} · {}".format(action, action_outcome)
 
 
-def open_memory_panel(actor, recipient, from_hub=False, profile_key=None, profile_current=None):
-    from phase0_dialogue import read_local_token, show_native_notice, sim_name, valid_token
+PAGE_SIZE = 6
+_journal = None
+
+
+def journal_entry(entry, actor_id, contact_name):
+    channel = "СМС" if entry.get("channel") == "phone" else "Разговор"
+    first, second = ("Вы", contact_name) if entry.get("actor_sim_id") == str(actor_id) else (contact_name, "Вы")
+    written = "" if entry.get("autonomous") else first + ": " + entry["player_message"]
+    reply = second + ": " + entry["recipient_reply"]
+    event = " · ".join(outcome_labels(entry))
+    if entry.get("promise_subject"):
+        event = " · ".join(filter(None, (event, entry["promise_subject"])))
+    return channel, event, written, reply, entry.get("memory") or ""
+
+
+class JournalSession:
+    def __init__(self, actor, recipient, zone, branch, token, mode, profile_key, profile_current):
+        from phase0_dialogue import sim_name
+
+        self.actor, self.recipient = actor, recipient
+        self.zone, self.branch, self.token = zone, branch, token
+        self.key = uuid4().hex
+        self.name = sim_name(recipient)
+        self.mode, self.profile_key, self.profile_current = mode, profile_key, profile_current
+        self.offset = 0
+        self.has_more = False
+        self.pending = False
+
+    def valid(self):
+        return (_journal is self and current(self.actor, self.zone) and current_branch(services) == self.branch
+                and services.sim_info_manager().get(self.recipient.sim_id) is self.recipient
+                and (self.profile_current is None or self.profile_current()))
+
+    def notify(self, text):
+        from phase0_dialogue import show_native_notice
+
+        log("MEMORY_ERROR" if "[" in text else "MEMORY_OPEN", text, "sim_id=" + str(self.recipient.sim_id))
+        show_native_notice(self.actor, self.recipient, "Дневник · " + self.name, text)
+
+    def request(self, mode, offset):
+        if self.pending:
+            return
+        self.pending = True
+        scope = {"branch_id": self.branch, "actor_sim_id": str(self.actor.sim_id),
+                 "sim_id": str(self.recipient.sim_id), "offset": offset}
+
+        def unavailable():
+            self.notify("Дневник не загрузился [UI-01].")
+
+        def render(result):
+            self.pending = False
+            if result is None:
+                self.notify("Нет связи с сервисом памяти [NET-01].")
+                return
+            self.mode, self.offset = mode, offset
+            self.has_more = result.get("has_more", False)
+            rows = [journal_entry(entry, self.actor.sim_id, self.name) for entry in result["entries"]]
+            if not show_game_memory(self.actor, self.key, self.name, mode, offset // PAGE_SIZE + 1,
+                                    self.has_more, self.profile_key, rows, self.valid, unavailable):
+                unavailable()
+
+        service_request(self.actor, "/v1/memory/entries", scope, self.token, self.valid, render)
+
+
+def close_journal():
+    global _journal
+    _journal = None
+
+
+@sims4.commands.Command("townwhisper.journal_nav", command_type=sims4.commands.CommandType.Live)
+def journal_nav(command: str = "", _connection=None):
+    key, _, action = command.partition("x")
+    session = _journal
+    if session is None or key != session.key or not session.valid():
+        return
+    if action in ("close", "profile"):
+        close_journal()
+        if action == "profile" and session.profile_key:
+            from townwhisper_profile import profile_nav
+            profile_nav(session.profile_key + "xprofile")
+    elif action == "older" and session.has_more:
+        session.request(session.mode, session.offset + PAGE_SIZE)
+    elif action == "newer" and session.offset:
+        session.request(session.mode, session.offset - PAGE_SIZE)
+    elif action in ("memory", "history") and action != session.mode:
+        session.request(action, session.offset)
+
+
+def open_memory_panel(actor, recipient, from_hub=False, profile_key=None, profile_current=None, mode="memory"):
+    global _journal
+    from phase0_dialogue import read_local_token, valid_token
 
     zone, branch, token = services.current_zone(), current_branch(services), read_local_token()
-    title = "Память · " + sim_name(recipient)
-
-    def notify(text):
-        log("MEMORY_ERROR" if "[" in text else "MEMORY_OPEN", text, "sim_id=" + str(recipient.sim_id))
-        show_native_notice(actor, recipient, title, text)
-
+    session = JournalSession(actor, recipient, zone, branch, token, mode, profile_key, profile_current)
     if not get_setting("memory_panel") and not from_hub:
-        notify("Включите память пары в настройках телефона [MEM-01].")
+        session.notify("Включите память пары в настройках телефона [MEM-01].")
         return False
-    if branch is None or not valid_token(token):
-        notify("Откройте сохранённую игру с настроенным локальным сервисом [MEM-02].")
+    if zone is None or branch is None or not valid_token(token):
+        session.notify("Откройте сохранённую игру с настроенным локальным сервисом [MEM-02].")
         return False
-    scope = {"branch_id": branch, "actor_sim_id": str(actor.sim_id), "sim_id": str(recipient.sim_id)}
+    from townwhisper_thread import close_thread
 
-    def valid():
-        return (current(actor, zone) and current_branch(services) == branch
-                and (profile_current is None or profile_current()))
-
-    def unavailable():
-        notify("Экран памяти не загрузился [UI-01].")
-
-    def render(result):
-        if result is None:
-            notify("Нет связи с сервисом памяти [NET-01].")
-            return
-        lines = []
-        for entry in result["entries"]:
-            exchange = [*outcome_labels(entry), entry["player_message"][:45], entry["recipient_reply"][:60]]
-            if entry.get("promise_subject"):
-                exchange.append(entry["promise_subject"][:24])
-            lines.append("\n".join(exchange))
-        summary = "\n\n".join(lines) or "Записей пока нет."
-        summary = summary.replace("|", "｜").replace("%", "％").encode("utf-8")[:1500].decode("utf-8", "ignore")
-        if not show_game_memory(actor, title, summary, valid, unavailable, profile_key=profile_key):
-            unavailable()
-
-    notify("Загружаем память пары.")
-    service_request(actor, "/v1/memory/entries", scope, token, valid, render)
+    close_thread()
+    _journal = session
+    session.notify("Открываем дневник пары.")
+    session.request(mode, 0)
     return True

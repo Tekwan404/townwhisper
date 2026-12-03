@@ -155,10 +155,20 @@ def phone_home(page: str = "", _connection=None):
         confirm_erase(page[6:])
         return
     actor = services.active_sim_info()
-    if actor is None or page not in ("contacts", "settings", "inbox", "badge", "home"):
+    if actor is None or page not in ("contacts", "settings", "inbox", "badge", "clock", "home"):
         return
     if page == "badge":
         open_inbox(actor, badge_only=True)
+        return
+    if page == "clock":
+        from townwhisper_settings import current
+        zone = services.current_zone()
+        clock = services.game_clock_service()
+        if clock is not None and zone is not None:
+            now = clock.now()
+            value = "{:02}:{:02}".format(now.hour(), now.minute())
+            frame = encode_hud(HUD_PHONE_PREFIX, "home_clock", value)
+            send_widget_frame(actor, frame, lambda: current(actor, zone), HUD_PHONE_PREFIX)
         return
     _navigation += 1
     from townwhisper_profile import close_profile

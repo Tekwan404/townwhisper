@@ -49,6 +49,7 @@ package
         private static var pendingShown:Function;
         private static var pendingMessenger:Boolean;
         private static var unreadCount:int;
+        private static var gameClock:String = "";
         private var activePage:Sprite;
         private var expanded:Boolean;
         private var categories:Array;
@@ -135,6 +136,13 @@ package
             if (isOpen() && !mounted.activePage) mounted.draw();
         }
 
+        public static function updateClock(value:String):void
+        {
+            if (value == gameClock) return;
+            gameClock = value;
+            if (isOpen() && !mounted.activePage && !mounted.screens.length) mounted.draw();
+        }
+
         private function showPage(content:Sprite, messenger:Boolean):void
         {
             if (numChildren) removeChildren();
@@ -192,7 +200,11 @@ package
                 pendingShown = null;
                 shown();
             }
-            if (!surface.activePage) CommunicationManager.PostServerCommand("townwhisper.phone_home", "badge");
+            if (!surface.activePage)
+            {
+                CommunicationManager.PostServerCommand("townwhisper.phone_home", "clock");
+                CommunicationManager.PostServerCommand("townwhisper.phone_home", "badge");
+            }
             return surface;
         }
 
@@ -306,22 +318,36 @@ package
             addChild(details);
             capsule(details.graphics, 148, 14, 32, 3, 0xBEA382);
             capsule(details.graphics, 146, 446, 36, 3, 0xBEA382);
-            label(this, "Townwhisper", 23, 30, 1.12, GOLD);
+            label(this, "Townwhisper", 23, 33, 1.1, GOLD, 84);
             pill(273, 28, 33, 29, "×", closePhone);
 
             var home:Boolean = !screens.length;
             var section:InteractionCategory = home ? null : screens[screens.length - 1] as InteractionCategory;
             var navTitle:String = home ? "Телефон" : section ? String(section.displayText) : "Действия";
-            label(this, navTitle, 22, 54, home ? 2.45 : 1.9, INK, 280);
             if (home) drawHome();
-            else drawActions(section);
+            else
+            {
+                label(this, navTitle, 22, 54, 1.9, INK, 280);
+                drawActions(section);
+            }
         }
 
         private function drawHome():void
         {
-            pill(200, 101, 48, 27, quiet ? "Тихо" : "Звук", toggleSilence);
-            pill(254, 101, 53, 27, "Цвет", changeTheme);
-            pill(21, 101, 88, 27, "Состояние", function():void {
+            var art:Bitmap = PhoneIconAtlas.wallpaper();
+            art.x = 16; art.y = 58;
+            art.width = 296; art.height = 98;
+            addChild(art);
+            var border:Shape = new Shape();
+            border.graphics.lineStyle(1, 0xC19467, .7);
+            border.graphics.drawRect(16, 58, 296, 98);
+            addChild(border);
+            if (gameClock) label(this, gameClock, 29, 72, 2.9, INK, 140);
+            var inboxSize:String = unreadCount ? "Непрочитанных: " + unreadCount : "Входящие";
+            label(this, inboxSize, 29, 119, 1.15, INK, 160);
+            pill(112, 27, 38, 29, "Цвет", changeTheme);
+            pill(155, 27, 44, 29, quiet ? "Тихо" : "Звук", toggleSilence);
+            pill(204, 27, 62, 29, "Сервис", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.status");
             });
             var dock:Shape = new Shape();
@@ -351,7 +377,7 @@ package
             var isMessenger:Boolean = category != null && (/^(общение|социальное|social|communication|chat)$/i.test(title) ||
                 String(Object(category).CategoryInfo.key) == "105919");
             var messageLabel:TextField;
-            var tile:Sprite = widget(20 + (slot % 3) * 98, 140 + int(slot / 3) * 106, 91, 100,
+            var tile:Sprite = widget(20 + (slot % 3) * 98, 164 + int(slot / 3) * 96, 91, 91,
                                      TILE_COLORS[index % TILE_COLORS.length],
                                      function():void {
                                          if (isMessenger)
@@ -434,7 +460,7 @@ package
         private function drawPager(total:int):void
         {
             var pages:int = Math.max(1, Math.ceil(total / 6));
-            var top:int = screens.length ? 407 : 357;
+            var top:int = screens.length ? 407 : 356;
             if (page > 0) pill(screens.length ? 20 : 253, top, 24, 25, "<", function():void { page--; draw(); });
             if (page + 1 < pages) pill(281, top, 27, 25, ">", function():void { page++; draw(); });
             if (pages > 1 && screens.length)

@@ -135,12 +135,15 @@ def show_game_options(owner, session, settings, is_current, fallback=None):
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-options-received", fallback)
 
 
-def show_game_profile(owner, key, name, summary, relationships, is_current, fallback):
-    def compact(value, limit):
-        return value.replace("|", "｜").replace("%", "％").encode("utf-8")[:limit].decode("utf-8", "ignore")
+def compact_hud(value, limit):
+    return value.replace("|", "｜").replace("%", "％").encode("utf-8")[:limit].decode("utf-8", "ignore")
 
-    frame = encode_hud(HUD_DIALOGUE_PREFIX, "profile_v2", key, compact(name, 100),
-                       compact(summary, 580), compact(relationships, 1220))
+
+def show_game_profile(owner, key, sim_id, name, summary, relationships, is_current, fallback):
+    fields = [key, sim_id, compact_hud(name, 100), compact_hud(summary, 580)]
+    for sim_id, label, friendship, romance in relationships:
+        fields.extend((sim_id, compact_hud(label, 75), round(friendship), round(romance)))
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "profile_v3", *fields)
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-profile-received", fallback)
 
 
@@ -149,11 +152,12 @@ def show_game_confirmation(owner, key, title, recipient, is_current, fallback):
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-confirm-received", fallback)
 
 
-def show_game_memory(owner, title, summary, is_current, fallback, profile_key=None):
-    fields = [title[:80], summary[:820]]
-    if profile_key:
-        fields.append(profile_key)
-    frame = encode_hud(HUD_DIALOGUE_PREFIX, "memory", *fields)
+def show_game_memory(owner, key, name, mode, page, has_more, profile_key, rows, is_current, fallback):
+    fields = [key, compact_hud(name, 96), mode, page, int(has_more), int(bool(profile_key))]
+    for channel, event, written, reply, note in rows:
+        first, second = (note, "") if mode == "memory" and note else (written, reply)
+        fields.extend((channel, compact_hud(event, 85), compact_hud(first, 108), compact_hud(second, 108)))
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "journal", *fields)
     return send_widget_frame(owner, frame, is_current, HUD_DIALOGUE_PREFIX, "hud-memory-received", fallback)
 
 

@@ -34,6 +34,11 @@ package
 
         private static function finish(fields:Array):void
         {
+            if (fields[0] == "home_clock" && fields.length == 2)
+            {
+                TownwhisperPhoneScreen.updateClock(fields[1]);
+                return;
+            }
             if (fields[0] == "messenger_badge" && fields.length == 2)
             {
                 TownwhisperPhoneScreen.updateBadge(int(fields[1]));
