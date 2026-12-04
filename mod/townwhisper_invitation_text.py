@@ -2,13 +2,26 @@
 import re
 
 _VISIT = re.compile(r"(?:приходи|заходи|зайди|загляни|приезжай|заезжай)(?: в гости)?|come over")
+_HOME_MEETING = re.compile(r"(?:ну )?давай (?:познакомимся|встретимся|увидимся|поговорим)(?=$|[ ,!])")
 _WAITING = re.compile(r"жду тебя(?=$|[ ,!])")
 _ADDRESS = re.compile(r"^(?:(?:привет|здравствуй|здравствуйте|слушай|hey|hi)[,!] *)?"
                       r"(?:[а-яa-z-]+(?: [а-яa-z-]+)?[,!] *)?")
-_HOME = r"(?:ко мне(?: домой)?(?: в гости)?|у (?:меня|себя)(?: дома)?|дома|домой)"
+_HOME = r"(?:ко мне(?: домой)?(?: в гости)?|у (?:меня|себя)(?: (?:дома|в гостях))?|дома|домой)"
 _HOME_FIRST = re.compile(r"^" + _HOME + r"(?=$|[ ,!])")
 _HOME_LAST = re.compile(r"(?<!\S)" + _HOME + r"$")
 _DATE = re.compile(r"(?:(?:пойдем|сходим|давай сходим|давай пойдем) )?на свидание|let's go on a date")
+UNCONFIRMED_PHONE_ACTION = re.compile(
+    r"(?<!не )\b(?:приду|приеду|зайду|загляну|заеду|подойду|захвачу|принесу|подарю|буду у тебя|"
+    r"куплю (?:тебе|нам)|уже почти у тебя|уже (?:купил[а]?|прин[её]с(?:ла)?|приехал[а]? к тебе)|"
+    r"i(?:['’]ll| will) (?:come|stop by|be there|bring|buy|give))\b",
+    re.IGNORECASE,
+)
+MEETING_FOLLOWUP = re.compile(
+    r"^(?:да[ ,]+)?жду(?: тебя)?$|^(?:и )?где ты\b|^(?:ты )?(?:придешь|приедешь|идешь|едешь|будешь|скоро)\b"
+    r"|^(?:уже )?время\b|^(?:ну )?когда (?:ты |уже )?(?:придешь|будешь|приедешь)\b"
+    r"|^(?:where are you|are you coming|i(?:['’]m| am) waiting)\b",
+    re.IGNORECASE,
+)
 _NUMBERS = {
     "один": 1, "одну": 1, "два": 2, "две": 2, "три": 3, "четыре": 4,
     "пять": 5, "шесть": 6, "семь": 7, "восемь": 8, "девять": 9, "десять": 10,
@@ -72,13 +85,13 @@ def home_visit_time(text):
 
 def parse_invitation(prompt, default_kind=None, game_minute=None):
     text = " ".join(prompt.casefold().replace("ё", "е").split()).strip(" .!?")
-    if not (_VISIT.match(text) or _DATE.match(text) or _WAITING.match(text)):
+    if not (_VISIT.match(text) or _DATE.match(text) or _WAITING.match(text) or _HOME_MEETING.match(text)):
         text = text[_ADDRESS.match(text).end():]
-    waiting = _WAITING.match(text)
-    if waiting:
-        suffix, home = home_visit_time(text[waiting.end():].strip(" ,!"))
-        if home:
-            return "visit", parse_delay(suffix, game_minute) if suffix else None
+    for candidate, unscheduled in ((_WAITING.match(text), None), (_HOME_MEETING.match(text), 0)):
+        if candidate:
+            suffix, home = home_visit_time(text[candidate.end():].strip(" ,!"))
+            if home:
+                return "visit", parse_delay(suffix, game_minute) if suffix else unscheduled
     for kind, prefix in (("visit", _VISIT), ("date", _DATE)):
         match = prefix.match(text)
         if match and (match.end() == len(text) or text[match.end()] in " ,!"):

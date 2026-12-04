@@ -3,6 +3,8 @@ from uuid import UUID
 
 import psycopg
 
+from mod.townwhisper_invitation_text import UNCONFIRMED_PHONE_ACTION
+
 
 PAIR_SCOPE = "request->>'branch_id' = %s AND request->>'actor_sim_id' = %s AND request->>'sim_id' = %s"
 PHONE_ACTIVITY = """
@@ -168,7 +170,11 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False, inclu
                 SELECT operation_id, created_at AS sent_at, request->>'actor_sim_id' AS actor,
                        request->>'sim_id' AS recipient, request->>'prompt' AS prompt,
                        response->>'reply' AS reply, request->>'autonomous' = 'true' AS autonomous,
-                       response->>'source' AS source, response->'invitation'->>'summary' AS card,
+                       response->>'source' AS source,
+                       COALESCE(response->'invitation'->>'summary',
+                           CASE WHEN response->'invitation'->>'decision' = 'declined'
+                                THEN 'Приглашение отклонено' END) AS card,
+                       response->'plan' IS NOT NULL AS has_model_plan,
                        request->>'kind' AS card_kind,
                        CASE WHEN request->>'phone_relationships' = 'true' AND request->>'autonomous' IS NULL
                            AND response->>'source' = 'model'
@@ -179,10 +185,10 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False, inclu
                 FROM phase0_turn WHERE request->>'channel' = 'phone' AND (({PAIR_SCOPE}) OR ({PAIR_SCOPE}))
             ), messages AS (
                 SELECT operation_id, sent_at, actor AS sender, prompt AS body, 0 AS position, source,
-                       NULL::text AS card, NULL::text AS card_kind, actor AS original_actor, NULL::jsonb AS effect
+                       NULL::text AS card, NULL::text AS card_kind, actor AS original_actor, NULL::jsonb AS effect, false AS has_model_plan
                 FROM conversation WHERE autonomous IS DISTINCT FROM true
                 UNION ALL
-                SELECT operation_id, sent_at, recipient, reply, 1, source, card, card_kind, actor, effect FROM conversation
+                SELECT operation_id, sent_at, recipient, reply, 1, source, card, card_kind, actor, effect, has_model_plan FROM conversation
                 UNION ALL
                 SELECT operation_id, delivered_at, sim_id, message, 2, NULL::text,
                        CASE receipt_result
@@ -192,16 +198,16 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False, inclu
                            WHEN 'date_unavailable' THEN 'Игра не открыла выбор места'
                            WHEN 'date_ended' THEN 'Свидание завершилось'
                            WHEN 'date_unconfirmed' THEN 'Итог свидания не подтверждён'
-                       END, kind, actor_sim_id, NULL::jsonb
+                       END, kind, actor_sim_id, NULL::jsonb, false
                 FROM townwhisper_promise WHERE branch_id = %s AND actor_sim_id = %s AND sim_id = %s
                     AND delivered_at IS NOT NULL AND message IS NOT NULL
             )
-            SELECT sender, body, sent_at, source, card, card_kind, operation_id, position, original_actor, effect
+            SELECT sender, body, sent_at, source, card, card_kind, operation_id, position, original_actor, effect, has_model_plan
             FROM messages ORDER BY sent_at DESC, operation_id DESC, position DESC LIMIT 12""",
         (str(branch), actor, recipient, str(branch), recipient, actor, branch, actor, recipient),
     )
     messages = []
-    for sender, body, sent_at, source, card, card_kind, operation, position, original_actor, effect in reversed(await cursor.fetchall()):
+    for sender, body, sent_at, source, card, card_kind, operation, position, original_actor, effect, has_model_plan in reversed(await cursor.fetchall()):
         outgoing = sender == actor
         if details and card and body and "\n" + card in body:
             body = body.split("\n" + card, 1)[0]
@@ -210,6 +216,8 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False, inclu
             if card:
                 title = "Свидание" if card_kind == "date" else "В гости"
                 card = title + " · " + card.removeprefix("Договорились: ")
+            elif position == 1 and source == "model" and not has_model_plan and UNCONFIRMED_PHONE_ACTION.search(body):
+                card = "Без подтверждённого плана"
             message.update(sent_at=sent_at.isoformat(), card=card,
                            status=("read" if source == "model" else "delivered") if outgoing else None)
         if include_operations and position in (0, 1):

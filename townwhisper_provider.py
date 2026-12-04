@@ -12,12 +12,6 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 EMOTIONS = ("joy", "sadness", "anger", "flirt", "embarrassment", "fear", "boredom", "surprise", "neutral")
 ACTIONS = ("none", "hug", "high_five")
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
-UNCONFIRMED_PHONE_ACTION = re.compile(
-    r"(?<!не )\b(?:приду|приеду|зайду|загляну|заеду|захвачу|принесу|подарю|буду у тебя|"
-    r"куплю (?:тебе|нам)|уже (?:купил[а]?|прин[её]с(?:ла)?|приехал[а]? к тебе)|"
-    r"i(?:['’]ll| will) (?:come|stop by|be there|bring|buy|give))\b",
-    re.IGNORECASE,
-)
 SYSTEM_PROMPT = (
     "Write one spoken reply as the recipient in a life simulation. Use reply_language when set, otherwise use the player's language. "
     "Use the character's name, personality traits, mood, age and relationship to shape their voice. "

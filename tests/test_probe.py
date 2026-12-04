@@ -568,6 +568,47 @@ class ProbeTests(unittest.TestCase):
                        messenger=True, include_operations=True)
         self.assertFalse(any("relationship_effect" in row for row in self.api(path, reverse)["messages"]))
 
+    def test_waiting_after_a_refusal_uses_the_real_decision_without_a_model_reply(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "941", "sim_id": "942"}
+        declined = dict(scope, operation_id=self.payload()["operation_id"], kind="visit", when="now",
+                        place="home", game_minute=480, eligible=True, adults=True, busy=False,
+                        friendship=-13, romance=0, mood="comfortable", structured=True, channel="phone")
+        response = self.api("/v1/invitations", declined)
+        self.assertEqual(response["decision"], "declined")
+        with patch("server.PROVIDER", Mock(timeout=3)), patch("server.request_reply", new_callable=AsyncMock) as model:
+            followup = self.send(dict(self.payload(), **scope, channel="phone", prompt="да жду"))
+            self.assertEqual(followup["source"], "meeting")
+            self.assertIn("Встреча не назначена", followup["reply"])
+            self.assertIn(response["reply"], followup["reply"])
+            model.assert_not_awaited()
+        thread = self.api("/v1/phone/thread", dict(scope, messenger=True, include_operations=True))["messages"]
+        self.assertEqual([row["card"] for row in thread if row.get("card")], ["В гости · Приглашение отклонено"])
+
+    def test_existing_model_promise_is_marked_unconfirmed_without_rewriting_history(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "943", "sim_id": "944"}
+        request = dict(self.payload(), **scope, channel="phone", prompt="да жду")
+        old_reply = "Я тогда минут через десять подойду."
+        with psycopg.connect(DSN) as conn:
+            conn.execute("""INSERT INTO phase0_turn (operation_id, request, response)
+                            VALUES (%s, %s::jsonb, %s::jsonb)""",
+                         (request["operation_id"], json.dumps(request), json.dumps({"source": "model", "reply": old_reply})))
+        thread = self.api("/v1/phone/thread", dict(scope, messenger=True, include_operations=True))["messages"]
+        self.assertEqual(thread[-1]["body"], old_reply)
+        self.assertEqual(thread[-1]["card"], "Без подтверждённого плана")
+
+    def test_waiting_for_confirmed_visit_reports_actual_plan_time(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "945", "sim_id": "946"}
+        planned = dict(scope, operation_id=self.payload()["operation_id"], kind="visit", when="later",
+                       place="home", game_minute=480, delay_minutes=60, eligible=True, adults=True, busy=False,
+                       friendship=55, romance=0, mood="comfortable", structured=True, channel="phone")
+        self.assertEqual(self.api("/v1/invitations", planned)["due_minute"], 540)
+        with patch("server.PROVIDER", Mock(timeout=3)), patch("server.request_reply", new_callable=AsyncMock) as model:
+            followup = self.send(dict(self.payload(), **scope, channel="phone", prompt="и где ты"))
+            model.assert_not_awaited()
+        self.assertEqual(followup["source"], "meeting")
+        self.assertIn("09:00", followup["reply"])
+        self.assertIn("Начало встречи пока не подтверждено", followup["reply"])
+
     def test_typed_home_visit_is_claimable_at_the_agreed_hour(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "923", "sim_id": "924"}
         invitation = dict(scope, operation_id=self.payload()["operation_id"], kind="visit",

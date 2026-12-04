@@ -13,14 +13,15 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from townwhisper_invitations import InvitationRequest, MeetingCommand, change_meeting, latest_meeting, store_invitation
+from mod.townwhisper_invitation_text import MEETING_FOLLOWUP, UNCONFIRMED_PHONE_ACTION
+from townwhisper_invitations import InvitationRequest, MeetingCommand, change_meeting, latest_meeting, meeting_followup_reply, store_invitation
 from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_phone_thread, read_phone_inbox, mark_phone_thread_seen, read_profile, recall_events, store_action_receipt
 from townwhisper_memory import phone_activity_cursor
 from townwhisper_local_reply import local_reply
 from townwhisper_phone_api import install_phone
 from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, PromiseScope, DateClaim, claim_due, due_date, record_receipt, store_promise
 from townwhisper_provider import (
-    InvalidProviderReply, ProviderBudgetExhausted, ProviderConfig, ProviderError, UNCONFIRMED_PHONE_ACTION,
+    InvalidProviderReply, ProviderBudgetExhausted, ProviderConfig, ProviderError,
     plan_invitation, request_reply, validate_plan,
 )
 from mod.townwhisper_slice import adult_pair, dev_enabled
@@ -109,7 +110,7 @@ class ModelReply(BaseModel):
 class TurnResponse(ModelReply):
     schema_version: Literal[1] = 1
     operation_id: UUID
-    source: Literal["fixture", "model", "age_policy"]
+    source: Literal["fixture", "model", "age_policy", "meeting"]
     emotion: Literal["joy", "sadness", "anger", "flirt", "embarrassment", "fear", "boredom", "surprise", "neutral"] | None = None
     action: Literal["none", "hug", "high_five"] | None = None
     memory: str | None = Field(default=None, max_length=360)
@@ -580,8 +581,8 @@ async def store_turns(requests: list[TurnRequest]) -> list[TurnResponse]:
                     if isinstance(result, TurnResponse):
                         known[request.operation_id] = result
                     else:
-                        previous, memories, story = result
-                        pending.append((request, payload, previous, memories, story))
+                        previous, memories, story, meeting_reply = result
+                        pending.append((request, payload, previous, memories, story, meeting_reply))
 
             if not pending:
                 return [known[turn.operation_id] for turn in requests]
@@ -600,7 +601,7 @@ async def store_turns(requests: list[TurnRequest]) -> list[TurnResponse]:
                 )
                 raise
             async with conn.transaction():
-                for (request, payload, _, _, _), response in zip(pending, generated, strict=True):
+                for (request, payload, _, _, _, _), response in zip(pending, generated, strict=True):
                     await conn.execute(
                         "INSERT INTO phase0_turn (operation_id, request, response) VALUES (%s, %s, %s)",
                         (response.operation_id, Jsonb(payload), Jsonb(response.model_dump(mode="json", exclude_none=True))),
@@ -653,14 +654,22 @@ async def prepare_turn(conn, request, payload):
     story = None
     if request.use_story and request.branch_id and request.actor_sim_id:
         story = (await load_story(conn, request.branch_id, request.sim_id)).model_dump()
-    return previous, memories, story
+    meeting_reply = None
+    phrase = request.prompt.casefold().replace("ё", "е").strip(" !?.")
+    if (request.channel == "phone" and request.branch_id and request.actor_sim_id and not request.autonomous
+            and MEETING_FOLLOWUP.match(phrase)):
+        meeting = await latest_meeting(conn, request.branch_id, request.actor_sim_id, request.sim_id)
+        meeting_reply = meeting_followup_reply(meeting)
+    return previous, memories, story, meeting_reply
 
 
 async def generate_pending(pending):
     if (not PROVIDER or len(pending) == 1
-            or any(not turn.game_context or not adult_pair(turn.game_context.actor_age, turn.game_context.age)
-                   for turn, *_ in pending)):
-        return [await generate(turn, previous, memories, story) for turn, _, previous, memories, story in pending]
+            or any(meeting_reply or not turn.game_context or not adult_pair(turn.game_context.actor_age, turn.game_context.age)
+                   for turn, _, _, _, _, meeting_reply in pending)):
+        return [TurnResponse(operation_id=turn.operation_id, source="meeting", reply=meeting_reply)
+                if meeting_reply else await generate(turn, previous, memories, story)
+                for turn, _, previous, memories, story, meeting_reply in pending]
     first = pending[0][0]
     model_input = {
         "player_message": first.prompt,
@@ -673,7 +682,7 @@ async def generate_pending(pending):
             "reply_language": turn.reply_language,
             "previous_turns": previous,
             "remembered_dialogue": memories,
-        } for slot, (turn, _, previous, memories, story) in enumerate(pending, 1)],
+        } for slot, (turn, _, previous, memories, story, _) in enumerate(pending, 1)],
     }
     try:
         replies = await request_reply(PROVIDER, model_input, count=len(pending))
@@ -681,11 +690,11 @@ async def generate_pending(pending):
         if not DEV:
             raise HTTPException(status_code=502, detail="Dialogue unavailable") from None
         logger.warning("Using scene fixture: %s", error)
-        return [fixture_reply(turn, previous, memories) for turn, _, previous, memories, _ in pending]
+        return [fixture_reply(turn, previous, memories) for turn, _, previous, memories, _, _ in pending]
     except ProviderError as error:
         logger.warning("Scene provider failed: %s", error)
         raise HTTPException(status_code=502, detail="Dialogue provider failed") from None
-    return [model_turn(turn, row) for (turn, _, _, _, _), row in zip(pending, replies, strict=True)]
+    return [model_turn(turn, row) for (turn, _, _, _, _, _), row in zip(pending, replies, strict=True)]
 
 
 @app.post("/v1/dialogue/turn", response_model=TurnResponse, response_model_exclude_none=True)
