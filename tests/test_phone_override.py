@@ -20,6 +20,13 @@ class PhoneOverrideTests(unittest.TestCase):
         unsafe = [line.strip() for line in screen.read_text(encoding="utf-8").splitlines() if ".removeChildren(" in line]
         self.assertEqual(unsafe, [])
 
+    def test_messenger_layout_does_not_fit_to_the_scroll_contents(self):
+        path = Path(__file__).resolve().parents[1] / "ui" / "scaleform" / "TownwhisperPhoneScreen.as"
+        show_page = path.read_text(encoding="utf-8").split("private function showPage", 1)[1]
+        show_page = show_page.split("private function clearDisplay", 1)[0]
+        self.assertRegex(show_page, r"(?s)if \(!messenger\).*?WIDTH / content.width.*?HEIGHT / content.height")
+        self.assertIn("content.x = content.y = 0;", show_page)
+
     def test_only_stock_bytecode_is_replaced_and_original_class_is_inserted(self):
         image = tag(1009, b"external texture")
         timeline = tag(76, b"symbol table") + tag(1, b"") + tag(0, b"")

@@ -9,7 +9,7 @@ from threading import RLock
 from townwhisper_branch import local_data_path
 
 
-BUILD = "0.4.2-confirmed-phone-actions"
+BUILD = "0.4.3-meeting-replies"
 _LIMIT = 128 * 1024
 _events = deque(maxlen=20)
 _lock = RLock()

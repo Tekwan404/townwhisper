@@ -160,12 +160,14 @@ package
             activePage = content;
             if (previous != content) HudPhoneContacts.phoneDetached(previous);
             clearDisplay();
-            var frameWidth:Number = messenger ? MessengerVisuals.WIDTH : WIDTH;
-            var frameHeight:Number = messenger ? MessengerVisuals.HEIGHT : HEIGHT;
             content.scaleX = content.scaleY = 1;
-            content.scaleX = content.scaleY = Math.min(frameWidth / content.width, frameHeight / content.height);
-            content.x = (MessengerVisuals.WIDTH - content.width) / 2;
-            content.y = (MessengerVisuals.HEIGHT - content.height) / 2;
+            content.x = content.y = 0;
+            if (!messenger)
+            {
+                content.scaleX = content.scaleY = Math.min(WIDTH / content.width, HEIGHT / content.height);
+                content.x = (MessengerVisuals.WIDTH - content.width) / 2;
+                content.y = (MessengerVisuals.HEIGHT - content.height) / 2;
+            }
             displayArea.addChild(content);
             if (motion) MessengerVisuals.animate(content, 9);
         }

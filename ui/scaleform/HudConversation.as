@@ -285,7 +285,18 @@ package
             MessengerVisuals.label(composer, phonePending ?
                 (pendingStatus == "Доставлено" ? "Загружаем ответ…" : "Ждём ответ…") : "Переписка",
                 111, 36, 190, 13, MessengerVisuals.MUTED);
-            MessengerVisuals.chip(composer, 306, 17, 39, "↻", function():void { sendThreadCommand("refresh"); });
+            var refresh:Sprite = MessengerVisuals.chip(composer, 306, 17, 39, "",
+                function():void { sendThreadCommand("refresh"); });
+            var refreshMark:Shape = new Shape();
+            refreshMark.graphics.lineStyle(1.6, MessengerVisuals.INK);
+            refreshMark.graphics.moveTo(26, 14);
+            refreshMark.graphics.curveTo(24, 8, 18, 9);
+            refreshMark.graphics.curveTo(11, 10, 13, 17);
+            refreshMark.graphics.curveTo(16, 24, 23, 21);
+            refreshMark.graphics.moveTo(20, 14);
+            refreshMark.graphics.lineTo(26, 15);
+            refreshMark.graphics.lineTo(27, 9);
+            refresh.addChild(refreshMark);
             var scroller:Sprite = new Sprite();
             scroller.x = 13; scroller.y = 67;
             composer.addChild(scroller);
@@ -318,7 +329,7 @@ package
                               !keepState && wasSending && i + 5 == fields.length, grouped);
                 if (fields[i+4]) y = addCard(content, y, fields[i+4], false);
             }
-            if (fields[14] && fields[5] == "0") y = meetingCard(content, y, fields);
+            if (fields[14] && fields[15] != "declined" && fields[5] == "0") y = meetingCard(content, y, fields);
             if (fields[6] == "1" && fields[13] != "0") y = addCard(content, y, "Свидание · выберите место", true);
             if (fields[5] == "1")
             {
@@ -339,7 +350,7 @@ package
                 y += reason.height + 62;
             }
             if (y <= 3) MessengerVisuals.label(content, "Напишите первое сообщение", 50, 37, 278, 16, MessengerVisuals.MUTED);
-            const viewHeight:int = 390;
+            const viewHeight:int = 383;
             var maxScroll:Number = Math.max(0, y - viewHeight);
             threadScroll = keepScroll ? Math.min(threadScroll, maxScroll) :
                 savedScroll >= 0 ? Math.min(savedScroll, maxScroll) : fields[5] == "1" ? 0 : maxScroll;
@@ -396,8 +407,7 @@ package
         private static function meetingCard(owner:Sprite, y:Number, fields:Array):Number
         {
             var state:String = fields[15];
-            var decision:String = state == "declined" ? "Сим отказался" :
-                state == "countered" || state == "expired" || fields[16].indexOf("Предложено") == 0 ?
+            var decision:String = state == "countered" || state == "expired" || fields[16].indexOf("Предложено") == 0 ?
                 "Сим предложил другое время" : "Сим согласился";
             y = addCard(owner, y, decision + (fields[16] ? "\n" + fields[16] : ""), false);
             if (state == "pending" || state == "claimed" || state == "fulfilled" ||

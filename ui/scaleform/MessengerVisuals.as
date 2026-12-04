@@ -37,11 +37,7 @@ package
                                 [1, 1, 1], [0, 105, 255], light);
             g.drawRoundRect(0, 0, WIDTH, HEIGHT, 36);
             g.endFill();
-            var frame:Shape = new Shape();
-            frame.graphics.lineStyle(1.5, LINE, .90);
-            frame.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 36);
-            owner.addChild(frame);
-            box(g, 150, 560, 60, 3, 3, LINE);
+
         }
 
         public static function divider(owner:Sprite, y:Number, left:Number = 16, right:Number = 344):void
