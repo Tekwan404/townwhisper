@@ -159,7 +159,7 @@ package
             var previous:Sprite = activePage;
             activePage = content;
             if (previous != content) HudPhoneContacts.phoneDetached(previous);
-            displayArea.removeChildren();
+            clearDisplay();
             var frameWidth:Number = messenger ? MessengerVisuals.WIDTH : WIDTH;
             var frameHeight:Number = messenger ? MessengerVisuals.HEIGHT : HEIGHT;
             content.scaleX = content.scaleY = 1;
@@ -168,6 +168,13 @@ package
             content.y = (MessengerVisuals.HEIGHT - content.height) / 2;
             displayArea.addChild(content);
             if (motion) MessengerVisuals.animate(content, 9);
+        }
+
+        private function clearDisplay():void
+        {
+            // This Scaleform build throws #2006 for bulk removal on an empty display list.
+            while (displayArea && displayArea.numChildren > 0)
+                displayArea.removeChildAt(displayArea.numChildren - 1);
         }
 
         private function prepareHandset():void
@@ -314,7 +321,7 @@ package
             HudConversation.phoneDetached(content);
             HudPhoneContacts.phoneDetached(content);
             CommunicationManager.PostServerCommand("townwhisper.phone_home", "home");
-            if (displayArea) displayArea.removeChildren();
+            clearDisplay();
             if (layoutStage)
             {
                 layoutStage.removeEventListener(Event.RESIZE, fitViewport);
@@ -359,7 +366,7 @@ package
         {
             if (activePage) return;
             prepareHandset();
-            displayArea.removeChildren();
+            clearDisplay();
             homeScreen = new Sprite();
             homeScreen.x = (MessengerVisuals.WIDTH - WIDTH) / 2;
             homeScreen.y = 12;

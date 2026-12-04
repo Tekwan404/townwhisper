@@ -1,5 +1,6 @@
 import struct
 import unittest
+from pathlib import Path
 
 from tools.build_phone_override import make_hook, make_hud_hook, read_movie, read_symbols, tag_payload, transplant_phone_code
 
@@ -14,6 +15,11 @@ def movie(*tags, magic=b"GFX"):
 
 
 class PhoneOverrideTests(unittest.TestCase):
+    def test_phone_display_lists_avoid_bulk_removal_on_scaleform(self):
+        screen = Path(__file__).resolve().parents[1] / "ui" / "scaleform" / "TownwhisperPhoneScreen.as"
+        unsafe = [line.strip() for line in screen.read_text(encoding="utf-8").splitlines() if ".removeChildren(" in line]
+        self.assertEqual(unsafe, [])
+
     def test_only_stock_bytecode_is_replaced_and_original_class_is_inserted(self):
         image = tag(1009, b"external texture")
         timeline = tag(76, b"symbol table") + tag(1, b"") + tag(0, b"")

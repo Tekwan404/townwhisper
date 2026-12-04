@@ -9,7 +9,7 @@ from threading import RLock
 from townwhisper_branch import local_data_path
 
 
-BUILD = "0.4.0-playable-phone"
+BUILD = "0.4.1-phone-display"
 _LIMIT = 128 * 1024
 _events = deque(maxlen=20)
 _lock = RLock()
