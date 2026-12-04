@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import os
 from pathlib import Path
 import struct
 import sys
@@ -41,7 +42,7 @@ class PieMenuTests(unittest.TestCase):
         self.assertEqual(int(tuning.attrib["s"]), INTERACTION_ID)
         self.assertEqual(tuning.findtext("./T[@n='allow_autonomous']"), "False")
         self.assertEqual(tuning.findtext(".//T[@n='subjects_match']"), "False")
-        self.assertEqual(tuning.findtext("./T[@n='category']"), str(TOWNWHISPER_CATEGORY))
+        self.assertIsNone(tuning.find("./T[@n='category']"))
         self.assertEqual(ElementTree.fromstring(resources[profile_key]).findtext("./T[@n='category']"),
                          str(TOWNWHISPER_CATEGORY))
         self.assertEqual(TOWNWHISPER_CATEGORY, 15504)
@@ -106,8 +107,14 @@ class PieMenuTests(unittest.TestCase):
         }
         spec = importlib.util.spec_from_file_location("townwhisper_menu", ROOT / "mod" / "townwhisper_menu.py")
         module = importlib.util.module_from_spec(spec)
-        with patch.dict(sys.modules, modules):
+        with patch.dict(sys.modules, modules), patch.dict(os.environ, {"TOWNWHISPER_DEV": "1"}):
             spec.loader.exec_module(module)
+            with patch.dict(os.environ, {"TOWNWHISPER_DEV": "0"}):
+                live = FakeSim()
+                live.on_add()
+                live.on_add()
+                self.assertEqual(live._super_affordances, ("vanilla", "menu"))
+                self.assertEqual(live._phone_affordances, FakeSim._phone_affordances)
             self.assertEqual(clicked.on_add(), "original result")
             clicked.on_add()
             self.assertEqual(clicked._super_affordances, ("vanilla", "menu"))

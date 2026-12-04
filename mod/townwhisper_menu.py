@@ -16,6 +16,7 @@ from townwhisper_ids import (
     MEMORY_INTERACTION_ID, GROUP_INTERACTION_ID, WHISPER_INTERACTION_ID, CONTACT_MENU_INTERACTION_ID,
 )
 from townwhisper_phone import open_contacts
+from townwhisper_slice import dev_enabled
 from townwhisper_profile import open_profile
 
 
@@ -190,7 +191,6 @@ def filter_stock_menu(original):
         from townwhisper_settings import get_setting
         from townwhisper_native_speech import phone_ready
         active = services.active_sim_info()
-        from townwhisper_slice import dev_enabled
         replace = (dev_enabled() and active is not None and active.household is sim.sim_info.household
                    and phone_ready() and get_setting("messenger_replaces_stock"))
         for aop in original(sim, *args, **kwargs):
@@ -207,14 +207,14 @@ def register_sim_affordance(original):
         total = 0
         result = original(sim, *args, **kwargs)
         manager = services.get_instance_manager(Types.INTERACTION)
-        contact_menu = manager.get(CONTACT_MENU_INTERACTION_ID)
-        from townwhisper_slice import dev_enabled
-        if not dev_enabled():
-            return result
-        for field, tuning_ids in (
-            ("_super_affordances", (CONTACT_MENU_INTERACTION_ID,) if contact_menu is not None else _CONTACT_ACTIONS),
-            ("_phone_affordances", (PHONE_INTERACTION_ID, INITIATIVES_INTERACTION_ID)),
-        ):
+        if dev_enabled():
+            contact_actions = ((CONTACT_MENU_INTERACTION_ID,)
+                               if manager.get(CONTACT_MENU_INTERACTION_ID) is not None else _CONTACT_ACTIONS)
+            registrations = (("_super_affordances", contact_actions),
+                             ("_phone_affordances", (PHONE_INTERACTION_ID, INITIATIVES_INTERACTION_ID)))
+        else:
+            registrations = (("_super_affordances", (INTERACTION_ID,)),)
+        for field, tuning_ids in registrations:
             affordances = getattr(sim, field)
             for tuning_id in tuning_ids:
                 affordance = manager.get(tuning_id)
