@@ -4,6 +4,22 @@ from mod.townwhisper_invitation_text import parse_invitation
 
 
 class InvitationTextTests(unittest.TestCase):
+    def test_colloquial_timed_visits_keep_the_hour_and_do_not_turn_props_into_actions(self):
+        minute = 15 * 60 + 6
+        cases = (
+            ("Здарова жду тебя в 16 с кофе и пирогом", ("visit", 54)),
+            ("жду тя седня в 16", ("visit", 54)),
+            ("Привет! Герберт, жду тебя завтра в 16:30, захвати кофе", ("visit", 1524)),
+            ("Жду тебя сегодня", ("visit", None)),
+            ("жду тебя в 14", ("visit", None)),
+            ("Жду тебя в кафе в 16", (None, None)),
+            ("Я не жду тебя сегодня в 16", (None, None)),
+            ("да жду", (None, None)),
+        )
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(parse_invitation(message, game_minute=minute), expected)
+
     def test_suggestion_to_meet_at_the_players_home_is_an_invitation(self):
         self.assertEqual(parse_invitation("Ну давай познакомимся у меня в гостях", game_minute=480), ("visit", 0))
         self.assertEqual(parse_invitation("Давай встретимся у меня дома в 16", game_minute=480), ("visit", 480))

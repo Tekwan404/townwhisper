@@ -133,6 +133,18 @@ class PhoneDeliveryTests(unittest.TestCase):
                                           "branch")
             self.notice.assert_called_once_with(self.actor, self.recipient, "8", "Дружба +2")
 
+    def test_time_only_message_can_complete_the_requested_invitation_details(self):
+        from mod.townwhisper_invitation_text import parse_invitation
+
+        invitation = Mock(return_value=True)
+        with patch.dict(sys.modules, {"townwhisper_invitation_ui": SimpleNamespace(open_invitation=invitation),
+                                      "townwhisper_invitation_text": SimpleNamespace(parse_invitation=parse_invitation)}):
+            phone = self.open_thread()
+            phone.meeting = {"state": "needs_time", "kind": "visit"}
+            self.assertTrue(phone.send("в 16"))
+            self.assertEqual(invitation.call_args.args[:4], (self.actor, self.recipient, "visit", 480))
+            self.assertEqual(invitation.call_args.kwargs["selected_place"], "home")
+
     def test_unsynced_first_message_stays_reachable_from_the_inbox(self):
         phone = self.open_thread()
         phone.send("Первое сообщение")

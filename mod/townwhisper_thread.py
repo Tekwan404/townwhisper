@@ -492,7 +492,11 @@ class PhoneSession:
             if not incoming:
                 from townwhisper_invitation_text import parse_invitation
                 from townwhisper_promise_ui import game_minute
-                kind, when = parse_invitation(prompt, self.invitation_kind, game_minute())
+                minute = game_minute()
+                kind, when = parse_invitation(prompt, self.invitation_kind, minute)
+                if not kind and self.meeting and self.meeting["state"] == "needs_time":
+                    kind, when = parse_invitation(prompt, self.meeting["kind"], minute,
+                                                  default_day=self.meeting.get("time_hint") or "сегодня")
                 if kind:
                     from townwhisper_invitation_ui import open_invitation
 

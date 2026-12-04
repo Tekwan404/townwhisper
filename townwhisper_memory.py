@@ -172,8 +172,9 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False, inclu
                        response->>'reply' AS reply, request->>'autonomous' = 'true' AS autonomous,
                        response->>'source' AS source,
                        COALESCE(response->'invitation'->>'summary',
-                           CASE WHEN response->'invitation'->>'decision' = 'declined'
-                                THEN 'Приглашение отклонено' END) AS card,
+                           CASE response->'invitation'->>'decision'
+                                WHEN 'declined' THEN 'Приглашение отклонено'
+                                WHEN 'needs_time' THEN 'Уточнение времени' END) AS card,
                        response->'plan' IS NOT NULL AS has_model_plan,
                        request->>'kind' AS card_kind,
                        CASE WHEN request->>'phone_relationships' = 'true' AND request->>'autonomous' IS NULL

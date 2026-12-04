@@ -329,7 +329,8 @@ package
                               !keepState && wasSending && i + 5 == fields.length, grouped);
                 if (fields[i+4]) y = addCard(content, y, fields[i+4], false);
             }
-            if (fields[14] && fields[15] != "declined" && fields[5] == "0") y = meetingCard(content, y, fields);
+            if (fields[14] && fields[5] == "0" && fields[15] != "declined" && fields[15] != "needs_time")
+                y = meetingCard(content, y, fields);
             if (fields[6] == "1" && fields[13] != "0") y = addCard(content, y, "Свидание · выберите место", true);
             if (fields[5] == "1")
             {

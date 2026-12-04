@@ -609,6 +609,39 @@ class ProbeTests(unittest.TestCase):
         self.assertIn("09:00", followup["reply"])
         self.assertIn("Начало встречи пока не подтверждено", followup["reply"])
 
+    def test_chat_style_visits_have_one_real_plan_at_the_requested_time(self):
+        messages = ("Здарова жду тебя в 16 с кофе и пирогом", "жду тя седня в 16")
+        for message in messages:
+            with self.subTest(message=message):
+                scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "931", "sim_id": "932"}
+                request = dict(scope, operation_id=self.payload()["operation_id"], kind="visit",
+                               when="unspecified", place="home", game_minute=906, eligible=True,
+                               adults=True, busy=False, friendship=11.6, romance=0, mood="comfortable",
+                               structured=True, channel="phone", message=message)
+                first = self.api("/v1/invitations", request)
+                self.assertEqual((first["decision"], first["due_minute"]), ("accepted", 960))
+                self.assertEqual(self.api("/v1/invitations", request), first)
+                poll = {key: value for key, value in scope.items() if key != "sim_id"}
+                self.assertIsNone(self.api("/v1/promises/due", dict(poll, game_minute=959))["promise"])
+                due = self.api("/v1/promises/due", dict(poll, game_minute=960))["promise"]
+                self.assertEqual((due["operation_id"], due["kind"]), (request["operation_id"], "visit"))
+                self.assertIsNone(self.api("/v1/promises/due", dict(poll, game_minute=960))["promise"])
+
+    def test_unspecified_time_leaves_an_open_question_and_no_visit(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "933", "sim_id": "934"}
+        invitation = dict(scope, operation_id=self.payload()["operation_id"], kind="visit",
+                          when="unspecified", place="home", game_minute=906, eligible=True,
+                          adults=True, busy=False, friendship=11.6, romance=0, mood="comfortable",
+                          structured=True, channel="phone", message="Жду тебя сегодня")
+        waiting = self.api("/v1/invitations", invitation)
+        self.assertEqual((waiting["decision"], waiting["due_minute"]), ("needs_time", None))
+        thread = self.api("/v1/phone/thread", dict(scope, messenger=True))
+        self.assertEqual((thread["meeting"]["state"], thread["meeting"]["time_hint"]), ("needs_time", "сегодня"))
+        self.assertEqual(thread["messages"][-1]["card"], "В гости · Уточнение времени")
+        clarification = dict(invitation, operation_id=self.payload()["operation_id"],
+                             when="later", delay_minutes=54, message="в 16")
+        self.assertEqual(self.api("/v1/invitations", clarification)["due_minute"], 960)
+
     def test_typed_home_visit_is_claimable_at_the_agreed_hour(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "923", "sim_id": "924"}
         invitation = dict(scope, operation_id=self.payload()["operation_id"], kind="visit",

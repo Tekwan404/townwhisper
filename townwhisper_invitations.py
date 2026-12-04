@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import ConfigDict, Field, model_validator
 
-from mod.townwhisper_invitation_text import parse_invitation
+from mod.townwhisper_invitation_text import invitation_day_hint, parse_invitation
 from mod.townwhisper_slice import adult_pair
 from townwhisper_memory import lock_pair
 from townwhisper_promises import PromiseScope
@@ -51,7 +51,8 @@ class InvitationRequest(PromiseScope):
         if self.delay_minutes is not None:
             return self.delay_minutes
         if self.when == "unspecified":
-            return parse_invitation(self.message or "", self.kind, self.game_minute)[1]
+            return parse_invitation(self.message or "", self.kind, self.game_minute,
+                                    default_day="сегодня" if self.structured else None)[1]
         return 60 if self.when == "later" else 0
 
 
@@ -76,7 +77,7 @@ def decide(request, delay):
     if not request.eligible:
         return False, "Этот сим сейчас недоступен для встречи.", None
     if delay is None:
-        return False, "Не понял, когда встречаемся. Напиши время, например «через час» или «в субботу вечером».", None
+        return False, "На какое время договоримся?", None
     if request.mood == "uncomfortable":
         return False, "Спасибо, что позвали. Мне сейчас хочется немного побыть в одиночестве.", None
     if request.friendship < (10 if request.mood == "comfortable" else 20):
@@ -143,7 +144,14 @@ async def store_invitation(conn, request, planner=None):
                  else "на текущем участке")
         result = {"accepted": accepted, "reply": reply, "due_minute": due, "plan_source": source}
         if request.structured:
-            result["decision"] = "accepted" if accepted else "countered" if offer else "declined"
+            if accepted:
+                result["decision"] = "accepted"
+            elif offer:
+                result["decision"] = "countered"
+            elif delay is None and request.eligible and (request.kind == "visit" or request.age_eligible):
+                result["decision"] = "needs_time"
+            else:
+                result["decision"] = "declined"
         if due is not None or offer is not None:
             days = ("воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота")
             day, minutes = divmod(due if due is not None else offer, 1440)
@@ -207,6 +215,7 @@ async def latest_meeting(conn, branch, actor, recipient):
     return {"id": operation.hex, "kind": request["kind"], "place": request["place"],
             "decision": decision["decision"], "decision_text": decision["reply"], "summary": decision.get("summary", ""),
             "offered_minute": decision.get("offered_minute"), "due_minute": due,
+            "time_hint": invitation_day_hint(request.get("message")) if decision["decision"] == "needs_time" else None,
             "state": "cancelled" if "cancel" in events else status or decision["decision"],
             "queued": "game_queued" in events or status == "handed_off",
             "started": "started" in events or receipt == "arrived",
@@ -219,6 +228,8 @@ def meeting_followup_reply(meeting):
     state = meeting["state"]
     if state == "declined":
         return "Встреча не назначена. " + meeting["decision_text"]
+    if state == "needs_time":
+        return meeting["decision_text"]
     if state == "countered":
         return "Я предложил другое время. Его можно принять в карточке приглашения."
     if state == "cancelled":
