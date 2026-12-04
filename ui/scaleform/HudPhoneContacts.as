@@ -1,5 +1,6 @@
 package
 {
+    import flash.display.Sprite;
     import flash.display.Stage;
     import flash.events.KeyboardEvent;
     import flash.ui.Keyboard;
@@ -51,7 +52,8 @@ package
             for (var i:int = 6; i < fields.length; i += 6)
                 contacts.push({key:fields[i], sim:fields[i+1], name:fields[i+2], preview:fields[i+3],
                                stamp:fields[i+4], unread:fields[i+5] == "1"});
-            var refocus:Boolean = phone && phone.session == fields[1] && phone.searching;
+            var sameDirectory:Boolean = phone && phone.session == fields[1];
+            var refocus:Boolean = sameDirectory && phone.searching;
             if (refocus && phone.query != fields[4]) return;
             clear();
             phone = new PhoneContacts({session:fields[1], page:int(fields[2]), pages:int(fields[3]),
@@ -62,7 +64,7 @@ package
                 if (refocus && phone) phone.focusSearch();
                 CommunicationManager.PostServerCommand("townwhisper.speech_status",
                     fields[0] == "messenger_list" ? "hud-inbox-received" : "hud-contact-grid-received");
-            }, true);
+            }, true, !sameDirectory);
         }
 
         private static function onSimActivated(ignored:Object = null):void
@@ -74,6 +76,11 @@ package
         private static function onKey(event:KeyboardEvent):void
         {
             if (event.keyCode == Keyboard.ESCAPE) clear();
+        }
+
+        internal static function phoneDetached(page:Sprite):void
+        {
+            if (phone && page == phone) clear();
         }
 
         private static function clear(ignored:Object = null):void

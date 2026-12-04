@@ -393,7 +393,6 @@ package
             MessengerVisuals.chip(menu, 192, 103, 138, "Память", function():void { sendThreadCommand("memory"); });
             composer.addChild(menu);
             TownwhisperPhoneScreen.present(composer, function():void {
-                if (!sameThread) MessengerVisuals.animate(composer, 0);
                 if (keepFocus)
                 {
                     focusInput();
@@ -404,7 +403,7 @@ package
                     CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-thread-received");
                     markDisplayed(fields);
                 }
-            }, true);
+            }, true, !sameThread);
         }
 
         private static function markDisplayed(fields:Array):void
@@ -704,7 +703,7 @@ package
                 var index:int = fields.indexOf(group[row][0], 2);
                 if (index >= 2) option(fields, index, group[row], 175 + row * 60, tab);
             }
-            presentPage(acknowledge ? "hud-options-received" : "", null, true);
+            presentPage(acknowledge ? "hud-options-received" : "", null, true, acknowledge);
         }
 
         private static function option(fields:Array, index:int, copy:Array, y:Number, tab:int):void
@@ -730,7 +729,8 @@ package
                 CommunicationManager.PostServerCommand("townwhisper.setting", fields[1], key, next);
                 options(fields, tab, false);
             }, enabled, enabled ? TownwhisperTheme.palette.accent : TownwhisperTheme.FIELD);
-            MessengerVisuals.label(item, optionLabel(key, previous), 9, 6, scalar ? 97 : 77, 14);
+            MessengerVisuals.fit(MessengerVisuals.label(item, "", 9, 6, scalar ? 97 : 89, 14),
+                                 optionLabel(key, previous));
             if (!scalar)
             {
                 var light:Shape = new Shape();
@@ -996,12 +996,13 @@ package
             presentPage(ack);
         }
 
-        private static function presentPage(ack:String, shown:Function = null, expanded:Boolean = false):void
+        private static function presentPage(ack:String, shown:Function = null, expanded:Boolean = false,
+                                            motion:Boolean = true):void
         {
             TownwhisperPhoneScreen.present(composer, function():void {
                 if (shown != null) shown();
                 if (ack != "") CommunicationManager.PostServerCommand("townwhisper.speech_status", ack);
-            }, expanded);
+            }, expanded, motion);
         }
 
         private static function panelText(text:String, x:Number, y:Number, width:Number, height:Number,
@@ -1096,7 +1097,7 @@ package
 
         internal static function phoneDetached(page:Sprite):void
         {
-            if (page && page == composer && threadMode) cancel();
+            if (page && page == composer) cancel();
         }
 
         private static function cancel():void

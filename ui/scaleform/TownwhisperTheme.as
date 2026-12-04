@@ -1,9 +1,11 @@
 package
 {
+    import flash.display.GradientType;
     import flash.display.Graphics;
     import flash.display.Sprite;
     import flash.events.MouseEvent;
     import flash.filters.DropShadowFilter;
+    import flash.geom.Matrix;
     import flash.text.TextField;
     import flash.text.TextFormat;
 
@@ -87,7 +89,7 @@ package
                 paint(item.graphics, width, height, base, selected);
             });
             item.addEventListener(MouseEvent.MOUSE_DOWN, function(e:MouseEvent):void {
-                paint(item.graphics, width, height, FIELD, selected);
+                paint(item.graphics, width, height, FIELD, selected, true);
             });
             item.addEventListener(MouseEvent.MOUSE_UP, function(e:MouseEvent):void {
                 paint(item.graphics, width, height, uint(palette.hover), selected);
@@ -97,13 +99,33 @@ package
             return item;
         }
 
-        private static function paint(g:Graphics, width:Number, height:Number, color:uint, selected:Boolean):void
+        private static function paint(g:Graphics, width:Number, height:Number, color:uint, selected:Boolean,
+                                      pressed:Boolean = false):void
         {
             g.clear();
-            g.lineStyle(1, selected ? GOLD : EDGE, selected ? .95 : .55);
-            g.beginFill(color);
-            g.drawRoundRect(0, 0, width, height, 24);
+            var radius:Number = Math.min(20, height * .64);
+            var inset:Number = pressed ? 2 : 0;
+            var light:Matrix = new Matrix();
+            light.createGradientBox(width, height, Math.PI / 2);
+            g.lineStyle(1, selected ? GOLD : EDGE, selected ? .95 : .58);
+            g.beginGradientFill(GradientType.LINEAR, [withLight(color, 28), color, withLight(color, -11)],
+                                [1, 1, 1], [0, 110, 255], light);
+            g.drawRoundRect(0, inset, width, height - inset, radius);
             g.endFill();
+            if (!pressed)
+            {
+                g.lineStyle(1, 0xFFFFFF, .16);
+                g.moveTo(radius * .65, 2);
+                g.lineTo(width - radius * .65, 2);
+            }
+        }
+
+        private static function withLight(color:uint, amount:int):uint
+        {
+            var red:uint = Math.max(0, Math.min(255, (color >> 16) + amount));
+            var green:uint = Math.max(0, Math.min(255, ((color >> 8) & 255) + amount));
+            var blue:uint = Math.max(0, Math.min(255, (color & 255) + amount));
+            return (red << 16) | (green << 8) | blue;
         }
     }
 }
