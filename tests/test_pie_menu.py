@@ -20,7 +20,7 @@ class PieMenuTests(unittest.TestCase):
         from tools.build_menu_package import (
             build, CONTACT_MENU_INTERACTION_ID, INTERACTION_ID, PHONE_INTERACTION_ID, STRING_TABLE_ID, TOWNWHISPER_CATEGORY,
         )
-        from mod.townwhisper_ids import INITIATIVES_INTERACTION_ID, PROFILE_INTERACTION_ID
+        from mod.townwhisper_ids import GROUP_INTERACTION_ID, INITIATIVES_INTERACTION_ID, PROFILE_INTERACTION_ID
 
         tuning_key = (0xE882D22F, 0, INTERACTION_ID)
         english_key = (0x220557DA, 0, STRING_TABLE_ID)
@@ -29,7 +29,8 @@ class PieMenuTests(unittest.TestCase):
         profile_key = (0xE882D22F, 0, PROFILE_INTERACTION_ID)
         initiative_key = (0xE882D22F, 0, INITIATIVES_INTERACTION_ID)
         menu_key = (0xE882D22F, 0, CONTACT_MENU_INTERACTION_ID)
-        keys = {tuning_key, phone_key, profile_key, initiative_key, english_key, russian_key, menu_key}
+        group_key = (0xE882D22F, 0, GROUP_INTERACTION_ID)
+        keys = {tuning_key, phone_key, profile_key, initiative_key, english_key, russian_key, menu_key, group_key}
         resources = read_resources(io.BytesIO(build()), keys)
         self.assertEqual(resources.keys(), keys)
         menu = ElementTree.fromstring(resources[menu_key])
@@ -43,6 +44,9 @@ class PieMenuTests(unittest.TestCase):
         self.assertEqual(tuning.findtext("./T[@n='allow_autonomous']"), "False")
         self.assertEqual(tuning.findtext(".//T[@n='subjects_match']"), "False")
         self.assertIsNone(tuning.find("./T[@n='category']"))
+        group = ElementTree.fromstring(resources[group_key])
+        self.assertEqual(group.attrib["c"], "TalkToGroup")
+        self.assertIsNone(group.find("./T[@n='category']"))
         self.assertEqual(ElementTree.fromstring(resources[profile_key]).findtext("./T[@n='category']"),
                          str(TOWNWHISPER_CATEGORY))
         self.assertEqual(TOWNWHISPER_CATEGORY, 15504)
@@ -82,16 +86,17 @@ class PieMenuTests(unittest.TestCase):
         clicked = FakeSim()
         clicked.sim_info = SimpleNamespace(sim_id=20)
         manager = Mock()
-        manager.get.side_effect = {123: "menu", 124: "phone", 127: "speech"}.get
+        manager.get.side_effect = {123: "menu", 124: "phone", 127: "speech", 137: "group"}.get
         open_chat = Mock(return_value=True)
         open_contacts = Mock(return_value=True)
+        open_group_chat = Mock(return_value=True)
         modules = {
             "services": SimpleNamespace(get_instance_manager=Mock(return_value=manager),
                                         active_sim_info=Mock(return_value=actor.sim_info), current_zone=Mock(return_value=object())),
             "interactions.base.immediate_interaction": SimpleNamespace(ImmediateSuperInteraction=object),
             "sims.sim": SimpleNamespace(Sim=FakeSim),
             "sims4.resources": SimpleNamespace(Types=SimpleNamespace(INTERACTION=456)),
-            "phase0_dialogue": SimpleNamespace(open_pie_chat=open_chat),
+            "phase0_dialogue": SimpleNamespace(open_pie_chat=open_chat, open_player_chat=open_group_chat),
             "townwhisper_ids": SimpleNamespace(
                 INTERACTION_ID=123, PHONE_INTERACTION_ID=124, PROFILE_INTERACTION_ID=125, CONTACT_MENU_INTERACTION_ID=139,
                 INITIATIVES_INTERACTION_ID=126, SPEECH_TEST_INTERACTION_ID=127,
@@ -113,11 +118,11 @@ class PieMenuTests(unittest.TestCase):
                 live = FakeSim()
                 live.on_add()
                 live.on_add()
-                self.assertEqual(live._super_affordances, ("vanilla", "menu"))
+                self.assertEqual(live._super_affordances, ("vanilla", "menu", "group"))
                 self.assertEqual(live._phone_affordances, FakeSim._phone_affordances)
             self.assertEqual(clicked.on_add(), "original result")
             clicked.on_add()
-            self.assertEqual(clicked._super_affordances, ("vanilla", "menu"))
+            self.assertEqual(clicked._super_affordances, ("vanilla", "menu", "group"))
             self.assertEqual(clicked._phone_affordances, (*FakeSim._phone_affordances, "phone"))
             self.assertEqual(clicked._relation_panel_affordances, FakeSim._relation_panel_affordances)
             modules["services"].get_instance_manager.assert_called_with(456)
@@ -128,6 +133,10 @@ class PieMenuTests(unittest.TestCase):
             interaction.target = clicked
             self.assertTrue(interaction._run_interaction_gen(None))
             open_chat.assert_called_once_with(actor.sim_info, clicked.sim_info)
+            group = module.TalkToGroup()
+            group.sim, group.target = actor, clicked
+            self.assertTrue(group._run_interaction_gen(None))
+            open_group_chat.assert_called_once_with(actor.sim_info, clicked.sim_info, requires_instance=True, group=True)
             phone = module.OpenPhoneContacts()
             phone.sim = actor
             self.assertTrue(phone._run_interaction_gen(None))

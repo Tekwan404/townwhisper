@@ -213,7 +213,7 @@ def register_sim_affordance(original):
             registrations = (("_super_affordances", contact_actions),
                              ("_phone_affordances", (PHONE_INTERACTION_ID, INITIATIVES_INTERACTION_ID)))
         else:
-            registrations = (("_super_affordances", (INTERACTION_ID,)),)
+            registrations = (("_super_affordances", (INTERACTION_ID, GROUP_INTERACTION_ID)),)
         for field, tuning_ids in registrations:
             affordances = getattr(sim, field)
             for tuning_id in tuning_ids:

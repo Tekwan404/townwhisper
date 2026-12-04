@@ -21,7 +21,7 @@ DEFAULTS = {
     "ordinary_socials": False, "phone_messages": False, "phone_initiative": False, "autonomy_limit": 3, "reply_language": "auto",
     **{key: choices[0] for key, choices in APPEARANCE_FIELDS.items()},
 }
-PLAYER_OPTIONS = frozenset(("reply_language", "invitations"))
+PLAYER_OPTIONS = frozenset(("bubbles", "reply_language", "invitations"))
 DEV_OPTIONS = frozenset(DEFAULTS) - PLAYER_OPTIONS - APPEARANCE_FIELDS.keys() - {"phone_messages"}
 _session = None
 _appearance_session = None

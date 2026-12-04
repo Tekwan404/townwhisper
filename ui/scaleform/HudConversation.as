@@ -748,7 +748,7 @@ package
         private static function options(fields:Array, tab:int = 0, acknowledge:Boolean = true):void
         {
             closeComposer(!acknowledge);
-            panelHeight = fields.length <= 6 ? 272 : 520;
+            panelHeight = 152 + Math.min(6, (fields.length - 2) / 2) * 60;
             composer = new Sprite();
             TownwhisperTheme.panel(composer, WIDTH, panelHeight);
             panelBanner(PhoneIconAtlas.wallpaper(TownwhisperTheme.themeId), 100, .48);

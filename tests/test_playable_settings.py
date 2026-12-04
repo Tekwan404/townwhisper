@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import sys
 import tempfile
 import unittest
@@ -33,6 +34,35 @@ class PlayableSettingsTests(unittest.TestCase):
             self.assertFalse(settings.save_setting("actions", "1"))
             self.assertEqual(settings.load_settings(), dict(settings.DEFAULTS, bubbles=False, autonomy=True))
 
+
+    def test_in_person_speech_bubbles_are_a_public_preference(self):
+        source = Path(__file__).resolve().parents[1] / "mod" / "townwhisper_settings.py"
+        spec = importlib.util.spec_from_file_location("bubble_settings_fixture", source)
+        settings = importlib.util.module_from_spec(spec)
+        actor, zone = object(), object()
+        commands = SimpleNamespace(Command=lambda *args, **kwargs: lambda handler: handler,
+                                   CommandType=SimpleNamespace(Live=1))
+        show_options = Mock(return_value=True)
+        with tempfile.TemporaryDirectory() as temp:
+            modules = {
+                "services": SimpleNamespace(active_sim_info=lambda: actor, current_zone=lambda: zone),
+                "sims4": SimpleNamespace(commands=commands),
+                "sims4.commands": commands,
+                "townwhisper_branch": SimpleNamespace(local_data_path=lambda name: Path(temp) / name),
+                "townwhisper_native_speech": SimpleNamespace(show_game_options=show_options),
+                "phase0_dialogue": SimpleNamespace(show_native_notice=Mock()),
+                "townwhisper_diagnostics": SimpleNamespace(log=Mock()),
+            }
+            with patch.dict(sys.modules, modules), patch.dict(os.environ, {"TOWNWHISPER_DEV": "0"}):
+                spec.loader.exec_module(settings)
+                self.assertTrue(settings.get_setting("bubbles"))
+                self.assertTrue(settings.show_options(actor))
+                _, session, values, *_ = show_options.call_args.args
+                self.assertEqual(values, {"bubbles": True, "invitations": True, "reply_language": "auto"})
+                settings.set_game_option(session, "bubbles", "0")
+                self.assertFalse(settings.get_setting("bubbles"))
+                settings.set_game_option(session, "bubbles", "1")
+                self.assertTrue(settings.get_setting("bubbles"))
 
     def test_appearance_is_saved_atomically_and_bad_values_leave_it_intact(self):
         source = Path(__file__).resolve().parents[1] / "mod" / "townwhisper_settings.py"

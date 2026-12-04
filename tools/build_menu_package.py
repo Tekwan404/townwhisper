@@ -35,7 +35,7 @@ MENU_ITEMS = (
     (VISIT_INTERACTION_ID, "InviteSimOver", 0xD91F36B3, TOWNWHISPER_CATEGORY, "Invite over · Townwhisper", "Позвать в гости · Townwhisper"),
     (DATE_INTERACTION_ID, "InviteSimOnDate", 0xD91F36B4, TOWNWHISPER_CATEGORY, "Ask on a date · Townwhisper", "На свидание · Townwhisper"),
     (MEMORY_INTERACTION_ID, "ReadSimMemory", 0xD91F36B5, TOWNWHISPER_CATEGORY, "Memory · Townwhisper", "Память · Townwhisper"),
-    (GROUP_INTERACTION_ID, "TalkToGroup", 0xD91F36B7, TOWNWHISPER_CATEGORY, "Say to group · Townwhisper", "Сказать группе · Townwhisper"),
+    (GROUP_INTERACTION_ID, "TalkToGroup", 0xD91F36B7, None, "Say to group · Townwhisper", "Сказать группе · Townwhisper"),
     (WHISPER_INTERACTION_ID, "WhisperToSim", 0xD91F36B8, TOWNWHISPER_CATEGORY, "Whisper · Townwhisper", "Шепнуть · Townwhisper"),
     (CONTACT_MENU_INTERACTION_ID, "OpenContactMenu", 0xD91F36B9, None, "Townwhisper…", "Townwhisper…"),
 )
