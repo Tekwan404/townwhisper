@@ -10,7 +10,8 @@ _GREETING = re.compile(
 _ADDRESS = re.compile(r"^(?:[а-яa-z-]+(?: [а-яa-z-]+)?[,!] *)?")
 _COLLOQUIAL = {"тя": "тебя", "седня": "сегодня", "севодня": "сегодня", "завтро": "завтра"}
 _COLLOQUIAL_PATTERN = re.compile(r"\b(?:" + "|".join(_COLLOQUIAL) + r")\b")
-_HOME = r"(?:ко мне(?: домой)?(?: в гости)?|у (?:меня|себя)(?: (?:дома|в гостях))?|дома|домой)"
+_HOME = (r"(?:ко мне(?: домой)?(?: в гости)?|у (?:меня|себя)(?: (?:дома|в гостях|на участке))?"
+         r"|на (?:моем|своем) (?:домашнем )?участке|дома|домой)")
 _HOME_FIRST = re.compile(r"^" + _HOME + r"(?=$|[ ,!])")
 _HOME_LAST = re.compile(r"(?<!\S)" + _HOME + r"$")
 _DATE = re.compile(r"(?:(?:пойдем|сходим|давай сходим|давай пойдем) )?на свидание|let's go on a date")
@@ -40,11 +41,15 @@ _FIXED_DELAYS = {
 _WEEKDAYS = ("воскресенье", "понедельник", "вторник", "среду", "четверг", "пятницу", "субботу")
 _PARTS_OF_DAY = {"утром": 9 * 60, "днем": 14 * 60, "вечером": 18 * 60, "ночью": 22 * 60}
 _DAY_NAMES = "|".join(("сегодня", "завтра", *("в " + day for day in _WEEKDAYS)))
-_CLOCK_TIME = r"в ([0-9]{1,2})(?::([0-9]{2}))?"
+_CLOCK_TIME = r"в ([0-9]{1,2})(?::([0-9]{2})| час(?:а|ов)?)?"
 _CALENDAR_TIME = re.compile(r"(?:(%s) )?(?:(утром|днем|вечером|ночью)|%s)" % (_DAY_NAMES, _CLOCK_TIME))
 _RELATIVE_TIME = re.compile(r"через ([а-я]+|[0-9]{1,4})(?: (час|часа|часов|мин|минут[уы]?))?")
 _EXTRA_REQUEST = re.compile(r"[ ,]+(?:с|захвати|возьми|принеси)[ ,]+")
 _DAY_HINT = re.compile(r"\b(сегодня|завтра)\b")
+_ALTERNATE_DETAILS = re.compile(
+    r"^(?:нет|но|а|если|или|лучше|вместо|в|на|у|к|не)(?=$|\W)"
+    r"|\b(?:" + _DAY_NAMES + r"|в \d{1,2}|через|сейчас)\b"
+)
 
 
 def calendar_delay(text, game_minute):
@@ -117,6 +122,16 @@ def separately_requested_items(text):
     return text
 
 
+def visit_details(suffix):
+    suffix = separately_requested_items(suffix)
+    details, separator, comment = suffix.partition(",")
+    if separator and not _ALTERNATE_DETAILS.search(comment.lstrip()):
+        time, home = home_visit_time(details)
+        if home and time_request(time):
+            return time, home
+    return home_visit_time(suffix)
+
+
 def scheduled_delay(text, game_minute, default_day=None):
     clock = _CALENDAR_TIME.fullmatch(text)
     if default_day and clock and not clock[1]:
@@ -130,8 +145,7 @@ def parse_invitation(prompt, default_kind=None, game_minute=None, default_day=No
     waiting, home_meeting = _WAITING.match(text), _HOME_MEETING.match(text)
     candidate = waiting or home_meeting
     if candidate:
-        suffix = separately_requested_items(text[candidate.end():].strip(" ,!"))
-        suffix, home = home_visit_time(suffix)
+        suffix, home = visit_details(text[candidate.end():].strip(" ,!"))
         if home or (waiting and time_request(suffix)):
             delay = scheduled_delay(suffix, game_minute, "сегодня") if suffix else (None if waiting else 0)
             return "visit", delay
@@ -140,7 +154,7 @@ def parse_invitation(prompt, default_kind=None, game_minute=None, default_day=No
         if match and (match.end() == len(text) or text[match.end()] in " ,!"):
             suffix = text[match.end():].strip(" ,!")
             if kind == "visit":
-                suffix, _ = home_visit_time(separately_requested_items(suffix))
+                suffix, _ = visit_details(suffix)
             if not suffix and default_kind == kind:
                 return kind, None
             return kind, parse_delay(suffix, game_minute) if suffix else 0

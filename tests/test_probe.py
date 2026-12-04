@@ -620,22 +620,29 @@ class ProbeTests(unittest.TestCase):
         self.assertIn("Начало встречи пока не подтверждено", followup["reply"])
 
     def test_chat_style_visits_have_one_real_plan_at_the_requested_time(self):
-        messages = ("Здарова жду тебя в 16 с кофе и пирогом", "жду тя седня в 16")
-        for message in messages:
+        cases = (
+            ("Здарова жду тебя в 16 с кофе и пирогом", 906, 960),
+            ("жду тя седня в 16", 906, 960),
+            ("Здарова пес блохастый, жду тебя в 19 часов у себя на участке, биться будем", 1072, 1140),
+        )
+        for message, sent_at, due_minute in cases:
             with self.subTest(message=message):
                 scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "931", "sim_id": "932"}
                 request = dict(scope, operation_id=self.payload()["operation_id"], kind="visit",
-                               when="unspecified", place="home", game_minute=906, eligible=True,
+                               when="unspecified", place="home", game_minute=sent_at, eligible=True,
                                adults=True, busy=False, friendship=11.6, romance=0, mood="comfortable",
                                structured=True, channel="phone", message=message)
                 first = self.api("/v1/invitations", request)
-                self.assertEqual((first["decision"], first["due_minute"]), ("accepted", 960))
+                self.assertEqual((first["decision"], first["due_minute"]), ("accepted", due_minute))
                 self.assertEqual(self.api("/v1/invitations", request), first)
+                thread = self.api("/v1/phone/thread", dict(scope, messenger=True))
+                self.assertEqual(thread["meeting"]["due_minute"], due_minute)
+                self.assertEqual(thread["messages"][-2]["body"], message)
                 poll = {key: value for key, value in scope.items() if key != "sim_id"}
-                self.assertIsNone(self.api("/v1/promises/due", dict(poll, game_minute=959))["promise"])
-                due = self.api("/v1/promises/due", dict(poll, game_minute=960))["promise"]
+                self.assertIsNone(self.api("/v1/promises/due", dict(poll, game_minute=due_minute - 1))["promise"])
+                due = self.api("/v1/promises/due", dict(poll, game_minute=due_minute))["promise"]
                 self.assertEqual((due["operation_id"], due["kind"]), (request["operation_id"], "visit"))
-                self.assertIsNone(self.api("/v1/promises/due", dict(poll, game_minute=960))["promise"])
+                self.assertIsNone(self.api("/v1/promises/due", dict(poll, game_minute=due_minute))["promise"])
 
     def test_unspecified_time_leaves_an_open_question_and_no_visit(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "933", "sim_id": "934"}

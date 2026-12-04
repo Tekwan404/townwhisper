@@ -149,6 +149,24 @@ class PhoneDeliveryTests(unittest.TestCase):
                                           "branch")
             self.notice.assert_called_once_with(self.actor, self.recipient, "8", "Дружба +2")
 
+    def test_sms_with_a_home_lot_time_routes_to_the_invitation_flow(self):
+        from mod.townwhisper_invitation_text import parse_invitation
+
+        invitation = Mock(return_value=True)
+        dependencies = {
+            "townwhisper_invitation_ui": SimpleNamespace(open_invitation=invitation),
+            "townwhisper_invitation_text": SimpleNamespace(parse_invitation=parse_invitation),
+            "townwhisper_promise_ui": SimpleNamespace(game_minute=lambda: 17 * 60 + 52),
+        }
+        message = "Здарова пес блохастый, жду тебя в 19 часов у себя на участке, биться будем"
+        with patch.dict(sys.modules, dependencies):
+            phone = self.open_thread()
+            self.assertTrue(phone.send(message))
+        self.request.assert_not_called()
+        self.assertEqual(invitation.call_args.args, (self.actor, self.recipient, "visit", 68))
+        self.assertEqual(invitation.call_args.kwargs["selected_place"], "home")
+        self.assertEqual(invitation.call_args.kwargs["message"], message)
+
     def test_time_only_message_can_complete_the_requested_invitation_details(self):
         from mod.townwhisper_invitation_text import parse_invitation
 

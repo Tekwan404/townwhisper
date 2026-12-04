@@ -36,6 +36,21 @@ class InvitationTextTests(unittest.TestCase):
         self.assertEqual(parse_invitation("Не жду тебя у себя дома", game_minute=sunday_15_30),
                          (None, None))
 
+    def test_home_lot_time_can_be_followed_by_a_conversation_clause(self):
+        minute = 17 * 60 + 52
+        cases = (
+            ("Здарова пес блохастый, жду тебя в 19 часов у себя на участке, биться будем", ("visit", 68)),
+            ("Жду тебя на моём участке в 19 часов, есть разговор", ("visit", 68)),
+            ("Жду тебя в 19 часов", ("visit", 68)),
+            ("Жду тебя в 19 часов в кафе, есть разговор", (None, None)),
+            ("Жду тебя в 19 часов у себя на участке, лучше в 20", (None, None)),
+        )
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(parse_invitation(message, game_minute=minute), expected)
+        self.assertEqual(parse_invitation("Жду тебя в 19 часов у себя на участке, есть разговор",
+                                          game_minute=20 * 60), ("visit", None))
+
     def test_explicit_invitation_in_conversation(self):
         self.assertEqual(parse_invitation("Приходи в гости сейчас!"), ("visit", 0))
         self.assertEqual(parse_invitation("Заходи ко мне, через час"), ("visit", 60))
