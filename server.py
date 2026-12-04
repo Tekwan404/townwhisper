@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from townwhisper_invitations import InvitationRequest, store_invitation
+from townwhisper_invitations import InvitationRequest, MeetingCommand, change_meeting, latest_meeting, store_invitation
 from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_phone_thread, read_phone_inbox, mark_phone_thread_seen, read_profile, recall_events, store_action_receipt
 from townwhisper_memory import phone_activity_cursor
 from townwhisper_local_reply import local_reply
@@ -22,6 +22,7 @@ from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, Promi
 from townwhisper_provider import (
     InvalidProviderReply, ProviderBudgetExhausted, ProviderConfig, ProviderError, plan_invitation, request_reply, validate_plan,
 )
+from mod.townwhisper_slice import adult_pair, dev_enabled
 from townwhisper_story import StoryNotes, StoryUpdate, load_story, save_story
 
 
@@ -31,7 +32,7 @@ PROVIDER = ProviderConfig.from_environment(os.environ)
 if len(TOKEN) != 64 or any(ch not in "0123456789abcdef" for ch in TOKEN):
     raise RuntimeError("PHASE0_TOKEN must contain 64 lowercase hexadecimal characters")
 
-DEV = os.environ.get("TOWNWHISPER_DEV") == "1"
+DEV = dev_enabled()
 
 app = FastAPI(title="Townwhisper", docs_url=None, redoc_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -57,6 +58,7 @@ class CharacterContext(BaseModel):
     recipient_name: GameLabel
     actor_name: GameLabel | None = None
     age: GameLabel | None = None
+    actor_age: GameLabel | None = None
     mood: GameLabel | None = None
     personality_traits: list[GameLabel] | None = Field(default=None, max_length=32)
     equipped_traits: list[GameLabel] | None = Field(default=None, max_length=128)
@@ -104,7 +106,7 @@ class ModelReply(BaseModel):
 class TurnResponse(ModelReply):
     schema_version: Literal[1] = 1
     operation_id: UUID
-    source: Literal["fixture", "model"]
+    source: Literal["fixture", "model", "age_policy"]
     emotion: Literal["joy", "sadness", "anger", "flirt", "embarrassment", "fear", "boredom", "surprise", "neutral"] | None = None
     action: Literal["none", "hug", "high_five"] | None = None
     memory: str | None = Field(default=None, max_length=360)
@@ -177,6 +179,7 @@ class PhoneLine(BaseModel):
     body: str
     sent_at: str | None = None
     status: Literal["read", "delivered"] | None = None
+    operation_id: UUID | None = None
     card: str | None = None
 
 
@@ -188,6 +191,7 @@ class PhoneThreadRequest(MemoryRequest):
     messenger: bool = False
     mark_seen: bool = True
     display_receipt: bool = False
+    include_operations: bool = False
     game_minute: int | None = Field(default=None, strict=True, ge=0, le=1_000_000_000)
 
 
@@ -195,6 +199,7 @@ class PhoneThread(BaseModel):
     messages: list[PhoneLine]
     date_ready: bool | None = None
     seen_cursor: str | None = None
+    meeting: dict | None = None
 
 
 class PhoneSeen(MemoryRequest):
@@ -232,6 +237,17 @@ async def create_invitation(request: InvitationRequest, authorization: str = Hea
     except psycopg.Error as error:
         logger.warning("Invitation storage failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
         raise HTTPException(status_code=503, detail="Invitation storage unavailable") from None
+
+
+@app.post("/v1/invitations/transition")
+async def transition_meeting(request: MeetingCommand, authorization: str = Header(default="")):
+    require_local_token(authorization)
+    try:
+        async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
+            return await change_meeting(conn, request)
+    except psycopg.Error as error:
+        logger.warning("Meeting transition failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
+        raise HTTPException(503, "Meeting storage unavailable") from None
 
 
 @app.post("/v1/promises/due")
@@ -292,12 +308,14 @@ async def phone_thread(request: PhoneThreadRequest, authorization: str = Header(
         async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
             scope = (request.branch_id, request.actor_sim_id, request.sim_id)
             await conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            messages = await read_phone_thread(conn, *scope, details=request.messenger)
+            messages = await read_phone_thread(conn, *scope, details=request.messenger,
+                                               include_operations=request.include_operations)
             if request.mark_seen and not request.display_receipt:
                 await mark_phone_thread_seen(conn, *scope)
             seen_cursor = await phone_activity_cursor(conn, *scope) if request.display_receipt else None
             ready = await due_date(conn, *scope, request.game_minute) if request.game_minute is not None else None
-            return PhoneThread(messages=messages, date_ready=ready, seen_cursor=seen_cursor)
+            meeting = await latest_meeting(conn, *scope) if request.messenger else None
+            return PhoneThread(messages=messages, date_ready=ready, seen_cursor=seen_cursor, meeting=meeting)
     except psycopg.Error as error:
         logger.warning("Phone thread failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
         raise HTTPException(status_code=503, detail="Phone storage unavailable") from None
@@ -463,12 +481,17 @@ async def generate(
     request: TurnRequest, previous_turns: list[dict[str, str]], memories: list[dict[str, str]] | None = None,
     story: dict[str, str] | None = None,
 ) -> TurnResponse:
+    context = request.game_context
+    if not context or not adult_pair(context.actor_age, context.age):
+        reply = ("Let's keep it friendly." if request.reply_language == "en"
+                 else "Давай просто дружески поболтаем.")
+        return TurnResponse(operation_id=request.operation_id, source="age_policy",
+                            reply=reply, emotion="neutral", action="none")
     if not PROVIDER:
         if not DEV:
             raise HTTPException(status_code=424, detail="Model not configured")
         return fixture_reply(request, previous_turns, memories)
 
-    context = request.game_context
     model_input = {
         "player_message": request.prompt,
         "speech_style": request.speech_style or "normal",
@@ -614,7 +637,9 @@ async def prepare_turn(conn, request, payload):
 
 
 async def generate_pending(pending):
-    if not PROVIDER or len(pending) == 1:
+    if (not PROVIDER or len(pending) == 1
+            or any(not turn.game_context or not adult_pair(turn.game_context.actor_age, turn.game_context.age)
+                   for turn, *_ in pending)):
         return [await generate(turn, previous, memories, story) for turn, _, previous, memories, story in pending]
     first = pending[0][0]
     model_input = {

@@ -64,7 +64,7 @@ def validate_reply(data, payload):
         != {"schema_version", "operation_id", "source", "reply"}
         or data["operation_id"] != payload["operation_id"]
         or data["schema_version"] != 1
-        or data["source"] not in ("fixture", "model")
+        or data["source"] not in ("fixture", "model", "age_policy")
         or not isinstance(data["reply"], str)
         or not 1 <= len(data["reply"].strip()) <= 400
         or data.get("action", "none") not in ("none", "hug", "high_five")

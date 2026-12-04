@@ -6,6 +6,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ConfigDict, Field, model_validator
 
 from mod.townwhisper_invitation_text import parse_invitation
+from mod.townwhisper_slice import adult_pair
 from townwhisper_memory import lock_pair
 from townwhisper_promises import PromiseScope
 
@@ -23,6 +24,9 @@ class InvitationRequest(PromiseScope):
     place: Literal["home", "current_lot"]
     eligible: bool = Field(strict=True)
     adults: bool = Field(strict=True)
+    actor_age: str | None = Field(default=None, max_length=24)
+    recipient_age: str | None = Field(default=None, max_length=24)
+    structured: bool = Field(default=False, strict=True)
     busy: bool = Field(strict=True)
     friendship: float = Field(ge=-10000, le=10000, allow_inf_nan=False)
     romance: float = Field(ge=-10000, le=10000, allow_inf_nan=False)
@@ -37,6 +41,10 @@ class InvitationRequest(PromiseScope):
                                                 (self.delay_minutes > 0) != (self.when == "later")):
             raise ValueError("Invalid invitation delay")
         return self
+
+    @property
+    def age_eligible(self):
+        return self.adults and adult_pair(self.actor_age, self.recipient_age)
 
     @property
     def delay(self):
@@ -63,8 +71,10 @@ def format_delay(minutes):
 
 
 def decide(request, delay):
-    if not request.eligible or (request.kind == "date" and not request.adults):
-        return False, "Так не получится. Может, просто поговорим?", None
+    if request.kind == "date" and not request.age_eligible:
+        return False, "На свидание могут пойти только молодые взрослые и старше.", None
+    if not request.eligible:
+        return False, "Этот сим сейчас недоступен для встречи.", None
     if delay is None:
         return False, "Не понял, когда встречаемся. Напиши время, например «через час» или «в субботу вечером» [INV-03].", None
     if request.mood == "uncomfortable":
@@ -73,6 +83,9 @@ def decide(request, delay):
         return False, "Давай сначала познакомимся получше.", None
     if request.kind == "date" and request.romance < 15:
         return False, "Мне нравится с тобой общаться, но я пока не готов к свиданию.", None
+    if request.busy and delay == 0 and request.structured:
+        tomorrow = (request.game_minute // 1440 + 1) * 1440 + 18 * 60
+        return False, "Сегодня я занят. Как насчёт завтра в 18:00?", tomorrow
     if request.busy and delay == 0:
         return False, "Сейчас я на работе. Давай попробуем через два часа?", request.game_minute + 120
     if delay > 0:
@@ -93,7 +106,7 @@ async def store_invitation(conn, request, planner=None):
     prior = await cursor.fetchone()
     if prior:
         stored = prior[0]
-        if any(stored.get(key) != value for key, value in payload.items()):
+        if any(stored.get(key, False if key == "structured" else None) != value for key, value in payload.items()):
             raise HTTPException(status_code=409, detail="Operation ID already used")
         return prior[1]["invitation"]
     cursor = await conn.execute("SELECT 1 FROM townwhisper_forgotten_operation WHERE operation_id = %s",
@@ -108,17 +121,29 @@ async def store_invitation(conn, request, planner=None):
     delay = request.delay
     place_key = request.place
     source = "text"
-    if planner is not None and request.message and request.eligible and (request.kind != "date" or request.adults):
+    if (planner is not None and request.message and request.eligible and not request.structured
+            and adult_pair(request.actor_age, request.recipient_age)):
         plan = await planner(request)
         if plan is not None:
             delay, place_key = plan
             source = "model"
     async with conn.transaction():
         accepted, reply, offer = decide(request, delay)
+        if request.structured and (accepted or offer):
+            cursor = await conn.execute("""
+                SELECT 1 FROM townwhisper_promise
+                WHERE branch_id = %s AND actor_sim_id = %s AND sim_id = %s
+                  AND status IN ('pending', 'claimed') LIMIT 1
+                """, (request.branch_id, request.actor_sim_id, request.sim_id))
+            if await cursor.fetchone():
+                accepted, reply, offer = False, "У нас уже есть план. Давай сначала разберёмся с ним.", None
         due = request.game_minute + delay if accepted else None
         subject = "Свидание" if request.kind == "date" else "В гости"
-        place = "дома" if place_key == "home" else "на текущем участке"
+        place = ("дома" if place_key == "home" else "место выберем в игре" if request.structured
+                 else "на текущем участке")
         result = {"accepted": accepted, "reply": reply, "due_minute": due, "plan_source": source}
+        if request.structured:
+            result["decision"] = "accepted" if accepted else "countered" if offer else "declined"
         if due is not None or offer is not None:
             days = ("воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота")
             day, minutes = divmod(due if due is not None else offer, 1440)
@@ -151,3 +176,96 @@ async def store_invitation(conn, request, planner=None):
                  place_key),
             )
         return result
+
+
+class MeetingCommand(PromiseScope):
+    sim_id: str = Field(pattern=r"^[0-9]{1,20}$")
+    operation_id: UUID
+    action: Literal["accept", "cancel", "game_queued", "started"]
+    game_minute: int = Field(strict=True, ge=0, le=1_000_000_000)
+    actor_age: str | None = Field(default=None, max_length=24)
+    recipient_age: str | None = Field(default=None, max_length=24)
+
+
+async def latest_meeting(conn, branch, actor, recipient):
+    cursor = await conn.execute("""
+        SELECT t.operation_id, t.request, t.response->'invitation', t.response->'meeting_events',
+               p.status, p.message, p.due_minute, p.receipt_result
+        FROM phase0_turn t LEFT JOIN townwhisper_promise p USING (operation_id)
+        WHERE t.request->>'branch_id' = %s AND t.request->>'actor_sim_id' = %s AND t.request->>'sim_id' = %s
+          AND t.request->>'structured' = 'true'
+        ORDER BY (p.status IN ('pending', 'claimed') OR
+                  (p.status IS NULL AND t.response->'invitation'->>'decision' = 'countered'
+                   AND NOT (coalesce(t.response->'meeting_events', '{}'::jsonb) ? 'cancel'))) DESC NULLS LAST,
+                 t.created_at DESC, t.operation_id DESC LIMIT 1
+        """, (str(branch), actor, recipient))
+    row = await cursor.fetchone()
+    if row is None:
+        return None
+    operation, request, decision, events, status, message, due, receipt = row
+    events = events or {}
+    return {"id": operation.hex, "kind": request["kind"], "place": request["place"],
+            "decision": decision["decision"], "summary": decision.get("summary", ""),
+            "offered_minute": decision.get("offered_minute"), "due_minute": due,
+            "state": "cancelled" if "cancel" in events else status or decision["decision"],
+            "queued": "game_queued" in events or status == "handed_off",
+            "started": "started" in events or receipt == "arrived",
+            "result": message if status in ("fulfilled", "unfulfilled", "handed_off") else None}
+
+
+async def change_meeting(conn, command):
+    if command.action in ("accept", "cancel"):
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s), 31459)",
+                           (":".join((str(command.branch_id), *sorted((command.actor_sim_id, command.sim_id)))),))
+    cursor = await conn.execute("""
+        SELECT request, response FROM phase0_turn
+        WHERE operation_id = %s AND request->>'branch_id' = %s AND request->>'actor_sim_id' = %s
+          AND request->>'sim_id' = %s AND request->>'structured' = 'true' FOR UPDATE
+        """, (command.operation_id, str(command.branch_id), command.actor_sim_id, command.sim_id))
+    row = await cursor.fetchone()
+    if row is None:
+        raise HTTPException(404, "Meeting unavailable")
+    request, response = row
+    events = response.get("meeting_events", {})
+    action = command.action
+    if action in events:
+        return {"action": action}
+    cursor = await conn.execute(
+        "SELECT status FROM townwhisper_promise WHERE operation_id = %s FOR UPDATE",
+        (command.operation_id,),
+    )
+    plan = await cursor.fetchone()
+    status = plan[0] if plan else None
+    offer = response["invitation"].get("offered_minute")
+    if action == "accept":
+        if (status is not None or not offer or offer < command.game_minute or "cancel" in events
+                or (request["kind"] == "date" and not adult_pair(command.actor_age, command.recipient_age))):
+            raise HTTPException(409, "Proposal is no longer available")
+        cursor = await conn.execute("""
+            SELECT 1 FROM townwhisper_promise
+            WHERE branch_id = %s AND actor_sim_id = %s AND sim_id = %s AND status IN ('pending', 'claimed')
+            """, (command.branch_id, command.actor_sim_id, command.sim_id))
+        if await cursor.fetchone():
+            raise HTTPException(409, "Meeting already planned")
+        await conn.execute("""
+            INSERT INTO townwhisper_promise
+            (operation_id, branch_id, actor_sim_id, sim_id, kind, subject, due_minute, message, place)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (command.operation_id, command.branch_id, command.actor_sim_id, command.sim_id,
+                  request["kind"], "Встреча запланирована", offer,
+                  "Встречу придётся перенести.", request["place"]))
+    elif action == "cancel":
+        if status != "pending" and not (status is None and offer):
+            raise HTTPException(409, "Meeting is already in progress or over")
+        if status == "pending":
+            await conn.execute("""
+                UPDATE townwhisper_promise SET status = 'unfulfilled', message = 'План отменён.',
+                    delivered_at = clock_timestamp() WHERE operation_id = %s
+                """, (command.operation_id,))
+    elif status not in ("claimed", "fulfilled", "handed_off") or (action == "started" and "game_queued" not in events):
+        raise HTTPException(409, "Meeting transition is no longer available")
+    await conn.execute("""
+        UPDATE phase0_turn SET response = response || jsonb_build_object('meeting_events', %s::jsonb)
+        WHERE operation_id = %s
+        """, (Jsonb(dict(events, **{action: command.game_minute})), command.operation_id))
+    return {"action": action}

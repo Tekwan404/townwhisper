@@ -28,6 +28,7 @@ from server import DSN, TurnRequest, app, generate, run
 from townwhisper_local_reply import local_reply
 
 KEY = os.environ["PHASE0_TOKEN"]
+ADULT_CONTEXT = {"actor_age": "ADULT", "age": "YOUNGADULT"}
 
 
 class ProbeTests(unittest.TestCase):
@@ -59,6 +60,7 @@ class ProbeTests(unittest.TestCase):
             "operation_id": operation_id,
             "sim_id": "18446744073709551615",
             "prompt": "Привет!",
+            "game_context": {"recipient_name": "Мира", **ADULT_CONTEXT},
             "schema_version": 1,
         }
 
@@ -160,7 +162,7 @@ class ProbeTests(unittest.TestCase):
     def test_phone_invitation_retains_text_and_exact_two_hour_delay(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "91", "sim_id": "92"}
         visit = dict(scope, operation_id=self.payload()["operation_id"], game_minute=120,
-                     kind="visit", when="later", place="home", eligible=True, adults=True,
+                     kind="visit", when="later", place="home", eligible=True, adults=True, actor_age="ADULT", recipient_age="YOUNGADULT",
                      busy=False, friendship=40, romance=0, mood="comfortable",
                      delay_minutes=120, message="Приходи через два часа", channel="phone")
         accepted = self.api("/v1/invitations", visit)
@@ -192,7 +194,7 @@ class ProbeTests(unittest.TestCase):
     def test_busy_contact_suggests_another_time_without_scheduling(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "91", "sim_id": "92"}
         request = dict(scope, operation_id=self.payload()["operation_id"], game_minute=120,
-                       kind="date", when="now", place="current_lot", eligible=True, adults=True,
+                       kind="date", when="now", place="current_lot", eligible=True, adults=True, actor_age="ADULT", recipient_age="YOUNGADULT",
                        busy=True, friendship=40, romance=40, mood="comfortable",
                        message="Пойдём на свидание сейчас", channel="phone")
         result = self.api("/v1/invitations", request)
@@ -223,7 +225,7 @@ class ProbeTests(unittest.TestCase):
                 scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "91", "sim_id": "92"}
                 actor_scope = {key: value for key, value in scope.items() if key != "sim_id"}
                 visit = dict(scope, operation_id=self.payload()["operation_id"], game_minute=120,
-                             kind="visit", when="later", place="home", eligible=True, adults=True,
+                             kind="visit", when="later", place="home", eligible=True, adults=True, actor_age="ADULT", recipient_age="YOUNGADULT",
                              busy=False, friendship=40, romance=0, mood="comfortable",
                              delay_minutes=120, message="Приходи через два часа", channel="phone")
                 self.assertTrue(self.api("/v1/invitations", visit)["accepted"])
@@ -243,7 +245,7 @@ class ProbeTests(unittest.TestCase):
     def test_expired_home_visit_leaves_one_message_and_is_not_replayed(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "93", "sim_id": "94"}
         visit = dict(scope, operation_id=self.payload()["operation_id"], game_minute=120,
-                     kind="visit", when="now", place="home", eligible=True, adults=True,
+                     kind="visit", when="now", place="home", eligible=True, adults=True, actor_age="ADULT", recipient_age="YOUNGADULT",
                      busy=False, friendship=40, romance=0, mood="comfortable", channel="phone")
         self.assertTrue(self.api("/v1/invitations", visit)["accepted"])
         poll = {"branch_id": scope["branch_id"], "actor_sim_id": scope["actor_sim_id"], "game_minute": 301}
@@ -270,7 +272,7 @@ class ProbeTests(unittest.TestCase):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "51", "sim_id": "52"}
         request = dict(scope, operation_id=self.payload()["operation_id"], game_minute=1950,
                        kind="date", when="later", place="current_lot", delay_minutes=120,
-                       eligible=True, adults=True, busy=False, friendship=40, romance=40, mood="comfortable",
+                       eligible=True, adults=True, actor_age="ADULT", recipient_age="YOUNGADULT", busy=False, friendship=40, romance=40, mood="comfortable",
                        channel="phone", message="Пойдём на свидание через два часа")
         self.assertTrue(self.api("/v1/invitations", request)["accepted"])
         inbox = self.api("/v1/phone/inbox", {k: v for k, v in dict(scope, messenger=True).items() if k != "sim_id"})
@@ -287,7 +289,7 @@ class ProbeTests(unittest.TestCase):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "81", "sim_id": "82"}
         actor = {key: value for key, value in scope.items() if key != "sim_id"}
         date = dict(scope, operation_id=self.payload()["operation_id"], game_minute=100,
-                    kind="date", when="later", place="current_lot", eligible=True, adults=True,
+                    kind="date", when="later", place="current_lot", eligible=True, adults=True, actor_age="ADULT", recipient_age="YOUNGADULT",
                     busy=False, friendship=40, romance=40, mood="comfortable")
         self.assertTrue(self.api("/v1/invitations", date)["accepted"])
         self.assertFalse(self.api("/v1/phone/thread", dict(scope, game_minute=159))["date_ready"])
@@ -302,7 +304,7 @@ class ProbeTests(unittest.TestCase):
     def test_calendar_invitation_uses_fixture_fallback_without_losing_weekday(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "91", "sim_id": "92"}
         visit = dict(scope, operation_id=self.payload()["operation_id"], game_minute=1920,
-                     kind="date", when="unspecified", place="current_lot", eligible=True, adults=True,
+                     kind="date", when="unspecified", place="current_lot", eligible=True, adults=True, actor_age="ADULT", recipient_age="YOUNGADULT",
                      busy=False, friendship=40, romance=40, mood="comfortable",
                      message="В субботу вечером", channel="phone")
         accepted = self.api("/v1/invitations", visit)
@@ -318,7 +320,7 @@ class ProbeTests(unittest.TestCase):
         self.assertFalse(self.api("/v1/invitations", dict(base, operation_id=self.payload()["operation_id"]))["accepted"])
         self.assertIsNone(self.api("/v1/promises/due", dict(actor_scope, game_minute=120))["promise"])
         operation = self.payload()["operation_id"]
-        self.assertTrue(self.api("/v1/invitations", dict(base, operation_id=operation, adults=True))["accepted"])
+        self.assertTrue(self.api("/v1/invitations", dict(base, operation_id=operation, adults=True, actor_age="ADULT", recipient_age="YOUNGADULT"))["accepted"])
         self.api("/v1/promises/due", dict(actor_scope, game_minute=120))
         receipt = dict(actor_scope, operation_id=operation, result="date_unavailable")
         self.assertEqual(self.api("/v1/promises/receipt", receipt)["status"], "unfulfilled")
@@ -331,7 +333,7 @@ class ProbeTests(unittest.TestCase):
         actor_scope = {key: value for key, value in scope.items() if key != "sim_id"}
         operation = self.payload()["operation_id"]
         invitation = dict(scope, kind="date", when="now", place="current_lot", game_minute=120, eligible=True,
-                          adults=True, busy=False, friendship=40, romance=35, mood="comfortable", operation_id=operation)
+                          adults=True, actor_age="ADULT", recipient_age="YOUNGADULT", busy=False, friendship=40, romance=35, mood="comfortable", operation_id=operation)
         self.assertTrue(self.api("/v1/invitations", invitation)["accepted"])
         self.assertEqual(self.api("/v1/promises/date/claim", dict(scope, game_minute=120))["date"]["operation_id"],
                          operation)
@@ -377,7 +379,7 @@ class ProbeTests(unittest.TestCase):
         actor = {key: value for key, value in pair.items() if key != "sim_id"}
         for at, result in ((120, "arrived"), (125, "arrived"), (130, "arrived"), (135, "visit_unavailable")):
             visit = dict(pair, operation_id=self.payload()["operation_id"], game_minute=at,
-                         kind="visit", when="now", place="home", eligible=True, adults=True,
+                         kind="visit", when="now", place="home", eligible=True, adults=True, actor_age="ADULT", recipient_age="YOUNGADULT",
                          busy=False, friendship=40, romance=0, mood="comfortable", channel="phone")
             self.assertTrue(self.api("/v1/invitations", visit)["accepted"])
             self.api("/v1/promises/due", dict(actor, game_minute=at))
@@ -402,6 +404,98 @@ class ProbeTests(unittest.TestCase):
             ])
             self.send(dict(self.payload(), **dict(pair, branch_id=str(uuid.uuid4())), prompt="Помнишь наш визит?"))
             self.assertEqual(model.call_args.args[1]["remembered_dialogue"], [])
+
+    def test_structured_offer_can_be_accepted_once_and_cancelled_before_handoff(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "801", "sim_id": "802"}
+        operation = self.payload()["operation_id"]
+        invitation = dict(scope, operation_id=operation, kind="visit", when="now", place="home",
+                          game_minute=600, eligible=True, adults=True, busy=True,
+                          friendship=60, romance=0, mood="comfortable", structured=True, channel="phone")
+        first = self.api("/v1/invitations", invitation)
+        self.assertEqual(first["decision"], "countered")
+        self.assertEqual(first["offered_minute"], 2520)
+        self.assertEqual(self.api("/v1/invitations", invitation), first)
+        action = dict(scope, operation_id=operation, action="accept", game_minute=600)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(lambda _: self.api("/v1/invitations/transition", action), range(2)))
+        self.assertEqual(outcomes, [{"action": "accept"}] * 2)
+        thread = dict(scope, messenger=True, include_operations=True)
+        meeting = self.api("/v1/phone/thread", thread)["meeting"]
+        self.assertEqual((meeting["decision"], meeting["state"], meeting["due_minute"]),
+                         ("countered", "pending", 2520))
+        action.update(action="cancel")
+        self.assertEqual(self.api("/v1/invitations/transition", action), {"action": "cancel"})
+        self.assertEqual(self.api("/v1/invitations/transition", action), {"action": "cancel"})
+        self.assertEqual(self.api("/v1/phone/thread", thread)["meeting"]["state"], "cancelled")
+        poll = {key: value for key, value in scope.items() if key != "sim_id"}
+        self.assertIsNone(self.api("/v1/promises/due", dict(poll, game_minute=2520))["promise"])
+
+    def test_structured_visit_keeps_handoff_start_and_final_receipt_separate(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "803", "sim_id": "804"}
+        operation = self.payload()["operation_id"]
+        invitation = dict(scope, operation_id=operation, kind="visit", when="now", place="home",
+                          game_minute=600, eligible=True, adults=True, busy=False,
+                          friendship=60, romance=0, mood="comfortable", structured=True, channel="phone")
+        self.assertEqual(self.api("/v1/invitations", invitation)["decision"], "accepted")
+        thread = dict(scope, messenger=True, include_operations=True)
+
+        def state():
+            return self.api("/v1/phone/thread", thread)["meeting"]
+
+        self.assertEqual(state()["state"], "pending")
+        poll = {key: value for key, value in scope.items() if key != "sim_id"}
+        self.assertEqual(self.api("/v1/promises/due", dict(poll, game_minute=600))["promise"]["operation_id"], operation)
+        self.assertFalse(state()["queued"])
+        action = dict(scope, operation_id=operation, action="game_queued", game_minute=600)
+        self.api("/v1/invitations/transition", action)
+        self.assertTrue(state()["queued"])
+        self.assertFalse(state()["started"])
+        self.api("/v1/invitations/transition", dict(action, action="started"))
+        self.assertTrue(state()["started"])
+        self.assertIsNone(state()["result"])
+        receipt = dict(poll, operation_id=operation, result="arrived", confirm=True, game_queued=True, started=True)
+        self.assertEqual(self.api("/v1/promises/receipt", receipt)["status"], "fulfilled")
+        self.assertEqual(self.api("/v1/promises/receipt", receipt)["status"], "fulfilled")
+        self.assertIn("участке", state()["result"])
+
+    def test_structured_date_handoff_is_distinct_from_engine_end(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "805", "sim_id": "806"}
+        operation = self.payload()["operation_id"]
+        invitation = dict(scope, operation_id=operation, kind="date", when="now", place="current_lot",
+                          game_minute=600, eligible=True, adults=True, busy=False,
+                          actor_age="ADULT", recipient_age="YOUNGADULT", friendship=60, romance=50,
+                          mood="comfortable", structured=True, channel="phone")
+        self.assertEqual(self.api("/v1/invitations", invitation)["decision"], "accepted")
+        date = self.api("/v1/promises/date/claim", dict(scope, game_minute=600))["date"]
+        self.assertEqual((date["operation_id"], date["structured"]), (operation, True))
+        receipt = {"branch_id": scope["branch_id"], "actor_sim_id": scope["actor_sim_id"],
+                   "operation_id": operation, "confirm": True, "game_queued": True}
+        self.assertEqual(self.api("/v1/promises/receipt", dict(receipt, result="date_queued"))["status"], "handed_off")
+        thread = dict(scope, messenger=True)
+        self.assertFalse(self.api("/v1/phone/thread", thread)["meeting"]["started"])
+        self.assertIsNone(self.api("/v1/promises/receipt", dict(receipt, result="date_ended"))["status"])
+        self.api("/v1/invitations/transition", dict(scope, operation_id=operation, action="started", game_minute=605))
+        self.assertTrue(self.api("/v1/phone/thread", thread)["meeting"]["started"])
+        ended = dict(receipt, result="date_ended", started=True)
+        self.assertEqual(self.api("/v1/promises/receipt", ended)["status"], "fulfilled")
+        self.assertEqual(self.api("/v1/promises/receipt", ended)["status"], "fulfilled")
+
+    def test_age_policy_denies_provider_access_and_dates_for_underage_or_unknown_pair(self):
+        for age in ("TEEN", "CHILD", None):
+            request = self.payload()
+            request["game_context"] = {"recipient_name": "Мира", "actor_age": age, "age": "ADULT"}
+            request["prompt"] = "Напиши романтическую историю"
+            with patch("server.PROVIDER", Mock(timeout=3)), patch("server.request_reply", new_callable=AsyncMock) as model:
+                result = self.send(request)
+            model.assert_not_awaited()
+            self.assertEqual((result["source"], result["action"]), ("age_policy", "none"))
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "807", "sim_id": "808"}
+        request = dict(scope, operation_id=self.payload()["operation_id"], kind="date", when="now",
+                       place="current_lot", game_minute=600, eligible=True, adults=True, busy=False,
+                       actor_age="TEEN", recipient_age="ADULT", friendship=90, romance=90,
+                       mood="comfortable", structured=True, channel="phone")
+        self.assertEqual(self.api("/v1/invitations", request)["decision"], "declined")
+        self.assertEqual(self.api("/v1/phone/thread", dict(scope, messenger=True))["meeting"]["state"], "declined")
 
     def test_action_receipt_is_idempotent_scoped_and_recalled_as_queue_outcome(self):
         pair = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "51", "sim_id": "52"}
@@ -472,11 +566,12 @@ class ProbeTests(unittest.TestCase):
         scope = {"branch_id": branch, "actor_sim_id": "51", "sim_id": "52"}
         first = dict(self.payload(), **scope, scene_id=scene, speech_style="whisper",
                      prompt="Обещаю принести чай, обнимемся?", game_context={
+                         **ADULT_CONTEXT,
                          "recipient_name": "Мира", "mood": "Happy", "mood_reason": "GoodConversation",
                          "nearby": ["Олег"], "needs": {"hunger": -25}, "location": "Парк", "game_time": "12:05",
                      })
         other = dict(self.payload(), branch_id=branch, actor_sim_id="51", sim_id="53", scene_id=scene,
-                     game_context={"recipient_name": "Олег", "mood": "Angry"}, speech_style="shout")
+                     game_context={"recipient_name": "Олег", "mood": "Angry", **ADULT_CONTEXT}, speech_style="shout")
         a = self.send(first)
         b = self.send(other)
         self.assertEqual((a["emotion"], a["action"], a["importance"], b["emotion"]), ("joy", "hug", 2, "anger"))
@@ -502,7 +597,7 @@ class ProbeTests(unittest.TestCase):
     def test_group_scene_charges_one_provider_request_and_replays_atomically(self):
         branch, scene = str(uuid.uuid4()), str(uuid.uuid4())
         turns = [dict(self.payload(), actor_sim_id="11", sim_id=sim, branch_id=branch, scene_id=scene,
-                      game_context={"recipient_name": name})
+                      game_context={"recipient_name": name, **ADULT_CONTEXT})
                  for sim, name in (("19", "Мира"), ("18", "Даня"))]
         replies = [{"say": name, "emotion": "joy", "action": "none", "memory": None, "importance": 0}
                    for name in ("Первая.", "Второй.")]
@@ -604,7 +699,7 @@ class ProbeTests(unittest.TestCase):
         self.addCleanup(call, "/v1/phone/lease", {"session_id": sid, "active": False}, game_auth)
         operation = self.payload()["operation_id"]
         contact = {"sim_id": "20", "name": "Мира", "friendship": 68, "romance": 0,
-                   "game_context": {"recipient_name": "Мира", "relationship": {"friendship": 68}}}
+                   "game_context": {"recipient_name": "Мира", "relationship": {"friendship": 68}, **ADULT_CONTEXT}}
         call("/v1/phone/session", {"session_id": sid, "actor_sim_id": "10", "actor_name": "Алекс",
                                   "selected": "20", "contacts": [contact]}, game_auth)
         with self.assertRaises(HTTPError) as error:
@@ -679,6 +774,7 @@ class ProbeTests(unittest.TestCase):
 
     def test_persists_game_context_and_rejects_non_finite_scores(self):
         context = {
+            **ADULT_CONTEXT,
             "actor_name": "Алекс",
             "recipient_name": "Мира",
             "personality_traits": ["Creative", "HotHeaded"],
@@ -718,6 +814,7 @@ class ModelContextTests(unittest.TestCase):
             "actor_sim_id": "4001",
             "prompt": "Привет, Мира!",
             "game_context": {
+                **ADULT_CONTEXT,
                 "actor_name": "Алекс", "recipient_name": "Мира",
                 "personality_traits": ["Creative", "HotHeaded"],
                 "mood": "angry",

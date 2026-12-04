@@ -162,7 +162,7 @@ async def read_entries(conn, branch, actor, recipient, query, offset, moments=Fa
             action, action_outcome, happened in await cursor.fetchall()]
 
 
-async def read_phone_thread(conn, branch, actor, recipient, details=False):
+async def read_phone_thread(conn, branch, actor, recipient, details=False, include_operations=False):
     cursor = await conn.execute(
         f"""WITH conversation AS (
                 SELECT operation_id, created_at AS sent_at, request->>'actor_sim_id' AS actor,
@@ -183,15 +183,17 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False):
                            WHEN 'visit_unavailable' THEN 'Визит сорвался'
                            WHEN 'date_queued' THEN 'Игра приняла выбор места'
                            WHEN 'date_unavailable' THEN 'Игра не открыла выбор места'
+                           WHEN 'date_ended' THEN 'Свидание завершилось'
+                           WHEN 'date_unconfirmed' THEN 'Итог свидания не подтверждён'
                        END, kind
                 FROM townwhisper_promise WHERE branch_id = %s AND actor_sim_id = %s AND sim_id = %s
                     AND delivered_at IS NOT NULL AND message IS NOT NULL
             )
-            SELECT sender, body, sent_at, source, card, card_kind FROM messages ORDER BY sent_at DESC, operation_id DESC, position DESC LIMIT 12""",
+            SELECT sender, body, sent_at, source, card, card_kind, operation_id, position FROM messages ORDER BY sent_at DESC, operation_id DESC, position DESC LIMIT 12""",
         (str(branch), actor, recipient, str(branch), recipient, actor, branch, actor, recipient),
     )
     messages = []
-    for sender, body, sent_at, source, card, card_kind in reversed(await cursor.fetchall()):
+    for sender, body, sent_at, source, card, card_kind, operation, position in reversed(await cursor.fetchall()):
         outgoing = sender == actor
         if details and card and body and "\n" + card in body:
             body = body.split("\n" + card, 1)[0]
@@ -202,6 +204,10 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False):
                 card = title + " · " + card.removeprefix("Договорились: ")
             message.update(sent_at=sent_at.isoformat(), card=card,
                            status=("read" if source == "model" else "delivered") if outgoing else None)
+        if include_operations and position in (0, 1):
+            message["operation_id"] = operation
+            if outgoing:
+                message["status"] = "delivered"
         messages.append(message)
     return messages
 

@@ -30,6 +30,9 @@ def collect_context(actor, recipient, friendship_track, romance_track):
     actor_name = character_name(actor)
     if actor_name:
         profile["actor_name"] = actor_name
+    actor_age = getattr(getattr(actor, "age", None), "name", None)
+    if actor_age:
+        profile["actor_age"] = actor_age[:128]
     age = getattr(getattr(recipient, "age", None), "name", None)
     if age:
         profile["age"] = age[:128]
