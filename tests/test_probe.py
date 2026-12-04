@@ -545,6 +545,46 @@ class ProbeTests(unittest.TestCase):
         recalled = dict(self.payload(), **scope, prompt="Помнишь обещание?")
         self.assertIn("обнять", self.send(recalled)["reply"])
 
+    def test_phone_effect_stays_with_original_pair_and_model_cannot_promise_a_visit(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "921", "sim_id": "922"}
+        pending = dict(self.payload(), **scope, channel="phone", phone_relationships=True,
+                       prompt="Спасибо, что вчера помог.")
+        with patch("server.PROVIDER", Mock(timeout=3)), patch("server.request_reply", new_callable=AsyncMock) as model:
+            model.return_value = {"say": "Рада, что смогла помочь.", "emotion": "joy", "action": "hug",
+                                  "friendship_delta": 2, "romance_delta": 2, "memory": None, "importance": 0}
+            result = self.send(pending)
+            self.assertEqual((result["action"], result["friendship_delta"], result["romance_delta"]), ("none", 2, 0))
+            self.assertEqual(self.send(pending), result)
+            model.assert_awaited_once()
+            model.return_value = dict(model.return_value, say="Захвачу шампанское и приду к тебе в четыре.")
+            lie = self.send(dict(pending, operation_id=self.payload()["operation_id"]))
+            self.assertNotIn("шампанское", lie["reply"])
+            self.assertFalse(lie.get("friendship_delta"))
+        path = "/v1/phone/thread"
+        thread = self.api(path, dict(scope, messenger=True, include_operations=True))["messages"]
+        effects = [row["relationship_effect"] for row in thread if "relationship_effect" in row]
+        self.assertEqual(effects, [{"friendship_delta": 2, "romance_delta": 0}])
+        reverse = dict(scope, actor_sim_id=scope["sim_id"], sim_id=scope["actor_sim_id"],
+                       messenger=True, include_operations=True)
+        self.assertFalse(any("relationship_effect" in row for row in self.api(path, reverse)["messages"]))
+
+    def test_typed_home_visit_is_claimable_at_the_agreed_hour(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "923", "sim_id": "924"}
+        invitation = dict(scope, operation_id=self.payload()["operation_id"], kind="visit",
+                          when="unspecified", place="home", game_minute=930, eligible=True,
+                          adults=True, busy=False, friendship=60, romance=0, mood="comfortable",
+                          structured=True, channel="phone", message="Привет, жду тебя в 16 у меня дома")
+        first = self.api("/v1/invitations", invitation)
+        self.assertEqual((first["decision"], first["due_minute"]), ("accepted", 960))
+        self.assertEqual(self.api("/v1/invitations", invitation), first)
+        plan = self.api("/v1/phone/thread", dict(scope, messenger=True))["meeting"]
+        self.assertEqual((plan["state"], plan["due_minute"]), ("pending", 960))
+        poll = dict(branch_id=scope["branch_id"], actor_sim_id=scope["actor_sim_id"])
+        self.assertIsNone(self.api("/v1/promises/due", dict(poll, game_minute=959))["promise"])
+        claimed = self.api("/v1/promises/due", dict(poll, game_minute=960))["promise"]
+        self.assertEqual((claimed["operation_id"], claimed["kind"]), (invitation["operation_id"], "visit"))
+        self.assertIsNone(self.api("/v1/promises/due", dict(poll, game_minute=960))["promise"])
+
     def test_fixture_keeps_conversation_available_after_invalid_output_or_budget_exhaustion(self):
         from townwhisper_provider import InvalidProviderReply, ProviderBudgetExhausted
 

@@ -169,13 +169,20 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False, inclu
                        request->>'sim_id' AS recipient, request->>'prompt' AS prompt,
                        response->>'reply' AS reply, request->>'autonomous' = 'true' AS autonomous,
                        response->>'source' AS source, response->'invitation'->>'summary' AS card,
-                       request->>'kind' AS card_kind
+                       request->>'kind' AS card_kind,
+                       CASE WHEN request->>'phone_relationships' = 'true' AND request->>'autonomous' IS NULL
+                           AND response->>'source' = 'model'
+                       THEN jsonb_build_object(
+                           'friendship_delta', coalesce(response->'friendship_delta', '0'::jsonb),
+                           'romance_delta', coalesce(response->'romance_delta', '0'::jsonb))
+                       END AS effect
                 FROM phase0_turn WHERE request->>'channel' = 'phone' AND (({PAIR_SCOPE}) OR ({PAIR_SCOPE}))
             ), messages AS (
-                SELECT operation_id, sent_at, actor AS sender, prompt AS body, 0 AS position, source, NULL::text AS card, NULL::text AS card_kind
+                SELECT operation_id, sent_at, actor AS sender, prompt AS body, 0 AS position, source,
+                       NULL::text AS card, NULL::text AS card_kind, actor AS original_actor, NULL::jsonb AS effect
                 FROM conversation WHERE autonomous IS DISTINCT FROM true
                 UNION ALL
-                SELECT operation_id, sent_at, recipient, reply, 1, source, card, card_kind FROM conversation
+                SELECT operation_id, sent_at, recipient, reply, 1, source, card, card_kind, actor, effect FROM conversation
                 UNION ALL
                 SELECT operation_id, delivered_at, sim_id, message, 2, NULL::text,
                        CASE receipt_result
@@ -185,15 +192,16 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False, inclu
                            WHEN 'date_unavailable' THEN 'Игра не открыла выбор места'
                            WHEN 'date_ended' THEN 'Свидание завершилось'
                            WHEN 'date_unconfirmed' THEN 'Итог свидания не подтверждён'
-                       END, kind
+                       END, kind, actor_sim_id, NULL::jsonb
                 FROM townwhisper_promise WHERE branch_id = %s AND actor_sim_id = %s AND sim_id = %s
                     AND delivered_at IS NOT NULL AND message IS NOT NULL
             )
-            SELECT sender, body, sent_at, source, card, card_kind, operation_id, position FROM messages ORDER BY sent_at DESC, operation_id DESC, position DESC LIMIT 12""",
+            SELECT sender, body, sent_at, source, card, card_kind, operation_id, position, original_actor, effect
+            FROM messages ORDER BY sent_at DESC, operation_id DESC, position DESC LIMIT 12""",
         (str(branch), actor, recipient, str(branch), recipient, actor, branch, actor, recipient),
     )
     messages = []
-    for sender, body, sent_at, source, card, card_kind, operation, position in reversed(await cursor.fetchall()):
+    for sender, body, sent_at, source, card, card_kind, operation, position, original_actor, effect in reversed(await cursor.fetchall()):
         outgoing = sender == actor
         if details and card and body and "\n" + card in body:
             body = body.split("\n" + card, 1)[0]
@@ -206,6 +214,8 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False, inclu
                            status=("read" if source == "model" else "delivered") if outgoing else None)
         if include_operations and position in (0, 1):
             message["operation_id"] = operation
+            if effect and original_actor == actor and any(effect.values()):
+                message["relationship_effect"] = effect
             if outgoing:
                 message["status"] = "delivered"
         messages.append(message)

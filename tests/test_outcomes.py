@@ -62,6 +62,37 @@ class OutcomeTests(unittest.TestCase):
         track.add_relationship_score.assert_called_once_with(12, 2, track="friendship")
         recipient.Buffs.add_buff_from_op.assert_called_once_with(moodlet, buff_reason=None, buff_source=None)
 
+    def test_phone_relationship_changes_the_game_track_once_without_mood_or_new_romance(self):
+        from mod import townwhisper_outcome as outcome
+
+        scores = {"friendship": 27, "romance": 0}
+        tracker = Mock()
+        tracker.get_relationship_score.side_effect = lambda _, track: scores[track]
+
+        def add_score(_, delta, track):
+            scores[track] += delta
+
+        tracker.add_relationship_score.side_effect = add_score
+        adult = SimpleNamespace(name="ADULT")
+        actor = SimpleNamespace(sim_id=12, age=adult)
+        recipient = SimpleNamespace(sim_id=17, age=adult, relationship_tracker=tracker)
+        modules = {
+            "services": SimpleNamespace(game_clock_service=lambda: SimpleNamespace(
+                now=lambda: SimpleNamespace(absolute_days=lambda: 4))),
+            "relationships.relationship_track": SimpleNamespace(RelationshipTrack=SimpleNamespace(
+                FRIENDSHIP_TRACK="friendship", ROMANCE_TRACK="romance")),
+            "sims4.resources": SimpleNamespace(Types=SimpleNamespace(BUFF="buff")),
+            "townwhisper_weight": __import__("mod.townwhisper_weight", fromlist=["reserve_effect"]),
+        }
+        turn = {"operation_id": str(uuid4()), "friendship_delta": 2, "romance_delta": 2,
+                "emotion": "flirt", "importance": 3}
+        with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules, modules):
+            with patch.object(outcome, "local_data_path", side_effect=lambda name: Path(temp) / name):
+                self.assertEqual(outcome.apply_phone_relationship(actor, recipient, turn, "branch"), (2, 0))
+                self.assertIsNone(outcome.apply_phone_relationship(actor, recipient, turn, "branch"))
+                self.assertEqual(scores, {"friendship": 29, "romance": 0})
+                tracker.add_relationship_score.assert_called_once_with(12, 2, track="friendship")
+
     def test_weight_decreases_and_shares_absolute_budget_across_pair_directions(self):
         from mod.townwhisper_weight import reserve_effect
 

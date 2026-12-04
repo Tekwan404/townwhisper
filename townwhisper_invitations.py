@@ -76,7 +76,7 @@ def decide(request, delay):
     if not request.eligible:
         return False, "Этот сим сейчас недоступен для встречи.", None
     if delay is None:
-        return False, "Не понял, когда встречаемся. Напиши время, например «через час» или «в субботу вечером» [INV-03].", None
+        return False, "Не понял, когда встречаемся. Напиши время, например «через час» или «в субботу вечером».", None
     if request.mood == "uncomfortable":
         return False, "Спасибо, что позвали. Мне сейчас хочется немного побыть в одиночестве.", None
     if request.friendship < (10 if request.mood == "comfortable" else 20):

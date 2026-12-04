@@ -111,6 +111,7 @@ class PhoneDeliveryTests(unittest.TestCase):
             reopened = self.open_thread()
             self.assertFalse(reopened.send("Пойдём на свидание вечером"))
             invitation.assert_called_once()
+            self.assertEqual(invitation.call_args.kwargs["selected_place"], "current_lot")
             retry = Mock()
             invitation.call_args.kwargs["on_error"]("Приглашение не подтверждено [NET-02]", retry)
             reopened.close()
@@ -118,6 +119,19 @@ class PhoneDeliveryTests(unittest.TestCase):
             resumed.retry()
             self.assertIs(retry.call_args.args[2], resumed)
             invitation.assert_called_once()
+
+    def test_reload_retries_a_scoped_relationship_effect_from_committed_history(self):
+        phone = self.open_thread()
+        self.module.services.sim_info_manager = lambda: {7: self.actor, 8: self.recipient}
+        apply = Mock(return_value=(2, 0))
+        response = {"messages": [{"operation_id": "operation-a", "outgoing": False, "body": "Спасибо.",
+                                  "relationship_effect": {"friendship_delta": 2, "romance_delta": 0}}]}
+        with patch.dict(sys.modules, {"townwhisper_outcome": SimpleNamespace(apply_phone_relationship=apply)}):
+            phone.render(response)
+            apply.assert_called_once_with(self.actor, self.recipient,
+                                          {"operation_id": "operation-a", "friendship_delta": 2, "romance_delta": 0},
+                                          "branch")
+            self.notice.assert_called_once_with(self.actor, self.recipient, "8", "Дружба +2")
 
     def test_unsynced_first_message_stays_reachable_from_the_inbox(self):
         phone = self.open_thread()

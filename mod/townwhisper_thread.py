@@ -74,6 +74,10 @@ class PhoneSession:
             return
         self.history_error = ""
         self.messages = result["messages"]
+        for message in self.messages:
+            effect = message.get("relationship_effect")
+            if effect:
+                self.apply_reply_relationship(dict(effect, operation_id=message["operation_id"]))
         if self.retry_turn and any(row.get("operation_id") == self.retry_turn["operation_id"] for row in self.messages):
             _failed_outgoing.pop(self.request_key, None)
             self.retry_turn = None
@@ -88,6 +92,29 @@ class PhoneSession:
         self.show_page(end)
         if self.from_hub and self.date_ready and not self.adults():
             self.choose_date_place()
+
+    def apply_reply_relationship(self, result):
+        if not (result.get("friendship_delta") or result.get("romance_delta")) or current_branch(services) != self.branch:
+            return
+        manager = services.sim_info_manager()
+        actor, recipient = manager.get(self.actor.sim_id), manager.get(self.recipient.sim_id)
+        if actor is None or recipient is None:
+            return
+        from phase0_dialogue import show_native_notice, sim_name
+        from townwhisper_outcome import apply_phone_relationship
+
+        try:
+            changes = apply_phone_relationship(actor, recipient, result, self.branch)
+            if not changes or not any(changes):
+                return
+            labels = ("Дружба", "Романтика")
+            detail = ", ".join("{} {:+.2g}".format(label, change)
+                               for label, change in zip(labels, changes) if change)
+            log("SMS_RELATIONSHIP_APPLIED", "Изменились отношения после переписки", detail)
+            if self.current():
+                show_native_notice(actor, recipient, sim_name(recipient), detail)
+        except (AttributeError, KeyError, TypeError, ValueError, RuntimeError) as error:
+            log("SMS_RELATIONSHIP_ERROR", "Не удалось изменить отношения после переписки", type(error).__name__)
 
     def show_page(self, end):
         from phase0_dialogue import sim_name
@@ -472,10 +499,13 @@ class PhoneSession:
                     log("SMS_ACCEPT", "Принято приглашение из переписки", "sim_id=" + self.scope["sim_id"])
                     return self.submit_invitation(lambda accepted, rejected: open_invitation(
                         self.actor, self.recipient, kind, when, message=prompt, channel="phone",
+                        selected_place="home" if kind == "visit" else "current_lot",
                         on_result=accepted, on_error=rejected), preview=prompt)
             turn = turn_payload(self.scope["sim_id"], prompt, actor_sim_id=self.scope["actor_sim_id"],
                             game_context=profile, branch_id=self.branch, scene_id=str(uuid4()), autonomous=incoming)
             turn["channel"] = "phone"
+            if not incoming:
+                turn["phone_relationships"] = True
             language = get_setting("reply_language")
             if language in ("ru", "en"):
                 turn["reply_language"] = language
@@ -517,6 +547,7 @@ class PhoneSession:
             else:
                 detail = "sim_id={} operation={}".format(self.scope["sim_id"], turn["operation_id"])
                 if result:
+                    self.apply_reply_relationship(result)
                     log("SMS_REPLY", "Ответ сохранён в переписке", detail)
                     if not self.reply_saved() and self.current():
                         log("SMS_REPLY_BACKGROUND", "Ответ сохранён при закрытом диалоге", detail)

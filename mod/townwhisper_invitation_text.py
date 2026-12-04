@@ -1,7 +1,13 @@
 """Recognize explicit invitations and bounded delays in player input."""
 import re
 
-_VISIT = re.compile(r"(?:приходи|заходи|зайди|загляни)(?: ко мне)?(?: в гости)?|come over")
+_VISIT = re.compile(r"(?:приходи|заходи|зайди|загляни|приезжай|заезжай)(?: в гости)?|come over")
+_WAITING = re.compile(r"жду тебя(?=$|[ ,!])")
+_ADDRESS = re.compile(r"^(?:(?:привет|здравствуй|здравствуйте|слушай|hey|hi)[,!] *)?"
+                      r"(?:[а-яa-z-]+(?: [а-яa-z-]+)?[,!] *)?")
+_HOME = r"(?:ко мне(?: домой)?(?: в гости)?|у (?:меня|себя)(?: дома)?|дома|домой)"
+_HOME_FIRST = re.compile(r"^" + _HOME + r"(?=$|[ ,!])")
+_HOME_LAST = re.compile(r"(?<!\S)" + _HOME + r"$")
 _DATE = re.compile(r"(?:(?:пойдем|сходим|давай сходим|давай пойдем) )?на свидание|let's go on a date")
 _NUMBERS = {
     "один": 1, "одну": 1, "два": 2, "две": 2, "три": 3, "четыре": 4,
@@ -53,12 +59,32 @@ def parse_delay(text, game_minute=None):
     return minutes if 0 <= minutes <= 1440 else None
 
 
+
+def home_visit_time(text):
+    first = _HOME_FIRST.match(text)
+    if first:
+        return text[first.end():].strip(" ,!"), True
+    last = _HOME_LAST.search(text)
+    if last:
+        return text[:last.start()].strip(" ,!"), True
+    return text, False
+
+
 def parse_invitation(prompt, default_kind=None, game_minute=None):
     text = " ".join(prompt.casefold().replace("ё", "е").split()).strip(" .!?")
+    if not (_VISIT.match(text) or _DATE.match(text) or _WAITING.match(text)):
+        text = text[_ADDRESS.match(text).end():]
+    waiting = _WAITING.match(text)
+    if waiting:
+        suffix, home = home_visit_time(text[waiting.end():].strip(" ,!"))
+        if home:
+            return "visit", parse_delay(suffix, game_minute) if suffix else None
     for kind, prefix in (("visit", _VISIT), ("date", _DATE)):
         match = prefix.match(text)
         if match and (match.end() == len(text) or text[match.end()] in " ,!"):
             suffix = text[match.end():].strip(" ,!")
+            if kind == "visit":
+                suffix, _ = home_visit_time(suffix)
             if not suffix and default_kind == kind:
                 return kind, None
             return kind, parse_delay(suffix, game_minute) if suffix else 0

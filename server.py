@@ -20,7 +20,8 @@ from townwhisper_local_reply import local_reply
 from townwhisper_phone_api import install_phone
 from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, PromiseScope, DateClaim, claim_due, due_date, record_receipt, store_promise
 from townwhisper_provider import (
-    InvalidProviderReply, ProviderBudgetExhausted, ProviderConfig, ProviderError, plan_invitation, request_reply, validate_plan,
+    InvalidProviderReply, ProviderBudgetExhausted, ProviderConfig, ProviderError, UNCONFIRMED_PHONE_ACTION,
+    plan_invitation, request_reply, validate_plan,
 )
 from mod.townwhisper_slice import adult_pair, dev_enabled
 from townwhisper_story import StoryNotes, StoryUpdate, load_story, save_story
@@ -88,6 +89,7 @@ class TurnRequest(BaseModel):
     use_story: Literal[True] | None = None
     reply_language: Literal["ru", "en"] | None = None
     channel: Literal["phone"] | None = None
+    phone_relationships: Literal[True] | None = None
     allow_plans: Literal[True] | None = None
     game_minute: int | None = Field(default=None, strict=True, ge=0, le=1_000_000_000)
 
@@ -95,7 +97,8 @@ class TurnRequest(BaseModel):
     def plans_allowed(self):
         return bool(self.allow_plans and self.branch_id and self.actor_sim_id
                     and self.actor_sim_id != self.sim_id and self.game_minute is not None
-                    and not self.autonomous and self.speech_style not in ("thought", "whisper"))
+                    and not self.autonomous and not self.phone_relationships
+                    and self.speech_style not in ("thought", "whisper"))
 
 
 class ModelReply(BaseModel):
@@ -174,12 +177,18 @@ class ActionReceipt(PromiseScope):
     outcome: Literal["queued", "rejected"]
 
 
+class PhoneRelationshipEffect(BaseModel):
+    friendship_delta: int = Field(strict=True, ge=-2, le=2)
+    romance_delta: int = Field(strict=True, ge=-2, le=2)
+
+
 class PhoneLine(BaseModel):
     outgoing: bool
     body: str
     sent_at: str | None = None
     status: Literal["read", "delivered"] | None = None
     operation_id: UUID | None = None
+    relationship_effect: PhoneRelationshipEffect | None = None
     card: str | None = None
 
 
@@ -520,10 +529,21 @@ async def generate(
 def model_turn(request, turn):
     plan = validate_plan(turn.get("plan")) if request.plans_allowed else None
     phone = request.channel == "phone"
+    scoped_phone = (phone and request.phone_relationships and not request.autonomous
+                    and request.branch_id and request.actor_sim_id and request.actor_sim_id != request.sim_id)
+    if phone and not request.plans_allowed and (turn.get("plan") or UNCONFIRMED_PHONE_ACTION.search(turn["say"])):
+        reply = ("Let's confirm the invitation in the phone first." if request.reply_language == "en"
+                 else "Давай сначала договоримся о встрече через приглашение.")
+        return TurnResponse(operation_id=request.operation_id, source="model", reply=reply,
+                            emotion="neutral", action="none", friendship_delta=0, romance_delta=0)
+    friendship, romance = turn.get("friendship_delta"), turn.get("romance_delta")
+    if phone:
+        relationship = request.game_context.relationship if request.game_context else None
+        friendship = friendship if scoped_phone else 0
+        romance = romance if scoped_phone and relationship and (relationship.romance or 0) > 0 else 0
     return TurnResponse(operation_id=request.operation_id, source="model", reply=turn["say"],
                         emotion=turn["emotion"], action="none" if phone else turn["action"], memory=turn["memory"],
-                        importance=turn["importance"], friendship_delta=0 if phone else turn.get("friendship_delta"),
-                        romance_delta=0 if phone else turn.get("romance_delta"), plan=plan)
+                        importance=turn["importance"], friendship_delta=friendship, romance_delta=romance, plan=plan)
 
 
 async def claim_autonomous_call(conn, operation_id, limit):

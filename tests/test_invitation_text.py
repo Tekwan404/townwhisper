@@ -4,6 +4,17 @@ from mod.townwhisper_invitation_text import parse_invitation
 
 
 class InvitationTextTests(unittest.TestCase):
+    def test_home_visit_includes_a_greeting_and_a_time_before_the_place(self):
+        sunday_15_30 = 15 * 60 + 30
+        self.assertEqual(parse_invitation("Привет, жду тебя в 16 у меня дома", game_minute=sunday_15_30),
+                         ("visit", 30))
+        self.assertEqual(parse_invitation("Герберт, приходи ко мне домой завтра в 16:15", game_minute=sunday_15_30),
+                         ("visit", 1485))
+        self.assertEqual(parse_invitation("Жду тебя в кафе в 16", game_minute=sunday_15_30),
+                         (None, None))
+        self.assertEqual(parse_invitation("Не жду тебя у себя дома", game_minute=sunday_15_30),
+                         (None, None))
+
     def test_explicit_invitation_in_conversation(self):
         self.assertEqual(parse_invitation("Приходи в гости сейчас!"), ("visit", 0))
         self.assertEqual(parse_invitation("Заходи ко мне, через час"), ("visit", 60))

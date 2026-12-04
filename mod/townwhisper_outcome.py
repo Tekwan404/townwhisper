@@ -65,6 +65,24 @@ def apply_outcome(actor, recipient, turn, weighted=False, branch=None, actions=F
     return "queued" if action else None
 
 
+
+def apply_phone_relationship(actor, recipient, turn, branch):
+    from relationships.relationship_track import RelationshipTrack
+
+    friendship, romance = (small_delta(turn, field) for field in ("friendship_delta", "romance_delta"))
+    if actor is recipient or branch is None or not (friendship or romance) or not claim_outcome(turn["operation_id"]):
+        return None
+
+    # SMS may affect relationship tracks. It never queues a gesture or adds a moodlet.
+    tracker = recipient.relationship_tracker
+    tracks = RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK
+    before = tuple(tracker.get_relationship_score(actor.sim_id, track=track) for track in tracks)
+    apply_relationship_effects(actor, recipient, {"operation_id": turn["operation_id"]},
+                               friendship, romance, None, True, branch)
+    return tuple(tracker.get_relationship_score(actor.sim_id, track=track) - score
+                 for track, score in zip(tracks, before))
+
+
 def apply_relationship_effects(actor, recipient, turn, friendship, romance, emotion, weighted, branch):
     import services
     from relationships.relationship_track import RelationshipTrack

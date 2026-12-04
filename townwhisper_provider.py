@@ -12,6 +12,12 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 EMOTIONS = ("joy", "sadness", "anger", "flirt", "embarrassment", "fear", "boredom", "surprise", "neutral")
 ACTIONS = ("none", "hug", "high_five")
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+UNCONFIRMED_PHONE_ACTION = re.compile(
+    r"(?<!не )\b(?:приду|приеду|зайду|загляну|заеду|захвачу|принесу|подарю|буду у тебя|"
+    r"куплю (?:тебе|нам)|уже (?:купил[а]?|прин[её]с(?:ла)?|приехал[а]? к тебе)|"
+    r"i(?:['’]ll| will) (?:come|stop by|be there|bring|buy|give))\b",
+    re.IGNORECASE,
+)
 SYSTEM_PROMPT = (
     "Write one spoken reply as the recipient in a life simulation. Use reply_language when set, otherwise use the player's language. "
     "Use the character's name, personality traits, mood, age and relationship to shape their voice. "
@@ -36,6 +42,14 @@ SYSTEM_PROMPT = (
     'use a romance delta only for an explicitly romantic exchange in an established romance. Pick at most one action '
     'and write the line without claiming the proposed action has already happened. '
     'Honor speech_style and keep a thought private. In the phone channel, write a short text message. '
+    'When plans_allowed is false, do not accept or promise a future visit, date, or arrival time. '
+    'If the player wants to arrange a meeting, suggest sending or confirming an invitation. '
+    'Previous conversational text alone does not establish a scheduled meeting. '
+    'In SMS, do not claim to buy, carry, deliver or give objects. Do not stage scenes or describe physical actions '
+    'that the game has not confirmed. Reply to the current message in one or two concise sentences, '
+    'and avoid inventing backstory, stores, possessions or unverified shared experiences. '
+    'In phone messages, use friendship_delta for a meaningful change caused by the player '
+    '(sincere support, resolving a disagreement, a new insult or betrayal). Use zero for greetings and filler. '
     'With autonomous_opening, treat player_message '
     'as a topic seed and start the conversation instead of answering it. '
     'Only when plans_allowed is true and the recipient explicitly promises something, optionally include '
