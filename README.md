@@ -1,6 +1,6 @@
 # Townwhisper · играбельный прототип
 
-Townwhisper добавляет в The Sims 4 переписку и планы встреч через собственный телефон. Открыть меню можно кнопкой **Townwhisper** на HUD или **Ctrl+Shift+T**. [Игровая приёмка](docs/acceptance.md) · [Решения](docs/decisions.md) · [Сборка интерфейса](docs/scaleform-workshop.md).
+Townwhisper добавляет в The Sims 4 очные беседы, переписку, планы встреч, память и профили симов. Пять вкладок открываются кнопкой **Townwhisper** на HUD или **Ctrl+Shift+T**. В круговом меню **Townwhisper…** доступны разговоры и действия выбранной пары. [Игровая приёмка](docs/acceptance.md) · [Решения](docs/decisions.md) · [Сборка интерфейса](docs/scaleform-workshop.md).
 
 ## Запуск
 

@@ -658,6 +658,14 @@ def phone_compose(command: str = "", _connection=None):
     if action == "dateplace":
         thread.choose_date_place()
         return
+    if action in ("profile", "memory"):
+        from townwhisper_profile import open_profile
+        from townwhisper_memory_ui import open_memory_panel
+        if action == "profile":
+            open_profile(thread.actor, thread.recipient)
+        else:
+            open_memory_panel(thread.actor, thread.recipient, from_hub=True)
+        return
     if action == "cancel":
         thread.close()
         return

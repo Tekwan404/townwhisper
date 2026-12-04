@@ -98,7 +98,7 @@ class TurnRequest(BaseModel):
     def plans_allowed(self):
         return bool(self.allow_plans and self.branch_id and self.actor_sim_id
                     and self.actor_sim_id != self.sim_id and self.game_minute is not None
-                    and not self.autonomous and not self.phone_relationships
+                    and not self.autonomous
                     and self.speech_style not in ("thought", "whisper"))
 
 

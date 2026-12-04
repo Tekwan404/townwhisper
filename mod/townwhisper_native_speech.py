@@ -11,6 +11,7 @@ from zone import Zone
 
 from townwhisper_branch import local_data_path
 from townwhisper_diagnostics import log
+from townwhisper_slice import dev_enabled
 from townwhisper_speech_wire import EMOTIONS, HUD_DIALOGUE_PREFIX, HUD_PHONE_PREFIX, PREFIX, encode_frame, encode_hud
 
 
@@ -23,6 +24,8 @@ BATCH_SIZE = 96
 
 
 def _trace(state):
+    if not dev_enabled():
+        return
     path = local_data_path("native-speech.trace")
     if path is not None:
         try:

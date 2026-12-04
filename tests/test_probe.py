@@ -545,6 +545,16 @@ class ProbeTests(unittest.TestCase):
         recalled = dict(self.payload(), **scope, prompt="Помнишь обещание?")
         self.assertIn("обнять", self.send(recalled)["reply"])
 
+    def test_phone_relationships_do_not_disable_opted_in_legacy_promises(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "935", "sim_id": "936"}
+        payload = dict(self.payload(), **scope, channel="phone", phone_relationships=True,
+                       game_minute=900, allow_plans=True, prompt="Обещаю, что напишу тебе.")
+        self.assertEqual(self.send(payload)["plan"]["kind"], "phone_message")
+        poll = dict(branch_id=scope["branch_id"], actor_sim_id=scope["actor_sim_id"], game_minute=910)
+        scheduled = self.api("/v1/promises/due", poll)["promise"]
+        self.assertEqual(scheduled["operation_id"], payload["operation_id"])
+        self.assertEqual(scheduled["kind"], "phone_message")
+
     def test_phone_effect_stays_with_original_pair_and_model_cannot_promise_a_visit(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "921", "sim_id": "922"}
         pending = dict(self.payload(), **scope, channel="phone", phone_relationships=True,

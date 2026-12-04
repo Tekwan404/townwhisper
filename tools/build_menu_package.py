@@ -19,7 +19,7 @@ PHONE_SOCIAL_CATEGORY = 105919
 TOWNWHISPER_CATEGORY = 15504  # Stock sim_BeFriendly, present in the client's interaction category registry.
 RUSSIAN = 0x12
 MENU_ITEMS = (
-    (INTERACTION_ID, "TalkToSim", 0xAC9160B2, None, "Say · Townwhisper", "Сказать · Townwhisper"),
+    (INTERACTION_ID, "TalkToSim", 0xAC9160B2, TOWNWHISPER_CATEGORY, "Say · Townwhisper", "Сказать · Townwhisper"),
     (PHONE_INTERACTION_ID, "OpenPhoneContacts", 0xD11ACF3E, PHONE_SOCIAL_CATEGORY,
      "Contacts · Townwhisper", "Контакты · Townwhisper"),
     (PROFILE_INTERACTION_ID, "OpenSimProfile", 0x9BD25D8C, TOWNWHISPER_CATEGORY,
@@ -35,7 +35,7 @@ MENU_ITEMS = (
     (VISIT_INTERACTION_ID, "InviteSimOver", 0xD91F36B3, TOWNWHISPER_CATEGORY, "Invite over · Townwhisper", "Позвать в гости · Townwhisper"),
     (DATE_INTERACTION_ID, "InviteSimOnDate", 0xD91F36B4, TOWNWHISPER_CATEGORY, "Ask on a date · Townwhisper", "На свидание · Townwhisper"),
     (MEMORY_INTERACTION_ID, "ReadSimMemory", 0xD91F36B5, TOWNWHISPER_CATEGORY, "Memory · Townwhisper", "Память · Townwhisper"),
-    (GROUP_INTERACTION_ID, "TalkToGroup", 0xD91F36B7, None, "Say to group · Townwhisper", "Сказать группе · Townwhisper"),
+    (GROUP_INTERACTION_ID, "TalkToGroup", 0xD91F36B7, TOWNWHISPER_CATEGORY, "Say to group · Townwhisper", "Сказать группе · Townwhisper"),
     (WHISPER_INTERACTION_ID, "WhisperToSim", 0xD91F36B8, TOWNWHISPER_CATEGORY, "Whisper · Townwhisper", "Шепнуть · Townwhisper"),
     (CONTACT_MENU_INTERACTION_ID, "OpenContactMenu", 0xD91F36B9, None, "Townwhisper…", "Townwhisper…"),
 )

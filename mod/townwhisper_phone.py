@@ -154,9 +154,6 @@ def phone_home(page: str = "", _connection=None):
     from townwhisper_settings import close_appearance, show_options
 
     if page.startswith("erase-"):
-        from townwhisper_slice import dev_enabled
-        if not dev_enabled():
-            return
         from townwhisper_profile import confirm_erase
         confirm_erase(page[6:])
         return

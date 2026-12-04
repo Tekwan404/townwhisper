@@ -85,6 +85,7 @@ package
             }
             viewport = stage;
             HudPhoneContacts.enable(stage);
+            HudTownwhisper.enable(stage);
             TownwhisperPhoneScreen.bindHotkey(stage);
             announce();
             if (!readyTimer)
@@ -137,6 +138,7 @@ package
             if (fields[0] == "hub_state" && fields.length == 3 &&
                 (fields[1] == "memory" || fields[1] == "messages"))
             {
+                HudTownwhisper.status(fields[1], fields[2]);
                 return;
             }
             if (fields[0] == "compose" && (fields.length == 3 || fields.length == 5) && /^[0-9a-f]{32}$/.test(fields[1]))
@@ -170,7 +172,8 @@ package
                 profile(fields[1], fields[2], "hud-memory-received", fields[3] || "");
                 return;
             }
-            if (fields[0] == "status" && fields.length == 3)
+            if (fields[0] == "status" && fields.length == 3 ||
+                fields[0] == "status_debug" && fields.length >= 5 && fields.length <= 25)
             {
                 status(fields);
                 return;
@@ -281,11 +284,26 @@ package
             MessengerVisuals.divider(composer, 450);
             MessengerVisuals.chip(composer, 14, 17, 35, "<", function():void { sendThreadCommand("back"); closeComposer(); });
             MessengerVisuals.portrait(composer, fields[2], 58, 9, 48);
-            MessengerVisuals.fit(MessengerVisuals.label(composer, "", 111, 12, 190, 18), fields[3]);
+            MessengerVisuals.fit(MessengerVisuals.label(composer, "", 111, 12, 108, 17), fields[3]);
             MessengerVisuals.label(composer, phonePending ?
-                (pendingStatus == "Доставлено" ? "Загружаем ответ…" : "Ждём ответ…") : "Переписка",
-                111, 36, 190, 13, MessengerVisuals.MUTED);
-            var refresh:Sprite = MessengerVisuals.chip(composer, 306, 17, 39, "",
+                (pendingStatus == "Доставлено" ? "Загружаем ответ…" : "Ждём ответ…") : "Профиль",
+                111, 36, 108, 12, MessengerVisuals.MUTED);
+            var profileTarget:Sprite = new Sprite();
+            profileTarget.buttonMode = true;
+            profileTarget.graphics.beginFill(0xFFFFFF, 0);
+            profileTarget.graphics.drawRect(57, 8, 162, 48);
+            profileTarget.graphics.endFill();
+            profileTarget.addEventListener(MouseEvent.CLICK, function(event:MouseEvent):void {
+                sendThreadCommand("profile");
+            });
+            composer.addChild(profileTarget);
+            var menu:Sprite = new Sprite();
+            menu.visible = false;
+            MessengerVisuals.chip(composer, 306, 17, 39, "···", function():void {
+                menu.visible = !menu.visible;
+            });
+
+            var refresh:Sprite = MessengerVisuals.chip(composer, 220, 17, 81, "",
                 function():void { sendThreadCommand("refresh"); });
             var refreshMark:Shape = new Shape();
             refreshMark.graphics.lineStyle(1.6, MessengerVisuals.INK);
@@ -297,6 +315,8 @@ package
             refreshMark.graphics.lineTo(26, 15);
             refreshMark.graphics.lineTo(27, 9);
             refresh.addChild(refreshMark);
+            refreshMark.x = -4;
+            MessengerVisuals.label(refresh, "Обновить", 23, 7, 57, 12);
             var scroller:Sprite = new Sprite();
             scroller.x = 13; scroller.y = 67;
             composer.addChild(scroller);
@@ -391,6 +411,10 @@ package
             arrow.graphics.moveTo(12, 21); arrow.graphics.lineTo(20, 13); arrow.graphics.lineTo(28, 21);
             sendButton.addChild(arrow);
 
+            MessengerVisuals.box(menu.graphics, 183, 56, 158, 86, 20, MessengerVisuals.PANEL);
+            MessengerVisuals.chip(menu, 192, 65, 138, "Профиль", function():void { sendThreadCommand("profile"); });
+            MessengerVisuals.chip(menu, 192, 103, 138, "Память", function():void { sendThreadCommand("memory"); });
+            composer.addChild(menu);
             TownwhisperPhoneScreen.present(composer, function():void {
                 if (keepFocus)
                 {
@@ -599,7 +623,7 @@ package
             [
                 ["autonomy", "Свободные разговоры", "Симы могут заговорить первыми"],
                 ["contextual_autonomy", "Поводы для разговора", "Учитывать происходящее в игре"],
-                ["autonomy_limit", "Запросов за час", "Нажмите, чтобы изменить лимит"],
+                ["autonomy_limit", "Инициатив в час", "Частота входящих реплик"],
                 ["memory_panel", "Память пары", "Дневник у собеседника"],
                 ["promises", "Договорённости", "Исполнение игровых обещаний"],
                 ["story_notes", "Заметки о мире", "Личные заметки и события мира"]
@@ -625,14 +649,22 @@ package
         private static function status(fields:Array):void
         {
             closeComposer();
-            panelHeight = 240;
+            var diagnostics:Boolean = fields[0] == "status_debug";
+            panelHeight = diagnostics ? 460 : 240;
             composer = new Sprite();
             TownwhisperTheme.panel(composer, WIDTH, panelHeight);
             panelText("Связь с сервером", 20, 20, 332, 36, 24);
             button(composer, 364, 13, 32, "×", closeComposer);
             panelText(fields[1], 20, 81, 376, 28, 19);
             panelText(fields[2], 20, 117, 376, 27, 16);
-            button(composer, 20, 174, 178, "Проверить снова", function():void {
+            if (diagnostics)
+            {
+                panelText("Сборка " + fields[3] + " · Игра " + fields[4], 20, 151, 376, 25, 14);
+                var events:TextField = panelText(fields.slice(5).join("\n"), 20, 184, 376, 214, 13);
+                events.mouseWheelEnabled = true;
+                events.selectable = true;
+            }
+            button(composer, 20, diagnostics ? 406 : 174, 178, "Проверить снова", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.status");
             });
             presentPage("hud-status-received");
@@ -748,7 +780,7 @@ package
         private static function options(fields:Array, tab:int = 0, acknowledge:Boolean = true):void
         {
             closeComposer(!acknowledge);
-            panelHeight = 152 + Math.min(6, (fields.length - 2) / 2) * 60;
+            panelHeight = 560;
             composer = new Sprite();
             TownwhisperTheme.panel(composer, WIDTH, panelHeight);
             panelBanner(PhoneIconAtlas.wallpaper(TownwhisperTheme.themeId), 100, .48);
@@ -756,20 +788,23 @@ package
             MessengerVisuals.label(composer, "Townwhisper", 29, 66, 144, 15, GOLD);
             button(composer, 356, 22, 38, "×", closeComposer);
             MessengerVisuals.chip(composer, 244, 68, 150, "Оформление", function():void {
+                if (HudTownwhisper.owns(composer)) HudTownwhisper.close();
                 CommunicationManager.PostServerCommand("townwhisper.appearance", "open");
             });
-            var row:int = 0;
-            for each (var group:Array in OPTION_GROUPS)
+            panelTab(20, 128, 120, "Телефон", tab == 0, function():void { options(fields, 0, false); });
+            panelTab(148, 128, 120, "Разговор", tab == 1, function():void { options(fields, 1, false); });
+            panelTab(276, 128, 120, "Мир", tab == 2, function():void { options(fields, 2, false); });
+            var group:Array = OPTION_GROUPS[tab];
+            for (var row:int = 0; row < group.length; row++)
             {
-                for each (var copy:Array in group)
-                {
-                    var index:int = fields.indexOf(copy[0], 2);
-                    if (index >= 2) option(fields, index, copy, 134 + row++ * 60, tab);
-                    if (row >= 6) break;
-                }
-                if (row >= 6) break;
+                var index:int = fields.indexOf(group[row][0], 2);
+                if (index >= 2) option(fields, index, group[row], 175 + row * 60, tab);
             }
-            presentPage(acknowledge ? "hud-options-received" : "", null, true, acknowledge);
+            if (HudTownwhisper.attach(composer, WIDTH, panelHeight, 4))
+            {
+                if (acknowledge) CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-options-received");
+            }
+            else presentPage(acknowledge ? "hud-options-received" : "", null, true, acknowledge);
         }
 
         private static function option(fields:Array, index:int, copy:Array, y:Number, tab:int):void
@@ -1198,6 +1233,7 @@ package
                 input.removeEventListener(KeyboardEvent.KEY_UP, consumeKey);
             }
             viewport.removeEventListener(Event.RESIZE, positionComposer);
+            HudTownwhisper.release(composer);
             if (!replacing) TownwhisperPhoneScreen.discard(composer);
             if (composer.parent) composer.parent.removeChild(composer);
             composer = null;
@@ -1454,7 +1490,13 @@ package
             emotionIcon = typing = null;
         }
 
-        private static function clear(ignored:Object = null):void { pending.length = 0; closeComposer(); dismissSpeech(); }
+        private static function clear(ignored:Object = null):void
+        {
+            pending.length = 0;
+            HudTownwhisper.close();
+            closeComposer();
+            dismissSpeech();
+        }
 
         private static function button(owner:Sprite, x:Number, y:Number, width:Number, title:String, click:Function):Sprite
         {

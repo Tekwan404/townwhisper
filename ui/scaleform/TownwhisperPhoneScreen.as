@@ -449,9 +449,29 @@ package
         {
             var slot:int = index % 6;
             var title:String = category ? String(category.displayText) : "Действия";
+            var isMessenger:Boolean = category != null && (/^(общение|социальное|social|communication|chat)$/i.test(title) ||
+                String(Object(category).CategoryInfo.key) == "105919");
+            var messageLabel:TextField;
             var tile:Sprite = widget(20 + (slot % 3) * 98, 175 + int(slot / 3) * 110, 91, 98,
                                      TILE_COLORS[index % TILE_COLORS.length],
-                                     function():void { openSection(category); });
+                                     function():void {
+                                         if (isMessenger)
+                                         {
+                                             messageLabel.text = "Открываем…";
+                                             CommunicationManager.PostServerCommand("townwhisper.phone_home", "inbox");
+                                         }
+                                         else openSection(category);
+                                     });
+            if (isMessenger)
+            {
+                var art:Shape = PhoneBody.glyph("inbox");
+                art.scaleX = art.scaleY = 1.5;
+                art.x = 21; art.y = 13;
+                tile.addChild(art);
+                messageLabel = centeredText(tile, "Сообщения", 5, 67, 81, 13);
+                if (unreadCount) unreadBadge(tile, 61, 4);
+                return;
+            }
             var icon:Bitmap = PhoneIconAtlas.forCategory(title, category == null);
             icon.width = icon.height = 52;
             icon.x = 19.5;

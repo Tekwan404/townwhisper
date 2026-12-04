@@ -22,6 +22,7 @@ class HudFallbackTests(unittest.TestCase):
 
         commands = SimpleNamespace(Command=lambda *args, **kwargs: lambda handler: handler,
                                    CommandType=SimpleNamespace(Live=1))
+        trace_path = Mock(return_value=None)
         mocks = {
             "alarms": SimpleNamespace(add_alarm_real_time=schedule, cancel_alarm=Mock()),
             "clock": SimpleNamespace(interval_in_real_seconds=lambda seconds: seconds),
@@ -32,13 +33,15 @@ class HudFallbackTests(unittest.TestCase):
                 add_op_with_no_owner=events.append,
             ))),
             "zone": SimpleNamespace(Zone=type("Zone", (), {"on_teardown": Mock()})),
-            "townwhisper_branch": SimpleNamespace(local_data_path=lambda name: None),
+            "townwhisper_branch": SimpleNamespace(local_data_path=trace_path),
             "townwhisper_diagnostics": SimpleNamespace(log=Mock()),
+            "townwhisper_slice": SimpleNamespace(dev_enabled=lambda: False),
             "townwhisper_speech_wire": townwhisper_speech_wire,
         }
         with patch.dict(sys.modules, mocks):
             spec.loader.exec_module(hud)
         hud.widget_status("hud-dialogue-ready")
+        trace_path.assert_not_called()
         first, second = Mock(), Mock()
         self.assertTrue(hud.show_game_composer("actor", "first", "Мира", lambda: True, first))
         self.assertTrue(hud.show_game_options("actor", "second", {

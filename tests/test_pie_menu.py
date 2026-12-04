@@ -43,10 +43,10 @@ class PieMenuTests(unittest.TestCase):
         self.assertEqual(int(tuning.attrib["s"]), INTERACTION_ID)
         self.assertEqual(tuning.findtext("./T[@n='allow_autonomous']"), "False")
         self.assertEqual(tuning.findtext(".//T[@n='subjects_match']"), "False")
-        self.assertIsNone(tuning.find("./T[@n='category']"))
+        self.assertEqual(tuning.findtext("./T[@n='category']"), str(TOWNWHISPER_CATEGORY))
         group = ElementTree.fromstring(resources[group_key])
         self.assertEqual(group.attrib["c"], "TalkToGroup")
-        self.assertIsNone(group.find("./T[@n='category']"))
+        self.assertEqual(group.findtext("./T[@n='category']"), str(TOWNWHISPER_CATEGORY))
         self.assertEqual(ElementTree.fromstring(resources[profile_key]).findtext("./T[@n='category']"),
                          str(TOWNWHISPER_CATEGORY))
         self.assertEqual(TOWNWHISPER_CATEGORY, 15504)
@@ -119,7 +119,7 @@ class PieMenuTests(unittest.TestCase):
                 live.on_add()
                 live.on_add()
                 self.assertEqual(live._super_affordances, ("vanilla", "menu", "group"))
-                self.assertEqual(live._phone_affordances, FakeSim._phone_affordances)
+                self.assertEqual(live._phone_affordances, (*FakeSim._phone_affordances, "phone"))
             self.assertEqual(clicked.on_add(), "original result")
             clicked.on_add()
             self.assertEqual(clicked._super_affordances, ("vanilla", "menu", "group"))
@@ -160,7 +160,7 @@ class PieMenuTests(unittest.TestCase):
                 "ui.ui_dialog_picker": SimpleNamespace(BasePickerRow=Mock(), UiItemPicker=SimpleNamespace(
                     TunableFactory=lambda **_: SimpleNamespace(default=Mock(return_value=picker)))),
             }
-            with patch.dict(sys.modules, game_modules):
+            with patch.dict(sys.modules, game_modules), patch.dict(os.environ, {"TOWNWHISPER_DEV": "0"}):
                 fresh = FakeSim()
                 fresh.on_add()
                 self.assertEqual(fresh._super_affordances, ("vanilla", root))

@@ -7,9 +7,10 @@ import re
 from threading import RLock
 
 from townwhisper_branch import local_data_path
+from townwhisper_slice import dev_enabled
 
 
-BUILD = "0.4.5-live-bubbles"
+BUILD = "0.4.6-restored-gameplay"
 _LIMIT = 128 * 1024
 _events = deque(maxlen=20)
 _lock = RLock()
@@ -36,6 +37,8 @@ def game_version():
 
 def log(code, message, detail=""):
     global _started
+    if not dev_enabled():
+        return
     with _lock:
         event = "{} {} · {}".format(datetime.now().strftime("%H:%M:%S"), code, message)
         _events.appendleft(event)

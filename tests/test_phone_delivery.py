@@ -47,6 +47,22 @@ class PhoneDeliveryTests(unittest.TestCase):
         self.module._thread = phone
         return phone
 
+    def test_thread_menu_opens_profile_and_memory_for_the_visible_pair(self):
+        phone = self.open_thread()
+        profile, memory = Mock(), Mock()
+        dependencies = {
+            "townwhisper_profile": SimpleNamespace(open_profile=profile),
+            "townwhisper_memory_ui": SimpleNamespace(open_memory_panel=memory),
+        }
+        with patch.dict(sys.modules, dependencies):
+            for route in ("profile", "memory"):
+                self.module.decode_compose_command.return_value = (phone.key, route, "", "")
+                self.module.phone_compose("menu")
+            self.module.decode_compose_command.return_value = ("stale-key", "profile", "", "")
+            self.module.phone_compose("menu")
+        profile.assert_called_once_with(self.actor, self.recipient)
+        memory.assert_called_once_with(self.actor, self.recipient, from_hub=True)
+
     def test_closed_thread_reports_saved_reply_once(self):
         phone = self.open_thread()
         self.assertTrue(phone.send("Как дела?"))
