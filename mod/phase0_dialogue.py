@@ -210,7 +210,7 @@ def dialogue_error(reason):
     if reason == "model_unavailable":
         return "Модель не подключена [LLM-01]."
     if reason == "model_error":
-        return "Провайдер не вернул ответ или исчерпал лимит [LLM-02]."
+        return "Собеседник не смог ответить. Попробуйте ещё раз [LLM-02]."
     return "Нет связи с сервисом Townwhisper [NET-01]."
 
 
@@ -548,6 +548,8 @@ def show_turn(sim_info, context, turn, style="normal", continuation="", token=No
 
 
 def show_native_notice(actor, recipient, title, text):
+    from townwhisper_slice import player_text
+    text = player_text(text)
     from ui.ui_dialog_notification import UiDialogNotification
 
     notification = UiDialogNotification.TunableFactory().default(

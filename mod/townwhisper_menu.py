@@ -190,7 +190,8 @@ def filter_stock_menu(original):
         from townwhisper_settings import get_setting
         from townwhisper_native_speech import phone_ready
         active = services.active_sim_info()
-        replace = (active is not None and active.household is sim.sim_info.household
+        from townwhisper_slice import dev_enabled
+        replace = (dev_enabled() and active is not None and active.household is sim.sim_info.household
                    and phone_ready() and get_setting("messenger_replaces_stock"))
         for aop in original(sim, *args, **kwargs):
             if not replace or aop.affordance.guid64 not in _STOCK_PHONE:
@@ -207,6 +208,9 @@ def register_sim_affordance(original):
         result = original(sim, *args, **kwargs)
         manager = services.get_instance_manager(Types.INTERACTION)
         contact_menu = manager.get(CONTACT_MENU_INTERACTION_ID)
+        from townwhisper_slice import dev_enabled
+        if not dev_enabled():
+            return result
         for field, tuning_ids in (
             ("_super_affordances", (CONTACT_MENU_INTERACTION_ID,) if contact_menu is not None else _CONTACT_ACTIONS),
             ("_phone_affordances", (PHONE_INTERACTION_ID, INITIATIVES_INTERACTION_ID)),

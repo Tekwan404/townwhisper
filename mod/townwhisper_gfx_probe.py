@@ -3,11 +3,12 @@ from distributor.ops import SendUIMessage
 from distributor.system import Distributor
 
 from townwhisper_branch import local_data_path
+from townwhisper_slice import dev_enabled
 
 
 @sims4.commands.Command("townwhisper.gfx_probe", command_type=sims4.commands.CommandType.Live)
 def record_gfx_probe(state: str = "", _connection=None):
-    if state not in ("initialized", "roundtrip"):
+    if not dev_enabled() or state not in ("initialized", "roundtrip"):
         return
     path = local_data_path("gfx-probe.trace")
     if path is not None:

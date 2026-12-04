@@ -119,6 +119,16 @@ class PhoneDeliveryTests(unittest.TestCase):
             self.assertIs(retry.call_args.args[2], resumed)
             invitation.assert_called_once()
 
+    def test_unsynced_first_message_stays_reachable_from_the_inbox(self):
+        phone = self.open_thread()
+        phone.send("Первое сообщение")
+        request = self.request.call_args
+        phone.close()
+        self.assertEqual(self.module.unsynced_threads("branch", 7), {8: ("Первое сообщение", "Ждём ответ")})
+        self.assertEqual(self.module.unsynced_threads("branch", 99), {})
+        request.kwargs["on_error"]("request_timeout")
+        self.assertEqual(self.module.unsynced_threads("branch", 7), {8: ("Первое сообщение", "Повторить")})
+
     def test_expired_request_cannot_replace_the_new_retry(self):
         phone = self.open_thread()
         with patch.object(self.module, "monotonic", side_effect=[100, 146]):

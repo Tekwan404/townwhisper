@@ -138,6 +138,9 @@ def poll_due(alarm):
             payload = dict(scope, operation_id=operation, result=outcome)
             if reason:
                 payload["reason"] = reason
+            if promise.get("structured"):
+                payload["game_queued"] = queued
+                payload["started"] = started
             if (home_visit and outcome == "arrived" and get_setting("autonomy")
                     and get_setting("phone_messages") and get_setting("phone_initiative")):
                 payload["visit_sms_limit"] = get_setting("autonomy_limit")
@@ -159,6 +162,25 @@ def poll_due(alarm):
 
             request_promise_receipt(actor, payload, token, valid, stored)
 
+        queued = False
+        started = False
+
+        def record_stage(stage):
+            nonlocal queued, started
+            if stage == "game_queued":
+                queued = True
+            else:
+                started = True
+            payload = dict(scope, sim_id=str(recipient_id), operation_id=operation,
+                           action=stage, game_minute=game_minute() or minute)
+
+            def saved(result):
+                if result and services.active_sim_info() is actor and valid():
+                    from townwhisper_thread import refresh_delivery
+                    refresh_delivery(actor, branch, recipient_id)
+
+            service_request(actor, "/v1/invitations/transition", payload, token, valid, saved)
+
         if recipient is None:
             complete("sim_unavailable")
         elif kind == "phone_message":
@@ -170,7 +192,10 @@ def poll_due(alarm):
             if home_visit and get_setting("invitations"):
                 try:
                     from townwhisper_invitation_ui import observe_home_visit
-                    observe_home_visit(actor, recipient, valid, complete)
+                    if promise.get("structured"):
+                        observe_home_visit(actor, recipient, valid, complete, on_stage=record_stage)
+                    else:
+                        observe_home_visit(actor, recipient, valid, complete)
                     return
                 except (ImportError, AttributeError, TypeError, ValueError, RuntimeError):
                     _trace("invitation-visit-engine-unavailable")

@@ -69,8 +69,13 @@ package
             }
             if (data.error)
             {
-                MessengerVisuals.label(this, data.error, 18, 164, 322, 16, MessengerVisuals.MUTED, true);
-                MessengerVisuals.chip(this, 18, 205, 106, "Повторить", function():void { go("inbox"); });
+                if (data.contacts.length)
+                    MessengerVisuals.chip(this, 190, 106, 156, "Обновить список", function():void { go("inbox"); });
+                else
+                {
+                    MessengerVisuals.label(this, data.error, 18, 164, 322, 16, MessengerVisuals.MUTED, true);
+                    MessengerVisuals.chip(this, 18, 205, 106, "Повторить", function():void { go("inbox"); });
+                }
             }
             else if (!data.contacts.length)
                 MessengerVisuals.label(this, data.query ? "По этому имени никого нет" :

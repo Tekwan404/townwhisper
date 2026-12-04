@@ -6,10 +6,12 @@ import sims4.commands
 from relationships.relationship_track import RelationshipTrack
 
 from phase0_dialogue import sim_name
+from townwhisper_branch import current_branch
 from townwhisper_diagnostics import log
 from townwhisper_contacts import read_contacts
 from townwhisper_contact_selection import resolve_choice, resolve_page
 from townwhisper_native_speech import send_widget_frame
+from townwhisper_slice import player_text
 from townwhisper_speech_wire import CONTACTS_PER_PAGE, HUD_PHONE_PREFIX, encode_hud, encode_messenger_directory
 
 
@@ -31,6 +33,7 @@ class ContactSession:
     def __init__(self, actor, zone, contacts, inbox=False):
         self.actor = actor
         self.zone = zone
+        self.branch = current_branch(services)
         self.directory = contacts
         self.row_ids = {row[0]: index for index, row in enumerate(contacts)}
         self.contacts = contacts
@@ -42,7 +45,7 @@ class ContactSession:
 
     def is_current(self):
         active = services.active_sim_info()
-        return (_phone is self and services.current_zone() is self.zone
+        return (_phone is self and services.current_zone() is self.zone and current_branch(services) == self.branch
                 and active is not None and active.sim_id == self.actor.sim_id)
 
     def show(self, page):
@@ -151,6 +154,9 @@ def phone_home(page: str = "", _connection=None):
     from townwhisper_settings import close_appearance, show_options
 
     if page.startswith("erase-"):
+        from townwhisper_slice import dev_enabled
+        if not dev_enabled():
+            return
         from townwhisper_profile import confirm_erase
         confirm_erase(page[6:])
         return
@@ -184,9 +190,9 @@ def phone_home(page: str = "", _connection=None):
 
 def open_inbox(actor, badge_only=False):
     from phase0_dialogue import read_local_token, show_native_notice, valid_token
-    from townwhisper_branch import current_branch
     from townwhisper_forms import service_request
     from townwhisper_settings import current
+    from townwhisper_thread import unsynced_threads
 
     zone, branch, token = services.current_zone(), current_branch(services), read_local_token()
     revision = _navigation
@@ -206,20 +212,29 @@ def open_inbox(actor, badge_only=False):
             send_widget_frame(actor, frame, valid, HUD_PHONE_PREFIX)
         if badge_only:
             return
+        manager = services.sim_info_manager()
+        unsynced = unsynced_threads(branch, actor.sim_id)
         contacts = []
+        for sim_id, (preview, status) in reversed(tuple(unsynced.items())):
+            recipient = manager.get(sim_id)
+            if recipient is not None:
+                contacts.append((sim_id, sim_name(recipient), preview, status, False))
         if result is not None:
-            manager = services.sim_info_manager()
+            existing = {row[0]: index for index, row in enumerate(contacts)}
             for row in rows:
                 sim_id = int(row["sim_id"])
                 recipient = manager.get(sim_id)
-                if recipient is not None:
+                if sim_id in existing:
+                    index = existing[sim_id]
+                    contacts[index] = (*contacts[index][:-1], row["unread"])
+                elif recipient is not None:
                     contacts.append((sim_id, sim_name(recipient), row["preview"], message_time(row["sent_at"]),
                                      row["unread"]))
                 else:
                     log("CONTACT_REJECT", "Сим из переписки отсутствует", "missing_sim sim_id=" + str(sim_id))
         _phone = ContactSession(actor, zone, contacts, inbox=True)
         if result is None:
-            _phone.error = error
+            _phone.error = player_text(error)
             log("INBOX_ERROR", _phone.error)
         if not _phone.show(0):
             notify("Экран сообщений не загрузился [UI-01].")

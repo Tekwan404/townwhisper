@@ -130,7 +130,7 @@ package
                         applyAppearance(fields[3], fields[4], fields[5]);
                         displayAppearance("Сохранено");
                     }
-                    else displayAppearance("Не удалось сохранить [CFG-01]");
+                    else displayAppearance("Не удалось сохранить");
                 }
                 return;
             }
@@ -152,8 +152,9 @@ package
                 thread(threadFields, true);
                 return;
             }
-            if (fields[0] == "thread_v3" && fields.length >= 11 && fields.length <= 41 &&
-                (fields.length - 11) % 5 == 0 && /^[0-9a-f]{32}$/.test(fields[1]) &&
+            if ((fields[0] == "thread_v4" && fields.length >= 20 && fields.length <= 50 &&
+                (fields.length - 20) % 5 == 0 || fields[0] == "thread_v3" && fields.length >= 11 && fields.length <= 41 &&
+                (fields.length - 11) % 5 == 0) && /^[0-9a-f]{32}$/.test(fields[1]) &&
                 /^[0-9a-f]{32}$/.test(fields[8]))
             {
                 thread(fields);
@@ -169,7 +170,7 @@ package
                 profile(fields[1], fields[2], "hud-memory-received", fields[3] || "");
                 return;
             }
-            if (fields[0] == "status" && fields.length >= 5 && fields.length <= 25)
+            if (fields[0] == "status" && fields.length == 3)
             {
                 status(fields);
                 return;
@@ -258,7 +259,7 @@ package
             var wasSending:Boolean = sameThread && phonePending && pendingText != "";
             var saved:Object = threadViews[fields[8]];
             var draft:String = sameThread && input ? input.text : saved ? saved.draft : "";
-            var savedScroll:Number = !sameThread && saved && fields[5] == "0" ? saved.scroll : -1;
+            var savedScroll:Number = !sameThread && saved && saved.page == fields[5] ? saved.scroll : -1;
             var keepFocus:Boolean = sameThread && input && viewport.focus == input;
             var selectionStart:int = keepFocus ? input.selectionBeginIndex : draft.length;
             var selectionEnd:int = keepFocus ? input.selectionEndIndex : draft.length;
@@ -282,24 +283,9 @@ package
             MessengerVisuals.portrait(composer, fields[2], 58, 9, 48);
             MessengerVisuals.fit(MessengerVisuals.label(composer, "", 111, 12, 190, 18), fields[3]);
             MessengerVisuals.label(composer, phonePending ?
-                (pendingStatus == "Доставлено" ? "Загружаем ответ…" : "Ждём ответ…") : "Профиль",
+                (pendingStatus == "Доставлено" ? "Загружаем ответ…" : "Ждём ответ…") : "Переписка",
                 111, 36, 190, 13, MessengerVisuals.MUTED);
-            var profileTarget:Sprite = new Sprite();
-            profileTarget.buttonMode = true;
-            profileTarget.graphics.beginFill(0xFFFFFF, 0);
-            profileTarget.graphics.drawRect(57, 8, 245, 48);
-            profileTarget.graphics.endFill();
-            profileTarget.addEventListener(MouseEvent.CLICK, function(event:MouseEvent):void {
-                sendThreadCommand("profile");
-            });
-            composer.addChild(profileTarget);
-            MessengerVisuals.chip(composer, 306, 17, 39, "···", function():void {
-                if (menu.visible) menu.visible = false;
-                else menu.visible = true;
-            });
-            var menu:Sprite = new Sprite();
-            menu.visible = false;
-
+            MessengerVisuals.chip(composer, 306, 17, 39, "↻", function():void { sendThreadCommand("refresh"); });
             var scroller:Sprite = new Sprite();
             scroller.x = 13; scroller.y = 67;
             composer.addChild(scroller);
@@ -312,7 +298,7 @@ package
                 y += 38;
             }
             var stamp:String = "";
-            for (var i:int = 11; i < fields.length; i += 5)
+            for (var i:int = fields[0] == "thread_v4" ? 20 : 11; i < fields.length; i += 5)
             {
                 if (fields[i+2] && stamp != fields[i+2])
                 {
@@ -332,7 +318,8 @@ package
                               !keepState && wasSending && i + 5 == fields.length, grouped);
                 if (fields[i+4]) y = addCard(content, y, fields[i+4], false);
             }
-            if (fields[6] == "1") y = addCard(content, y, "Свидание · выберите место", true);
+            if (fields[14] && fields[5] == "0") y = meetingCard(content, y, fields);
+            if (fields[6] == "1" && fields[13] != "0") y = addCard(content, y, "Свидание · выберите место", true);
             if (fields[5] == "1")
             {
                 MessengerVisuals.chip(content, 104, y, 122, "Позже ↓", function():void { sendThreadCommand("newer"); });
@@ -365,8 +352,12 @@ package
                 markDisplayed(fields);
             });
 
-            MessengerVisuals.chip(composer, 14, 462, 136, "Позвать в гости", function():void { prefill("Приходи в гости"); });
-            MessengerVisuals.chip(composer, 158, 462, 114, "На свидание", function():void { prefill("Пойдём на свидание"); });
+            if (fields[12] == "1" && !phonePending && int(fields[11]) >= 0)
+            {
+                MessengerVisuals.chip(composer, 14, 462, 136, "Позвать в гости", function():void { showPlan("visit"); });
+                if (fields[13] == "1")
+                    MessengerVisuals.chip(composer, 158, 462, 132, "На свидание", function():void { showPlan("date"); });
+            }
             MessengerVisuals.box(composer.graphics, 14, 503, 283, 48, 23, MessengerVisuals.SURFACE);
             input = new TextField();
             input.type = TextFieldType.INPUT;
@@ -388,10 +379,6 @@ package
             arrow.graphics.moveTo(12, 21); arrow.graphics.lineTo(20, 13); arrow.graphics.lineTo(28, 21);
             sendButton.addChild(arrow);
 
-            MessengerVisuals.box(menu.graphics, 183, 56, 158, 86, 20, MessengerVisuals.PANEL);
-            MessengerVisuals.chip(menu, 192, 65, 138, "Профиль", function():void { sendThreadCommand("profile"); });
-            MessengerVisuals.chip(menu, 192, 103, 138, "Память", function():void { sendThreadCommand("memory"); });
-            composer.addChild(menu);
             TownwhisperPhoneScreen.present(composer, function():void {
                 if (keepFocus)
                 {
@@ -404,6 +391,81 @@ package
                     markDisplayed(fields);
                 }
             }, true, !sameThread);
+        }
+
+        private static function meetingCard(owner:Sprite, y:Number, fields:Array):Number
+        {
+            var state:String = fields[15];
+            var decision:String = state == "declined" ? "Сим отказался" :
+                state == "countered" || state == "expired" || fields[16].indexOf("Предложено") == 0 ?
+                "Сим предложил другое время" : "Сим согласился";
+            y = addCard(owner, y, decision + (fields[16] ? "\n" + fields[16] : ""), false);
+            if (state == "pending" || state == "claimed" || state == "fulfilled" ||
+                state == "handed_off" || state == "unfulfilled")
+                y = addCard(owner, y, "План создан", false);
+            if (state == "claimed" && fields[17] != "1")
+                y = addCard(owner, y, "Передаём встречу игре", false);
+            if (fields[17] == "1") y = addCard(owner, y, "Игра приняла встречу", false);
+            if (fields[18] == "1") y = addCard(owner, y, "Встреча началась", false);
+            if (state == "cancelled") y = addCard(owner, y, "План отменён", false);
+            if (state == "expired") y = addCard(owner, y, "Предложение истекло", false);
+            if (state == "handed_off") y = addCard(owner, y, "Начало и итог ждут подтверждения игры", false);
+            if (state == "fulfilled" || state == "unfulfilled")
+                y = addCard(owner, y, "Итог · " + (fields[19] || "Встреча не подтверждена."), false);
+            if (!phonePending && (state == "countered" || state == "pending"))
+            {
+                if (state == "countered")
+                    MessengerVisuals.chip(owner, 12, y, 132, "Принять время", function():void {
+                        sendThreadCommand("acceptplan");
+                    });
+                MessengerVisuals.chip(owner, 170, y, 149, "Отменить план", function():void {
+                    sendThreadCommand("cancelplan");
+                });
+                y += 37;
+            }
+            return y;
+        }
+
+        private static function showPlan(kind:String):void
+        {
+            var parent:Sprite = composer;
+            var sheet:Sprite = new Sprite();
+            sheet.graphics.beginFill(0x000000, .24);
+            sheet.graphics.drawRect(0, 0, MessengerVisuals.WIDTH, MessengerVisuals.HEIGHT);
+            sheet.graphics.endFill();
+            var day:int = 0;
+            var hour:int = (int(threadFields[11]) / 60 + 1) % 24;
+            var days:Array = ["Сейчас", "Сегодня", "Завтра"];
+            var dayField:TextField;
+            var hourField:TextField;
+            var hint:TextField;
+            var update:Function = function():void {
+                dayField.text = days[day];
+                hourField.text = day == 0 ? "Текущее время" : ("0" + hour).substr(-2) + ":00";
+                hint.text = day == 1 && hour * 60 < int(threadFields[11]) ? "Этот час уже прошёл" : "";
+            };
+            MessengerVisuals.box(sheet.graphics, 9, 64, 342, 388, 24, MessengerVisuals.PANEL);
+            MessengerVisuals.label(sheet, kind == "visit" ? "Позвать в гости" : "Позвать на свидание", 27, 85, 296, 22);
+            MessengerVisuals.label(sheet, "День", 27, 137, 100, 15, MessengerVisuals.MUTED);
+            dayField = MessengerVisuals.label(sheet, "", 107, 160, 146, 18);
+            MessengerVisuals.chip(sheet, 28, 156, 49, "‹", function():void { day = (day + 2) % 3; update(); });
+            MessengerVisuals.chip(sheet, 278, 156, 49, "›", function():void { day = (day + 1) % 3; update(); });
+            MessengerVisuals.label(sheet, "Время", 27, 204, 100, 15, MessengerVisuals.MUTED);
+            hourField = MessengerVisuals.label(sheet, "", 107, 228, 163, 18);
+            MessengerVisuals.chip(sheet, 28, 223, 49, "−", function():void { if (day > 0) { hour = (hour + 23) % 24; update(); } });
+            MessengerVisuals.chip(sheet, 278, 223, 49, "+", function():void { if (day > 0) { hour = (hour + 1) % 24; update(); } });
+            MessengerVisuals.label(sheet, "Место", 27, 272, 100, 15, MessengerVisuals.MUTED);
+            MessengerVisuals.label(sheet, kind == "visit" ? "У вас дома" : "Выбор места в игре", 27, 298, 296, 18);
+            hint = MessengerVisuals.label(sheet, "", 27, 340, 296, 15, MessengerVisuals.MUTED);
+            MessengerVisuals.chip(sheet, 27, 389, 104, "Назад", function():void { parent.removeChild(sheet); });
+            MessengerVisuals.chip(sheet, 159, 389, 167, "Предложить", function():void {
+                if (hint.text) return;
+                parent.removeChild(sheet);
+                sendThreadCommand("planx" + kind + "," + ["now", "today", "tomorrow"][day] + "," + hour);
+            });
+            if (viewport.focus == input) viewport.focus = null;
+            parent.addChild(sheet);
+            update();
         }
 
         private static function markDisplayed(fields:Array):void
@@ -420,14 +482,6 @@ package
             pendingStatus = "Отправлено";
             sendThreadCommand("retry");
             thread(threadFields, true);
-        }
-
-        private static function prefill(text:String):void
-        {
-            if (!input) return;
-            input.text = input.text ? input.text + "\n" + text : text + " ";
-            focusInput();
-            input.setSelection(input.length, input.length);
         }
 
         private static function sendThreadCommand(action:String):void
@@ -560,17 +614,16 @@ package
         private static function status(fields:Array):void
         {
             closeComposer();
-            panelHeight = 414;
+            panelHeight = 240;
             composer = new Sprite();
             TownwhisperTheme.panel(composer, WIDTH, panelHeight);
-            panelText("Состояние Townwhisper", 20, 17, 332, 30, 20);
-            button(composer, 364, 13, 32, "X", closeComposer);
-            panelText("Сборка " + fields[1] + " · Игра " + fields[2], 20, 52, 376, 25, 14);
-            panelText("Сервер: " + fields[3], 20, 78, 376, 24, 15);
-            panelText("Модель: " + fields[4], 20, 102, 376, 24, 14);
-            var events:TextField = panelText(fields.slice(5).join("\n"), 20, 139, 376, 254, 13);
-            events.mouseWheelEnabled = true;
-            events.selectable = true;
+            panelText("Связь с сервером", 20, 20, 332, 36, 24);
+            button(composer, 364, 13, 32, "×", closeComposer);
+            panelText(fields[1], 20, 81, 376, 28, 19);
+            panelText(fields[2], 20, 117, 376, 27, 16);
+            button(composer, 20, 174, 178, "Проверить снова", function():void {
+                CommunicationManager.PostServerCommand("townwhisper.status");
+            });
             presentPage("hud-status-received");
         }
 
@@ -684,7 +737,7 @@ package
         private static function options(fields:Array, tab:int = 0, acknowledge:Boolean = true):void
         {
             closeComposer(!acknowledge);
-            panelHeight = 560;
+            panelHeight = fields.length <= 6 ? 272 : 520;
             composer = new Sprite();
             TownwhisperTheme.panel(composer, WIDTH, panelHeight);
             panelBanner(PhoneIconAtlas.wallpaper(TownwhisperTheme.themeId), 100, .48);
@@ -694,14 +747,16 @@ package
             MessengerVisuals.chip(composer, 244, 68, 150, "Оформление", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.appearance", "open");
             });
-            panelTab(20, 128, 120, "Телефон", tab == 0, function():void { options(fields, 0, false); });
-            panelTab(148, 128, 120, "Разговор", tab == 1, function():void { options(fields, 1, false); });
-            panelTab(276, 128, 120, "Мир", tab == 2, function():void { options(fields, 2, false); });
-            var group:Array = OPTION_GROUPS[tab];
-            for (var row:int = 0; row < group.length; row++)
+            var row:int = 0;
+            for each (var group:Array in OPTION_GROUPS)
             {
-                var index:int = fields.indexOf(group[row][0], 2);
-                if (index >= 2) option(fields, index, group[row], 175 + row * 60, tab);
+                for each (var copy:Array in group)
+                {
+                    var index:int = fields.indexOf(copy[0], 2);
+                    if (index >= 2) option(fields, index, copy, 134 + row++ * 60, tab);
+                    if (row >= 6) break;
+                }
+                if (row >= 6) break;
             }
             presentPage(acknowledge ? "hud-options-received" : "", null, true, acknowledge);
         }
@@ -1115,8 +1170,8 @@ package
                 var key:String = threadFields[8];
                 var known:int = threadViewOrder.indexOf(key);
                 if (known >= 0) threadViewOrder.splice(known, 1);
-                var scroll:Number = threadFields[5] == "0" && threadScrollMax - threadScroll > 24 ? threadScroll : -1;
-                threadViews[key] = {draft:input.text, pending:pendingText, scroll:scroll};
+                var scroll:Number = threadScrollMax - threadScroll > 3 ? threadScroll : -1;
+                threadViews[key] = {draft:input.text, pending:pendingText, scroll:scroll, page:threadFields[5]};
                 threadViewOrder.push(key);
                 if (threadViewOrder.length > 16) delete threadViews[threadViewOrder.shift()];
             }
@@ -1149,7 +1204,7 @@ package
             {
                 if (!phonePending)
                 {
-                    phoneError = "Введите сообщение [SMS-04]";
+                    phoneError = "Введите сообщение";
                     thread(threadFields, true);
                 }
                 return;

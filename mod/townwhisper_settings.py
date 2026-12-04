@@ -6,6 +6,7 @@ import sims4.commands
 
 from townwhisper_branch import local_data_path
 from townwhisper_diagnostics import log
+from townwhisper_slice import dev_enabled
 from townwhisper_native_speech import show_game_options
 
 
@@ -15,11 +16,13 @@ APPEARANCE_FIELDS = {
     "bubble_style": ("paper", "night", "contrast"),
 }
 DEFAULTS = {
-    "messenger_replaces_stock": True, "bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False,
-    "story_notes": False, "memory_panel": False, "promises": False, "invitations": False, "contextual_autonomy": False,
+    "messenger_replaces_stock": False, "bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False,
+    "story_notes": False, "memory_panel": False, "promises": False, "invitations": True, "contextual_autonomy": False,
     "ordinary_socials": False, "phone_messages": False, "phone_initiative": False, "autonomy_limit": 3, "reply_language": "auto",
     **{key: choices[0] for key, choices in APPEARANCE_FIELDS.items()},
 }
+PLAYER_OPTIONS = frozenset(("reply_language", "invitations"))
+DEV_OPTIONS = frozenset(DEFAULTS) - PLAYER_OPTIONS - APPEARANCE_FIELDS.keys() - {"phone_messages"}
 _session = None
 _appearance_session = None
 
@@ -48,7 +51,7 @@ def load_settings():
 
 
 def get_setting(key):
-    return load_settings()[key]
+    return False if key in DEV_OPTIONS and key != "autonomy_limit" and not dev_enabled() else load_settings()[key]
 
 
 def write_settings(settings):
@@ -162,7 +165,7 @@ def current(actor, zone):
 
 @sims4.commands.Command("townwhisper.setting", command_type=sims4.commands.CommandType.Live)
 def set_game_option(session: str = "", key: str = "", value: str = "", _connection=None):
-    if _session is None or session != _session[0]:
+    if (key not in PLAYER_OPTIONS and not dev_enabled()) or _session is None or session != _session[0]:
         return
     _, actor, zone = _session
     if not current(actor, zone):
@@ -195,7 +198,7 @@ def show_options(actor):
     def unavailable():
         show_native_notice(actor, actor, "Настройки Townwhisper", "Экран настроек не открылся. Перезапустите игру с новым HUD.")
 
-    options = {name: value for name, value in load_settings().items() if name not in APPEARANCE_FIELDS}
+    options = {name: value for name, value in load_settings().items() if name in PLAYER_OPTIONS or (dev_enabled() and name not in APPEARANCE_FIELDS)}
     if not show_game_options(actor, key, options, lambda: current(actor, zone), unavailable):
         unavailable()
         return False

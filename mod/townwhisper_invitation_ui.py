@@ -18,7 +18,8 @@ from townwhisper_settings import current, get_setting
 _visit_observers = set()
 
 
-def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *, message=None, channel=None, on_result=None, on_error=None):
+def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *, message=None, channel=None, on_result=None, on_error=None,
+                    selected_place=None):
     from phase0_dialogue import CHAT_TIMEOUT_SECONDS, read_local_token, show_native_notice, sim_name, valid_token
     from townwhisper_promise_ui import ensure_scheduler, game_minute, request_due_now
 
@@ -37,10 +38,6 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
         log("INV_DISABLED", "Приглашения выключены")
         failed("Включите приглашения в настройках телефона [INV-01].")
         return True
-    if kind == "date" and not are_adults(actor, recipient):
-        log("DATE_AGE", "Свидание недоступно по возрасту")
-        failed("Свидание доступно двум взрослым симам [INV-02].")
-        return True
     zone, branch, token = services.current_zone(), current_branch(services), read_local_token()
     if zone is None or branch is None or not valid_token(token) or not ensure_scheduler(zone):
         failed("Приглашение сейчас недоступно. Проверьте сохранение и работу локального сервиса [INV-03].")
@@ -52,9 +49,6 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
 
     def submit(delay, place):
         if not valid():
-            return
-        if kind == "date" and not are_adults(actor, recipient):
-            failed("Свидания доступны только двум взрослым симам [INV-02].")
             return
         try:
             minute = game_minute()
@@ -78,10 +72,13 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
                 "operation_id": str(uuid4()), "game_minute": minute, "kind": kind,
                 "when": "unspecified" if delay is None else "later" if delay else "now", "delay_minutes": delay,
                 "place": place, "eligible": eligible, "adults": are_adults(actor, recipient),
+                "actor_age": profile.get("actor_age"), "recipient_age": profile.get("age"),
                 "busy": bool(recipient.career_tracker.currently_at_work), "mood": mood,
                 "friendship": scores.get("friendship", 0), "romance": scores.get("romance", 0),
                 "initiated_by": initiated_by,
             }
+            if selected_place is not None:
+                payload["structured"] = True
             if message is not None:
                 payload["message"] = message
             if channel is not None:
@@ -109,7 +106,7 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
                     fallback()
             else:
                 notify(reply)
-            if result["accepted"] and result.get("due_minute") == minute:
+            if result["accepted"] and result.get("due_minute") == minute and valid():
                 request_due_now()
 
         def post(accepted=on_result, rejected=on_error, session=None):
@@ -130,19 +127,21 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
             if not active():
                 failed("Приглашение сейчас недоступно [INV-03].", callback=rejected)
                 return
+            # A request already issued by the phone settles in its original thread.
+            keep_request = (lambda: True) if channel == "phone" else active
             service_request(session.actor if session else actor, "/v1/invitations", payload,
-                            session.token if session else token, active, finished, timeout=CHAT_TIMEOUT_SECONDS)
+                            session.token if session else token, keep_request, finished, timeout=CHAT_TIMEOUT_SECONDS)
 
         if on_error is None:
             notify("Приглашение принято. Ждём ответа.")
         log("INV_ACCEPT", "Приглашение принято", kind)
         post()
 
-    submit(when, "home" if kind == "visit" else "current_lot")
+    submit(when, selected_place or ("home" if kind == "visit" else "current_lot"))
     return True
 
 
-def observe_home_visit(actor, recipient, still_current, complete):
+def observe_home_visit(actor, recipient, still_current, complete, on_stage=None):
     """Use the game's default visiting situation for one directed guest."""
     from situations.situation_guest_list import (
         SituationGuestInfo, SituationGuestList, SituationInvitationPurpose,
@@ -163,7 +162,10 @@ def observe_home_visit(actor, recipient, still_current, complete):
         return sim is not None and sim.is_on_active_lot()
 
     if arrived():
-        complete("arrived")
+        if on_stage is not None:
+            complete("visit_unavailable", "already_here")
+        else:
+            complete("arrived")
         return
     if recipient.career_tracker.currently_at_work:
         complete("visit_unavailable", "guest_busy")
@@ -183,6 +185,7 @@ def observe_home_visit(actor, recipient, still_current, complete):
         return
     log("INV_VISIT_QUEUED", "Игра приняла визит в очередь", "sim_id={} situation={}".format(recipient.sim_id, situation_id))
     deadline = time.monotonic() + 60
+    arrival_seen = False
 
     def cancel_visit():
         try:
@@ -191,6 +194,7 @@ def observe_home_visit(actor, recipient, still_current, complete):
             _trace("invitation-situation-cleanup-unavailable")
 
     def watch(alarm):
+        nonlocal arrival_seen
         if not still_current():
             alarms.cancel_alarm(alarm)
             _visit_observers.discard(alarm)
@@ -202,6 +206,10 @@ def observe_home_visit(actor, recipient, still_current, complete):
         except (AttributeError, TypeError, RuntimeError):
             _trace("invitation-arrival-check-unavailable")
             on_lot = False
+        if on_stage is not None and on_lot and not arrival_seen:
+            arrival_seen = True
+            on_stage("started")
+            return
         if on_lot or time.monotonic() >= deadline:
             alarms.cancel_alarm(alarm)
             _visit_observers.discard(alarm)
@@ -222,6 +230,8 @@ def observe_home_visit(actor, recipient, still_current, complete):
     else:
         # The game stores alarm handles as weak references.
         _visit_observers.add(handle)
+        if on_stage is not None:
+            on_stage("game_queued")
 
 
 BASE_GAME_RELATIONSHIP_DATE = 0x1CF9B  # RelPanel_AskOnDate, base game adult tuning
@@ -250,3 +260,96 @@ def start_native_date(actor, recipient, place):
         if candidate.affordance is affordance:
             return bool(candidate.test_and_execute(context))
     return False
+
+
+BASE_GAME_ADULT_DATE_SITUATION = 16193
+_date_watches = {}
+
+
+class DateObservation:
+    def __init__(self, actor, recipient, branch, on_stage, complete):
+        from event_testing.test_events import TestEvent
+
+        self.actor_id, self.recipient_id, self.branch = actor.sim_id, recipient.sim_id, branch
+        self.start_event, self.end_event = TestEvent.SituationStarted, TestEvent.SituationEnded
+        self.on_stage, self.complete = on_stage, complete
+        self.manager = None
+        self.alarm = None
+        self.situation_id = None
+        self.deadline = time.monotonic() + 300
+
+    def attach(self):
+        manager = services.get_event_manager()
+        if manager is self.manager or manager is None:
+            return
+        self.detach()
+        self.manager = manager
+        for event in (self.start_event, self.end_event):
+            manager.register_single_event(self, event)
+
+    def detach(self):
+        if self.manager is not None:
+            for event in (self.start_event, self.end_event):
+                self.manager.unregister_single_event(self, event)
+            self.manager = None
+
+    def close(self):
+        self.detach()
+        if self.alarm is not None:
+            alarms.cancel_alarm(self.alarm)
+            self.alarm = None
+        _date_watches.pop((self.branch, self.actor_id), None)
+
+    def tick(self, alarm):
+        branch = current_branch(services)
+        if branch is not None and branch != self.branch:
+            self.close()
+        elif time.monotonic() >= self.deadline:
+            self.close()
+            if branch == self.branch:
+                self.complete("date_unconfirmed", self.situation_id is not None)
+        else:
+            self.attach()
+
+    def handle_event(self, sim_info, event, resolver):
+        if current_branch(services) != self.branch:
+            return
+        situation = resolver.get_resolved_arg("situation")
+        if situation is None or getattr(situation, "guid64", None) != BASE_GAME_ADULT_DATE_SITUATION:
+            return
+        if event == self.start_event and self.situation_id is None:
+            guests = situation.guest_list
+            if guests.host_sim_id == self.actor_id and self.recipient_id in guests.get_invited_sim_ids():
+                self.situation_id = situation.id
+                self.deadline = time.monotonic() + 1800
+                self.on_stage("started")
+        elif event == self.end_event and self.situation_id == situation.id:
+            self.close()
+            self.complete("date_ended", True)
+
+
+def observe_date(actor, recipient, branch, on_stage, complete):
+    key = branch, actor.sim_id
+    if key in _date_watches:
+        return None
+    observation = DateObservation(actor, recipient, branch, on_stage, complete)
+    try:
+        observation.attach()
+        if observation.manager is None:
+            return None
+        observation.alarm = alarms.add_alarm_real_time(
+            actor, clock.interval_in_real_seconds(2), observation.tick, repeating=True, cross_zone=True)
+        if observation.alarm is None:
+            observation.close()
+            return None
+    except (AttributeError, TypeError, RuntimeError):
+        observation.close()
+        return None
+    _date_watches[key] = observation
+    return observation
+
+
+def restore_date_observers():
+    for observation in tuple(_date_watches.values()):
+        if current_branch(services) == observation.branch:
+            observation.attach()

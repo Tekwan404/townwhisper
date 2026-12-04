@@ -164,6 +164,8 @@ def register_on_load(original):
         if get_setting("promises") or get_setting("invitations"):
             from townwhisper_promise_ui import install_promise_alarm
             install_promise_alarm(zone)
+            from townwhisper_invitation_ui import restore_date_observers
+            restore_date_observers()
         return result
     return on_load
 

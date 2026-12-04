@@ -105,6 +105,40 @@ class InvitationEngineTests(unittest.TestCase):
         self.alarms.cancel_alarm.assert_called_once_with(handle)
         complete.assert_called_once_with("arrived")
 
+    def test_structured_visit_confirms_queue_arrival_and_outcome_separately(self):
+        manager = self.services.get_zone_situation_manager.return_value
+        manager.create_situation.return_value = 19
+        stage, complete = Mock(), Mock()
+        self.game.observe_home_visit(self.actor, self.recipient, lambda: True, complete, on_stage=stage)
+        stage.assert_called_once_with("game_queued")
+        watch = self.alarms.add_alarm_real_time.call_args.args[2]
+        self.recipient.get_sim_instance.return_value = SimpleNamespace(is_on_active_lot=lambda: True)
+        watch("alarm")
+        self.assertEqual(stage.call_args.args, ("started",))
+        complete.assert_not_called()
+        watch("alarm")
+        complete.assert_called_once_with("arrived")
+
+    def test_date_end_must_match_the_observed_native_situation(self):
+        events = SimpleNamespace(SituationStarted=1, SituationEnded=2)
+        with patch.dict(sys.modules, {"event_testing.test_events": SimpleNamespace(TestEvent=events)}):
+            stage, complete = Mock(), Mock()
+            watch = self.game.DateObservation(self.actor, self.recipient, "branch", stage, complete)
+        self.game.current_branch = lambda _: "branch"
+        guests = SimpleNamespace(host_sim_id=1, get_invited_sim_ids=lambda: {2})
+        situation = SimpleNamespace(id=12, guid64=16193, guest_list=guests)
+        resolver = SimpleNamespace(get_resolved_arg=lambda _: situation)
+        watch.handle_event(self.actor, events.SituationEnded, resolver)
+        complete.assert_not_called()
+        watch.handle_event(self.actor, events.SituationStarted, resolver)
+        stage.assert_called_once_with("started")
+        situation.id = 13
+        watch.handle_event(self.actor, events.SituationEnded, resolver)
+        complete.assert_not_called()
+        situation.id = 12
+        watch.handle_event(self.actor, events.SituationEnded, resolver)
+        complete.assert_called_once_with("date_ended", True)
+
     def test_guest_busy_has_a_specific_outcome_without_a_situation(self):
         self.recipient.career_tracker.currently_at_work = True
         complete = Mock()

@@ -6,6 +6,7 @@ from ui.ui_dialog_picker import SimPickerRow, UiSimPicker
 
 from phase0_dialogue import localized, open_pie_chat, show_reply, sim_name
 from townwhisper_contacts import read_contacts
+from townwhisper_slice import dev_enabled
 from townwhisper_settings import current
 
 
@@ -69,6 +70,12 @@ def hub_action(action: str = "", _connection=None):
     actor = services.active_sim_info()
     zone = services.current_zone()
     if actor is None or zone is None or not current(actor, zone):
+        return
+    if action == "settings":
+        from townwhisper_settings import show_options
+        show_options(actor)
+        return
+    if not dev_enabled():
         return
     if action == "talk":
         pick_sim(actor, open_pie_chat, nearby=True)
