@@ -566,9 +566,10 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual((result["action"], result["friendship_delta"], result["romance_delta"]), ("none", 2, 0))
             self.assertEqual(self.send(pending), result)
             model.assert_awaited_once()
-            model.return_value = dict(model.return_value, say="Захвачу шампанское и приду к тебе в четыре.")
+            model.return_value = dict(model.return_value, say="Захвачу шампанское и приду к тебе в четыре.",
+                                      alternate_say="В четыре? А что задумала?")
             lie = self.send(dict(pending, operation_id=self.payload()["operation_id"]))
-            self.assertNotIn("шампанское", lie["reply"])
+            self.assertEqual(lie["reply"], "В четыре? А что задумала?")
             self.assertFalse(lie.get("friendship_delta"))
         path = "/v1/phone/thread"
         thread = self.api(path, dict(scope, messenger=True, include_operations=True))["messages"]
@@ -577,6 +578,33 @@ class ProbeTests(unittest.TestCase):
         reverse = dict(scope, actor_sim_id=scope["sim_id"], sim_id=scope["actor_sim_id"],
                        messenger=True, include_operations=True)
         self.assertFalse(any("relationship_effect" in row for row in self.api(path, reverse)["messages"]))
+
+    def test_waiting_without_a_meeting_stays_in_character(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "937", "sim_id": "938"}
+        with patch("server.PROVIDER", Mock(timeout=3)), patch("server.request_reply", new_callable=AsyncMock) as model:
+            model.return_value = {"say": "Ты где меня ждёшь?", "emotion": "surprise", "action": "none",
+                                  "memory": None, "importance": 0}
+            response = self.send(dict(self.payload(), **scope, channel="phone", prompt="да жду"))
+            model.assert_awaited_once()
+        self.assertEqual((response["source"], response["reply"]), ("model", "Ты где меня ждёшь?"))
+
+    def test_phone_discards_menu_instructions_and_unbacked_plans(self):
+        scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "939", "sim_id": "940"}
+        with patch("server.PROVIDER", Mock(timeout=3)), patch("server.request_reply", new_callable=AsyncMock) as model:
+            model.return_value = {"say": "Пришли нормальное приглашение.", "emotion": "neutral", "action": "none",
+                                  "memory": "Приду через десять минут", "importance": 2,
+                                  "alternate_say": "Вечером? Что у тебя на уме?",
+                                  "plan": {"kind": "visit", "with_role": "player", "in_minutes": 10, "subject": "Визит"}}
+            payload = dict(self.payload(), **scope, channel="phone", prompt="Сможешь вечером?")
+            result = self.send(payload)
+            self.assertEqual(result["reply"], "Вечером? Что у тебя на уме?")
+            self.assertNotIn("plan", result)
+            self.assertNotIn("memory", result)
+
+            model.return_value["alternate_say"] = "Я приду вечером."
+            fallback = self.send(dict(payload, operation_id=self.payload()["operation_id"]))
+            self.assertNotRegex(fallback["reply"], r"приглашен|приду")
+            self.assertNotIn("plan", fallback)
 
     def test_waiting_after_a_refusal_uses_the_real_decision_without_a_model_reply(self):
         scope = {"branch_id": str(uuid.uuid4()), "actor_sim_id": "941", "sim_id": "942"}
@@ -588,8 +616,7 @@ class ProbeTests(unittest.TestCase):
         with patch("server.PROVIDER", Mock(timeout=3)), patch("server.request_reply", new_callable=AsyncMock) as model:
             followup = self.send(dict(self.payload(), **scope, channel="phone", prompt="да жду"))
             self.assertEqual(followup["source"], "meeting")
-            self.assertIn("Встреча не назначена", followup["reply"])
-            self.assertIn(response["reply"], followup["reply"])
+            self.assertEqual(followup["reply"], response["reply"])
             model.assert_not_awaited()
         thread = self.api("/v1/phone/thread", dict(scope, messenger=True, include_operations=True))["messages"]
         self.assertEqual([row["card"] for row in thread if row.get("card")], ["В гости · Приглашение отклонено"])
@@ -616,8 +643,7 @@ class ProbeTests(unittest.TestCase):
             followup = self.send(dict(self.payload(), **scope, channel="phone", prompt="и где ты"))
             model.assert_not_awaited()
         self.assertEqual(followup["source"], "meeting")
-        self.assertIn("09:00", followup["reply"])
-        self.assertIn("Начало встречи пока не подтверждено", followup["reply"])
+        self.assertEqual(followup["reply"], "Мы договорились на 09:00.")
 
     def test_chat_style_visits_have_one_real_plan_at_the_requested_time(self):
         cases = (

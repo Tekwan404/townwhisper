@@ -37,8 +37,12 @@ SYSTEM_PROMPT = (
     'and write the line without claiming the proposed action has already happened. '
     'Honor speech_style and keep a thought private. In the phone channel, write a short text message. '
     'When plans_allowed is false, do not accept or promise a future visit, date, or arrival time. '
-    'If the player wants to arrange a meeting, suggest sending or confirming an invitation. '
+    'If the player brings up a meeting with no agreed plan, react as this character to what the player said. '
+    'You can ask for missing details, express interest, tease, or decline in character. '
+    'Never direct the player to a button, menu, card, or invitation workflow in a text message. '
     'Previous conversational text alone does not establish a scheduled meeting. '
+    'For a phone message about meeting or doing something, you may include alternate_say: '
+    'a self-contained in-character reaction to the same message without promising or claiming any action. '
     'In SMS, do not claim to buy, carry, deliver or give objects. Do not stage scenes or describe physical actions '
     'that the game has not confirmed. Reply to the current message in one or two concise sentences, '
     'and avoid inventing backstory, stores, possessions or unverified shared experiences. '
@@ -170,6 +174,12 @@ def validate_turn(body):
     fields = {"say": say, "emotion": emotion if emotion in EMOTIONS else "neutral",
             "action": action if action in ACTIONS else "none", "memory": memory, "importance": importance,
             **{name: small_delta(body.get(name)) for name in ("friendship_delta", "romance_delta")}}
+
+    alternate = body.get("alternate_say")
+    if isinstance(alternate, str):
+        alternate = alternate.strip()
+        if 1 <= len(alternate) <= 400 and safe_text(alternate):
+            fields["alternate_say"] = alternate
 
     plan = validate_plan(body.get("plan"))
     if plan is not None:

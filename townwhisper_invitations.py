@@ -224,23 +224,18 @@ async def latest_meeting(conn, branch, actor, recipient):
 
 def meeting_followup_reply(meeting):
     if meeting is None:
-        return "Встреча пока не назначена. Давай договоримся через приглашение."
+        return None
     state = meeting["state"]
-    if state == "declined":
-        return "Встреча не назначена. " + meeting["decision_text"]
-    if state == "needs_time":
+    if state in ("declined", "needs_time", "countered"):
         return meeting["decision_text"]
-    if state == "countered":
-        return "Я предложил другое время. Его можно принять в карточке приглашения."
     if state == "cancelled":
-        return "План отменён. Чтобы встретиться, нужно новое приглашение."
+        return "Мы же отменили встречу."
     if state == "pending":
         hour, minute = divmod(meeting["due_minute"] % 1440, 60)
-        return f"Встреча в плане на {hour:02d}:{minute:02d}. Начало встречи пока не подтверждено."
+        return f"Мы договорились на {hour:02d}:{minute:02d}."
     if state in ("claimed", "handed_off"):
-        return ("Игра подтвердила начало встречи." if meeting["started"]
-                else "Игра обрабатывает приглашение. Начало встречи пока не подтверждено.")
-    return meeting.get("result") or "У этой встречи пока нет подтверждённого итога."
+        return "Мы уже встретились." if meeting["started"] else "Я помню, о чём мы договорились."
+    return meeting.get("result") or "Давай поговорим об этом чуть позже."
 
 
 async def change_meeting(conn, command):

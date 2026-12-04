@@ -32,6 +32,12 @@ class ProviderTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse_completion(invalid)
 
+    def test_optional_alternative_is_checked_like_dialogue(self):
+        reply = parse_turn(json.dumps({"say": "Вечером?", "alternate_say": " Что задумала? "}))
+        self.assertEqual(reply["alternate_say"], "Что задумала?")
+        for value in (None, 42, " ", "я" * 401, chr(0)):
+            self.assertNotIn("alternate_say", parse_turn(json.dumps({"say": "Вечером?", "alternate_say": value})))
+
     def test_closes_remote_configuration_without_permission(self):
         with self.assertRaises(RuntimeError):
             ProviderConfig.from_environment({"TOWNWHISPER_MODEL": "example", "OPENAI_API_KEY": "example"})

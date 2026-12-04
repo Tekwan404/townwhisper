@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 import secrets
 import sys
 from typing import Annotated, Literal
@@ -46,6 +47,12 @@ SimId = Annotated[str, Field(pattern=r"^[0-9]{1,20}$")]
 RelationshipScore = Annotated[float, Field(allow_inf_nan=False, ge=-10000, le=10000)]
 MAX_PREVIOUS_TURNS = 4
 AUTONOMOUS_CALLS_PER_HOUR = 3
+PHONE_INVITATION_REDIRECT = re.compile(
+    r"\b(?:через приглашени[ея]|(?:пришли|отправь|оформи|подтверди) (?:[\w-]+ ){0,2}приглашение"
+    r"|в карточке приглашения|(?:send|confirm|accept) (?:me )?(?:(?:an?|the) )?invitation)\b",
+    re.IGNORECASE,
+)
+
 
 
 class RelationshipContext(BaseModel):
@@ -532,9 +539,15 @@ def model_turn(request, turn):
     phone = request.channel == "phone"
     scoped_phone = (phone and request.phone_relationships and not request.autonomous
                     and request.branch_id and request.actor_sim_id and request.actor_sim_id != request.sim_id)
-    if phone and not request.plans_allowed and (turn.get("plan") or UNCONFIRMED_PHONE_ACTION.search(turn["say"])):
-        reply = ("Let's confirm the invitation in the phone first." if request.reply_language == "en"
-                 else "Давай сначала договоримся о встрече через приглашение.")
+    if phone and (PHONE_INVITATION_REDIRECT.search(turn["say"]) or
+                  (plan is None and (turn.get("plan") or UNCONFIRMED_PHONE_ACTION.search(turn["say"])))):
+        alternate = turn.get("alternate_say")
+        if alternate and not (PHONE_INVITATION_REDIRECT.search(alternate) or UNCONFIRMED_PHONE_ACTION.search(alternate)):
+            reply = alternate
+        else:
+            russian = request.reply_language == "ru" or (request.reply_language is None and
+                      re.search(r"[а-яё]", request.prompt, re.IGNORECASE))
+            reply = "Погоди, что ты имеешь в виду?" if russian else "Wait, what do you mean?"
         return TurnResponse(operation_id=request.operation_id, source="model", reply=reply,
                             emotion="neutral", action="none", friendship_delta=0, romance_delta=0)
     friendship, romance = turn.get("friendship_delta"), turn.get("romance_delta")
