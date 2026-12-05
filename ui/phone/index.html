@@ -1,27 +1,63 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="dusk" data-effects="on" data-size="standard">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="townwhisper-token" content="__PHONE_TOKEN__">
-  <title>Townwhisper</title>
+  <title>TownWhisper 1.3.1</title>
   <link rel="icon" href="/phone/assets/townwhisper.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/phone/assets/phone.css">
   <link rel="stylesheet" href="/phone/assets/speech.css">
   <script type="module" src="/phone/assets/phone.js"></script>
 </head>
 <body>
-  <main class="phone" aria-label="Телефон Townwhisper">
-    <header class="status">
-      <span id="clock">--:--</span><span class="camera" aria-hidden="true"></span>
-      <span class="signal" id="signal" title="Ожидание игры"></span>
-    </header>
-    <section class="view" id="view"></section>
-    <nav class="dock" aria-label="Приложения" id="dock"></nav>
-    <div class="speech-layer" id="speech-layer"></div>
-  </main>
+  <div class="workspace" id="workspace">
+    <main class="phone" id="phone-shell" aria-label="TownWhisper 1.3.1">
+      <header class="status">
+        <div class="status-left">
+          <span id="clock">--:--</span>
+          <span class="status-meta" id="game-meta"></span>
+        </div>
+        <span class="camera" aria-hidden="true"></span>
+        <div class="status-right">
+          <span class="pill-mini" id="llm-pill" title="Статус LLM">LLM</span>
+          <span class="signal" id="signal" title="Ожидание игры"></span>
+        </div>
+      </header>
+      <section class="view" id="view"></section>
+      <nav class="dock" aria-label="Навигация TownWhisper" id="dock"></nav>
+      <div class="speech-layer" id="speech-layer"></div>
+    </main>
+
+    <aside class="inspector" id="inspector" aria-label="Живой контекст сима">
+      <header class="inspector-head">
+        <div>
+          <p class="eyebrow">TownWhisper 1.3.1 · Контекст</p>
+          <h2 id="inspector-title">Ожидание игры</h2>
+        </div>
+        <button type="button" class="icon-btn" id="toggle-wide" title="Свернуть боковую панель">✕</button>
+      </header>
+      <div class="inspector-body" id="inspector-body"></div>
+    </aside>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
   <template id="icons">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path data-icon="home" d="m3 11 9-7 9 7M6 10v10h12V10m-8 10v-6h4v6"/><path data-icon="chat" d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm2 5h10m-10 3h7"/><path data-icon="contacts" d="M5 4h13a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5zm0 4H3m2 4H3m2 4H3m7-3a4 4 0 0 1 7 0m-1-4a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z"/><path data-icon="settings" d="M4 7h16M4 12h16M4 17h16M8 5v4m8 1v4m-5 1v4"/><path data-icon="arrow" d="M10 5 3 12l7 7M3 12h17"/><path data-icon="send" d="m3 4 18 8-18 8 4-8zm4 8h14"/><path data-icon="leaf" d="M5 21c3-8 8-13 15-17-1 7-3 13-9 13M5 15C3 10 5 6 8 4c3 2 4 5 2 8"/></svg>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path data-icon="home" d="m3 11 9-7 9 7M6 10v10h12V10m-8 10v-6h4v6"/>
+      <path data-icon="chat" d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm2 5h10m-10 3h7"/>
+      <path data-icon="feed" d="M4 6h16M4 12h10M4 18h14M18 11l3 3-3 3"/>
+      <path data-icon="tree" d="M12 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM5 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm14 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM12 9v3m0 0-7 4m7-4 7 4"/>
+      <path data-icon="sim" d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4Zm-7 8a7 7 0 0 1 14 0"/>
+      <path data-icon="memory" d="M6 4h11a2 2 0 0 1 2 2v14l-4-2.5L11 20l-4-2.5L3 20V6a2 2 0 0 1 2-2h1Zm3 5h6m-6 4h4"/>
+      <path data-icon="coop" d="M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7 1a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM3 19a6 6 0 0 1 12 0m2 0a4.5 4.5 0 0 1 4-4.2"/>
+      <path data-icon="settings" d="M4 7h16M4 12h16M4 17h16M8 5v4m8 1v4m-5 1v4"/>
+      <path data-icon="arrow" d="M10 5 3 12l7 7M3 12h17"/>
+      <path data-icon="send" d="m3 4 18 8-18 8 4-8zm4 8h14"/>
+      <path data-icon="pin" d="M12 17v5M9 4h6l1 6 3 2v2H5v-2l3-2 1-6Z"/>
+      <path data-icon="trash" d="M4 7h16m-2 0-1 13H7L6 7m3-3h6l1 3H8l1-3Z"/>
+    </svg>
   </template>
 </body>
 </html>

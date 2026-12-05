@@ -1,9 +1,12 @@
+# TOWNWHISPER_V3_PATCHED
+from typing import Any as _TWAny
 import asyncio
 import logging
 import os
 import re
 import secrets
 import sys
+from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -19,6 +22,7 @@ from townwhisper_invitations import InvitationRequest, MeetingCommand, change_me
 from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_phone_thread, read_phone_inbox, mark_phone_thread_seen, read_profile, recall_events, store_action_receipt
 from townwhisper_memory import phone_activity_cursor
 from townwhisper_local_reply import local_reply
+from townwhisper_memory_v2 import load_sim_profile
 from townwhisper_phone_api import install_phone
 from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, PromiseScope, DateClaim, claim_due, due_date, record_receipt, store_promise
 from townwhisper_provider import (
@@ -62,6 +66,14 @@ class RelationshipContext(BaseModel):
     bits: list[GameLabel] | None = Field(default=None, max_length=80)
 
 
+class RomanceContext(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ww_detected: bool | None = None
+    attraction: GameLabel | None = None
+    steamy_scene_active: bool | None = None
+    privacy: GameLabel | None = None
+
+
 class CharacterContext(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     recipient_name: GameLabel
@@ -77,6 +89,13 @@ class CharacterContext(BaseModel):
     location: GameLabel | None = None
     nearby: list[GameLabel] | None = Field(default=None, max_length=6)
     game_time: GameLabel | None = None
+    actor_mood: GameLabel | None = None
+    day_of_week: GameLabel | None = None
+    weather: GameLabel | None = None
+    current_activity: GameLabel | None = None
+    lot_traits: list[GameLabel] | None = Field(default=None, max_length=5)
+    active_buffs: list[GameLabel] | None = Field(default=None, max_length=4)
+    romance_context: RomanceContext | None = None
     needs: dict[Literal["hunger", "energy", "bladder", "fun", "social", "hygiene"], RelationshipScore] | None = None
 
 
@@ -115,15 +134,19 @@ class ModelReply(BaseModel):
 
 
 class TurnResponse(ModelReply):
+    thought: str | None = None
+    emotion_intensity: int | None = Field(default=None, ge=1, le=3)
+    mood_reason_hint: str | None = None
+    world_command: dict[str, _TWAny] | None = None
     schema_version: Literal[1] = 1
     operation_id: UUID
     source: Literal["fixture", "model", "age_policy", "meeting"]
     emotion: Literal["joy", "sadness", "anger", "flirt", "embarrassment", "fear", "boredom", "surprise", "neutral"] | None = None
     action: Literal["none", "hug", "high_five"] | None = None
     memory: str | None = Field(default=None, max_length=360)
-    importance: int | None = Field(default=None, ge=0, le=3)
-    friendship_delta: int | None = Field(default=None, ge=-2, le=2, strict=True)
-    romance_delta: int | None = Field(default=None, ge=-2, le=2, strict=True)
+    importance: int | None = Field(default=None, ge=0, le=5)
+    friendship_delta: int | None = Field(default=None, ge=-5, le=5, strict=True)
+    romance_delta: int | None = Field(default=None, ge=-5, le=5, strict=True)
     plan: PromisePlan | None = None
 
 
@@ -186,8 +209,8 @@ class ActionReceipt(PromiseScope):
 
 
 class PhoneRelationshipEffect(BaseModel):
-    friendship_delta: int = Field(strict=True, ge=-2, le=2)
-    romance_delta: int = Field(strict=True, ge=-2, le=2)
+    friendship_delta: int = Field(strict=True, ge=-5, le=5)
+    romance_delta: int = Field(strict=True, ge=-5, le=5)
 
 
 class PhoneLine(BaseModel):
@@ -667,6 +690,9 @@ async def prepare_turn(conn, request, payload):
     story = None
     if request.use_story and request.branch_id and request.actor_sim_id:
         story = (await load_story(conn, request.branch_id, request.sim_id)).model_dump()
+        profile = await load_sim_profile(conn, request.branch_id, request.sim_id)
+        story.update({key: profile[key] for key in ("behavior_rules", "habits", "goals", "secrets")
+                      if profile.get(key)})
     meeting_reply = None
     phrase = request.prompt.casefold().replace("ё", "е").strip(" !?.")
     if (request.channel == "phone" and request.branch_id and request.actor_sim_id and not request.autonomous
@@ -749,7 +775,28 @@ async def create_scene(request: SceneRequest, authorization: str = Header(defaul
     return SceneResponse(replies=await store_turns(turns))
 
 
-install_phone(app, TOKEN, TurnRequest, create_turn, get_memory, MemoryRequest, bool(PROVIDER))
+@app.post("/v1/studio/game-ui-settings")
+async def game_ui_settings(authorization: str = Header(default="")):
+    require_local_token(authorization)
+    async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
+        cursor = await conn.execute(
+            "SELECT payload FROM townwhisper_runtime_config WHERE config_key = 'ui_settings'"
+        )
+        row = await cursor.fetchone()
+        return row[0] if row and isinstance(row[0], dict) else {}
+
+
+@asynccontextmanager
+async def phone_connection():
+    async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
+        yield conn
+
+
+install_phone(
+    app, TOKEN, TurnRequest, create_turn, get_memory, MemoryRequest, bool(PROVIDER),
+    get_conn=phone_connection,
+    get_provider=lambda: PROVIDER,
+)
 
 
 def run(server, **kwargs):

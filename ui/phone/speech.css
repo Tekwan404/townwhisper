@@ -1,40 +1,361 @@
-.speech-layer { position: absolute; z-index: 3; inset: auto 17px 151px; pointer-events: none; }
-.speech-window {
-  margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 14px 14px 24px;
-  box-sizing: border-box; background: radial-gradient(ellipse at 75% 0, #4e2945, #1d142a 75%);
+/* TownWhisper v4.0 — Handcrafted Speech Balloons, Mood Effects, Milestone Meters & TownFeed Cards */
+
+@keyframes tw-pop-in {
+  from { opacity: 0; transform: translateY(7px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
-.speech-bubble {
-  --accent: #855dc3; --paper: #f3e7ff; width: min(100%, 410px); box-sizing: border-box;
-  position: relative; margin-inline: auto; padding: 14px 17px 16px; border-radius: 22px;
-  border: 1px solid #fff9; color: #281c37; font: 15px/1.45 system-ui, sans-serif;
-  background: linear-gradient(155deg,#fffbf6 10%,var(--paper)); box-shadow: 0 12px 26px #0e061644;
-  animation: speech-enter 180ms ease-out both; transform-origin: 28% 100%;
+
+@keyframes tw-anger-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-2.5px); }
+  40% { transform: translateX(2.5px); }
+  60% { transform: translateX(-1.5px); }
+  80% { transform: translateX(1.5px); }
 }
-.speech-bubble::after {
-  content: ''; width: 15px; height: 15px; position: absolute; left: 34px; bottom: -7px; transform: skewY(-13deg) rotate(45deg);
-  border-radius: 0 0 4px; background: var(--paper); border-right: 1px solid #fff9; border-bottom: 1px solid #fff9;
+
+@keyframes tw-joy-bounce {
+  0% { transform: scale(0.95); }
+  55% { transform: scale(1.03); }
+  100% { transform: scale(1); }
 }
-.speech-bubble[data-emotion=joy] { --accent: #98521e; --paper: #ffead0; }
-.speech-bubble[data-emotion=sadness] { --accent: #385e9f; --paper: #dceaff; }
-.speech-bubble[data-emotion=anger] { --accent: #aa343f; --paper: #ffdbe0; }
-.speech-bubble[data-emotion=flirt] { --accent: #ad3b73; --paper: #ffe0ee; }
-.speech-bubble[data-emotion=embarrassment] { --accent: #a74d48; --paper: #ffdfd3; }
-.speech-bubble[data-emotion=fear] { --accent: #56518e; --paper: #e4e0ff; }
-.speech-bubble[data-emotion=boredom] { --accent: #50766d; --paper: #e3f1e7; }
-.speech-bubble[data-emotion=surprise] { --accent: #8e541e; --paper: #fff0bc; }
-.speech-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; color: var(--accent); }
-.speech-heading svg {
-  width: 26px; height: 26px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65;
-  stroke-linecap: round; stroke-linejoin: round; animation: speech-emotion 250ms ease-out both;
+
+@keyframes tw-fear-shiver {
+  0%, 100% { transform: translate(0, 0); }
+  25% { transform: translate(-1.2px, 0.6px); }
+  75% { transform: translate(1.2px, -0.6px); }
 }
-.speech-text { margin: 0; max-height: 11em; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.speech-typing { display: flex; align-items: center; gap: 5px; min-height: 23px; }
-.speech-typing span {
-  width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: speech-dot 850ms ease-in-out infinite;
+
+@keyframes tw-float-up {
+  0% { opacity: 0; transform: translateY(5px) scale(0.75); }
+  30% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-18px) scale(1.15); }
 }
-.speech-typing span:nth-child(2) { animation-delay: 105ms; }
-.speech-typing span:nth-child(3) { animation-delay: 210ms; }
-@keyframes speech-enter { from { opacity: 0; transform: scale(.93) translateY(5px); } }
-@keyframes speech-emotion { from { transform: scale(.8); } 65% { transform: scale(1.13); } }
-@keyframes speech-dot { 0%, 65%, 100% { opacity: .46; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-4px); } }
-@media (prefers-reduced-motion: reduce) { .speech-bubble, .speech-heading svg, .speech-typing span { animation: none; } }
+
+@keyframes tw-shine {
+  0% { background-position: -150% 0; }
+  100% { background-position: 250% 0; }
+}
+
+.msg-wrap { animation: tw-pop-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+/* Fluffy Multi-Lobe Thought Cloud */
+.thought-cloud {
+  position: relative;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--accent);
+  background: var(--thought-bg);
+  border: 1.2px dashed rgba(243, 206, 146, 0.45);
+  padding: 8px 13px;
+  border-radius: 20px 20px 20px 14px;
+  margin-bottom: 5px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.thought-cloud::before,
+.thought-cloud::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  background: var(--thought-bg);
+  border: 1.2px dashed rgba(243, 206, 146, 0.45);
+}
+.thought-cloud::before { width: 8px; height: 8px; left: 16px; bottom: -6px; }
+.thought-cloud::after { width: 4.5px; height: 4.5px; left: 9px; bottom: -11px; }
+
+/* Directional Speech Tail on Bubbles */
+.bubble {
+  position: relative;
+  overflow: visible;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+}
+
+/* Shout & Whisper Speech Styles */
+.bubble[data-style="shout"] {
+  border-width: 2.2px !important;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  box-shadow: 0 0 0 3px rgba(255, 118, 102, 0.24), 0 6px 16px rgba(0, 0, 0, 0.2);
+}
+.bubble[data-style="whisper"] {
+  border-style: dashed !important;
+  opacity: 0.88;
+  font-style: italic;
+}
+
+/* Expressive Mood Balloons */
+[data-effects="on"] .bubble[data-emotion="anger"] {
+  border-color: #ea615a;
+  background: linear-gradient(145deg, rgba(234, 97, 90, 0.24), var(--bubble-other));
+  box-shadow: 0 6px 18px rgba(234, 97, 90, 0.18);
+}
+[data-effects="on"] .bubble[data-emotion="anger"][data-intensity="2"],
+[data-effects="on"] .bubble[data-emotion="anger"][data-intensity="3"] {
+  animation: tw-anger-shake 0.44s ease-in-out;
+}
+[data-effects="on"] .bubble[data-emotion="anger"][data-intensity="3"]::after {
+  content: "💢";
+  position: absolute;
+  top: -11px;
+  right: -7px;
+  font-size: 14px;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4));
+}
+
+[data-effects="on"] .bubble[data-emotion="flirt"] {
+  border-color: #eb7da7;
+  background: linear-gradient(145deg, rgba(235, 125, 167, 0.24), var(--bubble-other));
+  box-shadow: 0 6px 18px rgba(235, 125, 167, 0.18);
+}
+[data-effects="on"] .bubble[data-emotion="flirt"][data-intensity="2"]::after,
+[data-effects="on"] .bubble[data-emotion="flirt"][data-intensity="3"]::after {
+  content: "♥";
+  position: absolute;
+  top: -9px;
+  right: 8px;
+  color: #f697b8;
+  font-size: 14px;
+  animation: tw-float-up 2.3s ease-out infinite;
+}
+
+[data-effects="on"] .bubble[data-emotion="joy"] {
+  border-color: #ebc56d;
+  background: linear-gradient(145deg, rgba(235, 197, 109, 0.22), var(--bubble-other));
+  animation: tw-joy-bounce 0.36s ease-out;
+}
+[data-effects="on"] .bubble[data-emotion="joy"][data-intensity="3"]::after {
+  content: "✦";
+  position: absolute;
+  top: -9px;
+  right: 8px;
+  color: #f7d997;
+  font-size: 14px;
+}
+
+[data-effects="on"] .bubble[data-emotion="playful"] {
+  border-color: #5cccb9;
+  background: linear-gradient(145deg, rgba(92, 204, 185, 0.22), var(--bubble-other));
+}
+[data-effects="on"] .bubble[data-emotion="playful"][data-intensity="2"]::after,
+[data-effects="on"] .bubble[data-emotion="playful"][data-intensity="3"]::after {
+  content: "♪";
+  position: absolute;
+  top: -10px;
+  right: 8px;
+  color: #82e8d7;
+  font-size: 14px;
+}
+
+[data-effects="on"] .bubble[data-emotion="sadness"] {
+  border-color: #6d92bd;
+  background: linear-gradient(145deg, rgba(109, 146, 189, 0.24), var(--bubble-other));
+  border-bottom-left-radius: 12px;
+}
+[data-effects="on"] .bubble[data-emotion="sadness"][data-intensity="2"]::after,
+[data-effects="on"] .bubble[data-emotion="sadness"][data-intensity="3"]::after {
+  content: "💧";
+  position: absolute;
+  bottom: -8px;
+  right: 8px;
+  font-size: 11px;
+}
+
+[data-effects="on"] .bubble[data-emotion="fear"] {
+  border-color: #a188d8;
+  background: linear-gradient(145deg, rgba(161, 136, 216, 0.22), var(--bubble-other));
+  animation: tw-fear-shiver 0.35s ease-in-out 2;
+}
+
+[data-effects="on"] .bubble[data-emotion="embarrassment"] {
+  border-color: #e89b8d;
+  background: radial-gradient(circle at 18% 50%, rgba(232, 155, 141, 0.3), var(--bubble-other) 72%);
+}
+
+[data-effects="on"] .bubble[data-emotion="confident"] {
+  border-color: #deb86d;
+  background-image: linear-gradient(110deg, transparent 35%, rgba(245, 210, 156, 0.16) 50%, transparent 65%);
+  background-size: 220% 100%;
+  animation: tw-shine 2.4s ease-in-out 1;
+}
+
+[data-effects="on"] .bubble[data-emotion="energized"] {
+  border-color: #7bd670;
+  background: linear-gradient(145deg, rgba(123, 214, 112, 0.22), var(--bubble-other));
+}
+
+[data-effects="on"] .bubble[data-emotion="tense"] {
+  border-color: #e69d55;
+  border-style: dashed;
+}
+
+[data-effects="on"] .bubble[data-steamy="true"] {
+  border-color: #de4c8f;
+  background: linear-gradient(145deg, rgba(222, 76, 143, 0.28), var(--bubble-other));
+  box-shadow: 0 6px 20px rgba(222, 76, 143, 0.24);
+}
+
+/* ==================== SEGMENTED RELATIONSHIP METERS & MILESTONES ==================== */
+.rel-panel {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-top-color: var(--line-top);
+  border-radius: 16px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  box-shadow: var(--shadow-card);
+}
+
+.meter-row {
+  display: grid;
+  grid-template-columns: 76px 1fr 34px;
+  align-items: center;
+  gap: 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.meter-track {
+  height: 9px;
+  border-radius: 99px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  position: relative;
+}
+/* Subtle milestone notch ticks at 25%, 50%, 75% */
+.meter-track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0,
+    transparent calc(25% - 1px),
+    rgba(255, 255, 255, 0.16) calc(25% - 1px),
+    rgba(255, 255, 255, 0.16) 25%
+  );
+  pointer-events: none;
+}
+
+.meter-fill {
+  height: 100%;
+  border-radius: 99px;
+  transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.meter-fill.fr { background: linear-gradient(90deg, #3ea875, #8ee4b5); }
+.meter-fill.ro { background: linear-gradient(90deg, #d65888, #f79ebc); }
+
+.milestone-banner {
+  background: linear-gradient(135deg, rgba(243, 206, 146, 0.2), rgba(54, 115, 100, 0.24));
+  border: 1px solid rgba(243, 206, 146, 0.65);
+  border-radius: 14px;
+  padding: 9px 12px;
+  font-size: 12px;
+  animation: tw-joy-bounce 0.42s ease-out;
+}
+.milestone-banner strong { color: var(--accent); display: block; font-size: 12.5px; }
+
+/* Quick Action Chips */
+.quick-actions {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 2px 0 4px;
+  scrollbar-width: none;
+}
+.quick-actions::-webkit-scrollbar { display: none; }
+
+.quick-chip {
+  flex-shrink: 0;
+  border: 1px solid var(--line-top);
+  background: var(--card-solid);
+  color: var(--ink);
+  border-radius: 99px;
+  padding: 6px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.quick-chip:hover { transform: translateY(-1px); background: var(--card-hover); border-color: var(--accent); }
+.quick-chip.world { border-color: rgba(143, 224, 174, 0.5); }
+.quick-chip.romance { border-color: rgba(235, 125, 167, 0.55); }
+.quick-chip.conflict { border-color: rgba(255, 156, 145, 0.55); }
+
+.world-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(143, 224, 174, 0.14);
+  color: var(--ok);
+  border: 1px solid rgba(143, 224, 174, 0.38);
+}
+
+/* ==================== TOWNFEED EDITORIAL SOCIAL CARDS ==================== */
+.feed-post {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-top-color: var(--line-top);
+  border-radius: 20px;
+  padding: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: var(--shadow-card);
+}
+.feed-post.drama {
+  border-color: rgba(234, 97, 90, 0.5);
+  background: linear-gradient(180deg, rgba(234, 97, 90, 0.1), transparent 36%), var(--card);
+}
+.feed-head { display: flex; align-items: center; gap: 11px; }
+.feed-body { font-size: 13.8px; line-height: 1.52; white-space: pre-wrap; color: var(--ink); }
+.feed-actions { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.feed-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 11px;
+  border-radius: 13px;
+  background: var(--field);
+  border: 1px solid var(--line);
+}
+.feed-comment { font-size: 12.5px; line-height: 1.42; }
+.feed-comment strong { color: var(--accent); margin-right: 5px; font-weight: 650; }
+
+/* ==================== CO-OP PRESENCE ==================== */
+.coop-player {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--field);
+  border: 1px solid var(--line);
+}
+.online-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--muted-soft);
+  flex-shrink: 0;
+}
+.online-dot.on {
+  background: var(--ok);
+  box-shadow: 0 0 0 3.5px rgba(143, 224, 174, 0.24);
+}
+.coop-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 3px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(243, 206, 146, 0.35);
+}

@@ -831,6 +831,22 @@ class ProbeTests(unittest.TestCase):
                            previous_operation_id=first["operation_id"]))
         self.assertEqual(error.exception.code, 409)
 
+    def test_studio_cannot_move_a_configured_provider_to_another_origin(self):
+        base = f"http://127.0.0.1:{self.port}"
+        with urlopen(base + "/phone", timeout=5) as response:
+            html = response.read().decode("utf-8")
+        phone_key = re.search(r'name="townwhisper-token" content="([^"]+)"', html)[1]
+        provider = Mock(base_url="https://configured.example/v1", model="original")
+        update = {"base_url": "https://another.example/v1", "model": "modified"}
+        request = Request(base + "/v1/studio/runtime", json.dumps(update).encode(),
+                          {"X-Townwhisper-Token": phone_key, "Content-Type": "application/json"})
+        with patch("server.PROVIDER", provider), self.assertRaises(HTTPError) as error:
+            urlopen(request, timeout=5)
+        self.assertEqual(error.exception.code, 409)
+        error.exception.close()
+        self.assertEqual(provider.base_url, "https://configured.example/v1")
+        self.assertEqual(provider.model, "original")
+
     def test_phone_sends_only_to_active_contact_and_invalidates_closed_session(self):
         base = f"http://127.0.0.1:{self.port}"
         with urlopen(base + "/phone", timeout=5) as response:

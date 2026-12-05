@@ -57,7 +57,16 @@ package
         private static var fade:Timer;
         private static var expires:Timer;
         private static var pending:Array = [];
-        private static const BUBBLE_WIDTH:int = 324;
+        private static const SPEECH_SIZES:Object = {
+            compact:[260, 380], standard:[315, 432], wide:[385, 510], large:[445, 580]
+        };
+        private static var speechSize:Array = SPEECH_SIZES.standard;
+        private static var bubbleWidth:int = 315;
+        private static var bubbleMode:String = "auto";
+        private static var bubbleSeconds:int = 12;
+        private static var bubbleFont:Number = 1;
+        private static var bubbleOpacity:Number = .96;
+        private static var effectsMode:String = "full";
         private static var body:TextField;
         private static var appearanceKey:String = "";
         private static var appearanceDraft:Array;
@@ -79,6 +88,7 @@ package
             if (!viewport)
             {
                 frames = new HudFrames("TownwhisperHudDialogue", show, clear);
+                stage.addEventListener(Event.ACTIVATE, syncStudio);
                 for each (var eventName:String in ["GameStateChanged", "UiPhoneRing"])
                     CommunicationManager.AddMessageListenerByName(eventName, clear, "SimInfoTray");
                 CommunicationManager.AddMessageListenerByName("SimActivated", onSimActivated, "SimInfoTray");
@@ -88,6 +98,7 @@ package
             HudTownwhisper.enable(stage);
             TownwhisperPhoneScreen.bindHotkey(stage);
             announce();
+            syncStudio();
             if (!readyTimer)
             {
                 readyTimer = new Timer(1500, 4);
@@ -101,10 +112,27 @@ package
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-dialogue-ready");
         }
 
-        private static function onSimActivated(ignored:Object):void { clear(); announce(); }
+        private static function syncStudio(event:Event = null):void
+        {
+            CommunicationManager.PostServerCommand("townwhisper.sync_ui");
+        }
+
+        private static function onSimActivated(ignored:Object):void { clear(); announce(); syncStudio(); }
 
         private static function show(fields:Array):void
         {
+            if (fields[0] == "studio_ui" && fields.length == 9)
+            {
+                HudTownwhisper.configure(fields[1], fields[2]);
+                applyAppearance(fields[2], TownwhisperTheme.phoneSize, TownwhisperTheme.bubbleStyle);
+                if (SPEECH_SIZES.hasOwnProperty(fields[3])) speechSize = SPEECH_SIZES[fields[3]];
+                bubbleMode = fields[4];
+                bubbleSeconds = Math.max(3, Math.min(30, int(fields[5])));
+                bubbleFont = Math.max(.85, Math.min(1.30, Number(fields[6]) / 100));
+                bubbleOpacity = Math.max(.70, Math.min(1, Number(fields[7]) / 100));
+                effectsMode = fields[8];
+                return;
+            }
             if (fields[0] == "appearance_state" && fields.length == 4)
             {
                 applyAppearance(fields[1], fields[2], fields[3]);
@@ -138,7 +166,6 @@ package
             if (fields[0] == "hub_state" && fields.length == 3 &&
                 (fields[1] == "memory" || fields[1] == "messages"))
             {
-                HudTownwhisper.status(fields[1], fields[2]);
                 return;
             }
             if (fields[0] == "compose" && (fields.length == 3 || fields.length == 5) && /^[0-9a-f]{32}$/.test(fields[1]))
@@ -788,7 +815,6 @@ package
             MessengerVisuals.label(composer, "Townwhisper", 29, 66, 144, 15, GOLD);
             button(composer, 356, 22, 38, "×", closeComposer);
             MessengerVisuals.chip(composer, 244, 68, 150, "Оформление", function():void {
-                if (HudTownwhisper.owns(composer)) HudTownwhisper.close();
                 CommunicationManager.PostServerCommand("townwhisper.appearance", "open");
             });
             panelTab(20, 128, 120, "Телефон", tab == 0, function():void { options(fields, 0, false); });
@@ -800,11 +826,7 @@ package
                 var index:int = fields.indexOf(group[row][0], 2);
                 if (index >= 2) option(fields, index, group[row], 175 + row * 60, tab);
             }
-            if (HudTownwhisper.attach(composer, WIDTH, panelHeight, 4))
-            {
-                if (acknowledge) CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-options-received");
-            }
-            else presentPage(acknowledge ? "hud-options-received" : "", null, true, acknowledge);
+            presentPage(acknowledge ? "hud-options-received" : "", null, true, acknowledge);
         }
 
         private static function option(fields:Array, index:int, copy:Array, y:Number, tab:int):void
@@ -1124,7 +1146,7 @@ package
             if (!composer || threadMode || composer.parent != viewport) return;
             var dock:Point = TownwhisperPhoneScreen.dockPoint(viewport);
             var phone:Rectangle = TownwhisperPhoneScreen.openBounds(viewport);
-            var scale:Number = Math.min(1, viewport.stageWidth * .22 / WIDTH, viewport.stageHeight * .30 / panelHeight,
+            var scale:Number = Math.min(Number(speechSize[1]) / WIDTH, viewport.stageWidth * .52 / WIDTH, viewport.stageHeight * .48 / panelHeight,
                                         (dock.y - 12) / panelHeight);
             if (scale <= 0) return;
             var right:Number = viewport.stageWidth - WIDTH * scale - 12;
@@ -1233,7 +1255,6 @@ package
                 input.removeEventListener(KeyboardEvent.KEY_UP, consumeKey);
             }
             viewport.removeEventListener(Event.RESIZE, positionComposer);
-            HudTownwhisper.release(composer);
             if (!replacing) TownwhisperPhoneScreen.discard(composer);
             if (composer.parent) composer.parent.removeChild(composer);
             composer = null;
@@ -1305,34 +1326,38 @@ package
             var accent:uint = colors[0];
             var paper:uint = colors[1];
             var stroke:uint = colors[3];
+            bubbleWidth = int(speechSize[0]);
             speechText = text;
             speechTicket = /^p[0-9a-f]{32}$/.test(ticket) ? ticket : "";
             revealIndex = 0;
             anchor = new Sprite();
             var canReply:Boolean = !player && /^[0-9a-f]{32}$/.test(continuation);
             anchor.mouseEnabled = false;
-            anchor.mouseChildren = canReply;
+            anchor.mouseChildren = canReply || bubbleMode == "manual";
             card = new Sprite();
-            card.mouseEnabled = false;
-            body = MessengerVisuals.label(card, text, 16, 38, BUBBLE_WIDTH - 32, 18, colors[2], true);
+            card.mouseEnabled = bubbleMode == "manual";
+            if (card.mouseEnabled) card.addEventListener(MouseEvent.CLICK, function(event:MouseEvent):void {
+                if (event.target == card) beginExit();
+            });
+            body = MessengerVisuals.label(card, text, 16, 38, bubbleWidth - 32, Math.round(18 * bubbleFont), colors[2], true);
             var textHeight:int = Math.ceil(body.textHeight) + 6;
             body.autoSize = "none";
             body.height = textHeight;
             body.text = player ? text : "";
             var height:int = 48 + textHeight;
             bubbleHeight = height;
-            card.x = -BUBBLE_WIDTH / 2;
+            card.x = -bubbleWidth / 2;
             card.y = -height - 13;
             card.graphics.lineStyle(visualStyle == "contrast" ? 2.5 : 1.5, stroke, .9);
             card.graphics.beginFill(paper, style == "whisper" ? .92 : 1);
-            card.graphics.drawRoundRect(0, 0, BUBBLE_WIDTH, height, style == "shout" ? 9 : style == "thought" ? 42 : 22);
+            card.graphics.drawRoundRect(0, 0, bubbleWidth, height, style == "shout" ? 9 : style == "thought" ? 42 : 22);
             card.graphics.endFill();
             var trim:Shape = new Shape();
-            MessengerVisuals.box(trim.graphics, 12, 8, canReply ? 186 : 270, 24, 10, accent);
+            MessengerVisuals.box(trim.graphics, 12, 8, canReply ? bubbleWidth - 138 : bubbleWidth - 24, 24, 10, accent);
             card.addChild(trim);
             var tail:Shape = new Shape();
             tail.graphics.beginFill(paper);
-            var center:Number = BUBBLE_WIDTH / 2;
+            var center:Number = bubbleWidth / 2;
             if (style == "thought")
             {
                 tail.graphics.drawCircle(center, height + 3, 5);
@@ -1351,12 +1376,12 @@ package
             face.graphics.lineStyle(1.4, 0xFFFFFF);
             face.graphics.drawCircle(23, 23, 7);
             drawMood(face, emotion);
-            card.addChild(face);
+            if (effectsMode != "off") card.addChild(face);
             emotionIcon = face;
-            MessengerVisuals.fit(MessengerVisuals.label(card, "", 36, 11, canReply ? 153 : 240, 15, 0xFFFFFF), speaker);
+            MessengerVisuals.fit(MessengerVisuals.label(card, "", 36, 11, canReply ? bubbleWidth - 174 : bubbleWidth - 63, 15, 0xFFFFFF), speaker);
             if (canReply)
             {
-                var reply:Sprite = MessengerVisuals.chip(card, 213, 6, 100, "Продолжить", function():void {
+                var reply:Sprite = MessengerVisuals.chip(card, bubbleWidth - 111, 6, 100, "Продолжить", function():void {
                     if (reply.parent) reply.parent.removeChild(reply);
                     CommunicationManager.PostServerCommand("townwhisper.continue", "r" + continuation);
                 });
@@ -1374,7 +1399,7 @@ package
                 card.addChild(typing);
                 typingTicks = 0;
             }
-            card.filters = [new DropShadowFilter(3, 90, 0x251A2C, .43, 12, 12)];
+            card.filters = effectsMode == "off" ? [] : [new DropShadowFilter(3, 90, 0x251A2C, effectsMode == "subtle" ? .22 : .43, 12, 12)];
             card.alpha = 0;
             anchor.addChild(card);
             viewport.addChild(anchor);
@@ -1394,11 +1419,14 @@ package
                 revealTimer.addEventListener(TimerEvent.TIMER, typeNext);
                 revealTimer.start();
             }
-            var lifetime:Number = player ? Math.min(6200, Math.max(2300, 1500 + text.length * 21)) :
-                Math.min(canReply ? 18000 : 26000, Math.max(9500, 5000 + text.length * 65));
-            expires = new Timer(lifetime, 1);
-            expires.addEventListener(TimerEvent.TIMER_COMPLETE, beginExit);
-            expires.start();
+            if (bubbleMode != "manual")
+            {
+                var lifetime:Number = bubbleMode == "fixed" ? bubbleSeconds * 1000 :
+                    Math.min(26000, Math.max(6000, 5200 + text.length * 55));
+                expires = new Timer(lifetime, 1);
+                expires.addEventListener(TimerEvent.TIMER_COMPLETE, beginExit);
+                expires.start();
+            }
             CommunicationManager.PostServerCommand("townwhisper.speech_status",
                 player ? "hud-player-speech-bound" : "hud-speech-bound");
             if (canReply)
@@ -1427,13 +1455,13 @@ package
         private static function reveal(event:TimerEvent):void
         {
             var progress:Number = fade.currentCount / 6;
-            card.alpha = 1 - (1 - progress) * (1 - progress);
+            card.alpha = bubbleOpacity * (1 - (1 - progress) * (1 - progress));
             var pulse:Number = progress < .58 ? .8 + .35 * progress / .58 : 1.15 - .15 * (progress - .58) / .42;
             emotionIcon.scaleX = emotionIcon.scaleY = pulse;
             emotionIcon.x = 23 * (1 - pulse);
             emotionIcon.y = 23 * (1 - pulse);
             card.scaleX = card.scaleY = .92 + .08 * progress;
-            card.x = -BUBBLE_WIDTH / 2 * card.scaleX;
+            card.x = -bubbleWidth / 2 * card.scaleX;
             card.y = -bubbleHeight * card.scaleY - 13;
         }
 
@@ -1461,7 +1489,7 @@ package
             if (revealIndex >= speechText.length) revealTimer.stop();
         }
 
-        private static function beginExit(event:TimerEvent):void
+        private static function beginExit(event:TimerEvent = null):void
         {
             fade.removeEventListener(TimerEvent.TIMER, reveal);
             fade = new Timer(35, 6);
@@ -1471,7 +1499,7 @@ package
 
         private static function fadeOut(event:TimerEvent):void
         {
-            card.alpha = 1 - fade.currentCount / 6;
+            card.alpha = bubbleOpacity * (1 - fade.currentCount / 6);
             if (fade.currentCount == 6) { dismissSpeech(); nextSpeech(); }
         }
 

@@ -1,3 +1,4 @@
+# Python 3.7 compatible (The Sims 4 runtime)
 import json
 from uuid import UUID
 
@@ -8,6 +9,13 @@ from townwhisper_ids import MOODLETS
 
 ADULT_AGES = {"YOUNGADULT", "YOUNG_ADULT", "ADULT", "ELDER"}
 MAX_RECORDED = 512
+
+GESTURE_ACTION_MAP = {
+    "hug": "hug",
+    "comfort": "hug",
+    "high_five": "high_five",
+    "joke": "high_five",
+}
 
 
 def claim_outcome(operation_id):
@@ -31,9 +39,13 @@ def claim_outcome(operation_id):
         return False
 
 
-def small_delta(turn, field):
+def clamped_delta(turn, field, bound=5):
     value = turn.get(field)
-    return value if type(value) is int and -2 <= value <= 2 else 0
+    return value if type(value) is int and -bound <= value <= bound else 0
+
+
+def small_delta(turn, field):
+    return clamped_delta(turn, field, bound=5)
 
 
 def are_adults(*participants):
@@ -43,47 +55,82 @@ def are_adults(*participants):
 def apply_outcome(actor, recipient, turn, weighted=False, branch=None, actions=False):
     if actor is recipient:
         return None
-    action = turn.get("action") if actions else None
-    if action not in ("hug", "high_five"):
-        action = None
-    friendship, romance = (small_delta(turn, field) for field in ("friendship_delta", "romance_delta"))
+    raw_action = turn.get("action") if actions else None
+    gesture = GESTURE_ACTION_MAP.get(raw_action)
+    world_cmd = turn.get("world_command") if actions else None
+    friendship = clamped_delta(turn, "friendship_delta", bound=5)
+    romance = clamped_delta(turn, "romance_delta", bound=5)
     emotion = turn.get("emotion")
     emotion = emotion if isinstance(emotion, str) else None
-    if not (action or friendship or romance or emotion in MOODLETS) or not claim_outcome(turn["operation_id"]):
+    intensity = turn.get("emotion_intensity", 1)
+    intensity = intensity if type(intensity) is int and 1 <= intensity <= 3 else 1
+
+    if not (gesture or world_cmd or friendship or romance or emotion in MOODLETS) or not claim_outcome(turn["operation_id"]):
         return None
 
-    if action:
+    action_status = None
+    if isinstance(world_cmd, dict):
+        from townwhisper_world_actions import dispatch_world_command
+
+        action_status = dispatch_world_command(actor, recipient, world_cmd)
+    elif gesture:
         from townwhisper_in_person import try_speech_action
 
-        if not try_speech_action(action, recipient.get_sim_instance(), actor.get_sim_instance()):
+        ok = try_speech_action(gesture, recipient.get_sim_instance(), actor.get_sim_instance())
+        if not ok:
             return "rejected"
+        action_status = "queued"
 
     try:
-        apply_relationship_effects(actor, recipient, turn, friendship, romance, emotion, weighted, branch)
+        apply_relationship_effects(
+            actor, recipient, turn, friendship, romance, emotion, weighted, branch, intensity=intensity
+        )
     except (AttributeError, TypeError, ValueError, RuntimeError) as error:
         log("OUTCOME_ERROR", "Не удалось применить последствия реплики", type(error).__name__)
-    return "queued" if action else None
+    return action_status
 
 
-
-def apply_phone_relationship(actor, recipient, turn, branch):
+def apply_phone_relationship(actor, recipient, turn, branch, allow_moodlets=False, allow_group_visit=True):
     from relationships.relationship_track import RelationshipTrack
 
-    friendship, romance = (small_delta(turn, field) for field in ("friendship_delta", "romance_delta"))
-    if actor is recipient or branch is None or not (friendship or romance) or not claim_outcome(turn["operation_id"]):
+    friendship = clamped_delta(turn, "friendship_delta", bound=5)
+    romance = clamped_delta(turn, "romance_delta", bound=5)
+    emotion = turn.get("emotion") if allow_moodlets else None
+    intensity = turn.get("emotion_intensity", 1)
+    phone_emotion = emotion if (allow_moodlets and isinstance(intensity, int) and intensity >= 2) else None
+    world_cmd = turn.get("world_command") if allow_group_visit else None
+    has_group_visit = isinstance(world_cmd, dict) and world_cmd.get("intent") == "visit_with_group"
+
+    if actor is recipient or branch is None or not (friendship or romance or phone_emotion or has_group_visit):
+        return None
+    if not claim_outcome(turn["operation_id"]):
         return None
 
-    # SMS may affect relationship tracks. It never queues a gesture or adds a moodlet.
+    if has_group_visit:
+        from townwhisper_world_actions import dispatch_world_command
+        dispatch_world_command(actor, recipient, world_cmd)
+
     tracker = recipient.relationship_tracker
     tracks = RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK
     before = tuple(tracker.get_relationship_score(actor.sim_id, track=track) for track in tracks)
-    apply_relationship_effects(actor, recipient, {"operation_id": turn["operation_id"]},
-                               friendship, romance, None, True, branch)
-    return tuple(tracker.get_relationship_score(actor.sim_id, track=track) - score
-                 for track, score in zip(tracks, before))
+    apply_relationship_effects(
+        actor,
+        recipient,
+        {"operation_id": turn["operation_id"], "importance": turn.get("importance")},
+        friendship,
+        romance,
+        phone_emotion,
+        False,
+        branch,
+        intensity=intensity if isinstance(intensity, int) else 1,
+    )
+    return tuple(
+        tracker.get_relationship_score(actor.sim_id, track=track) - score
+        for track, score in zip(tracks, before)
+    )
 
 
-def apply_relationship_effects(actor, recipient, turn, friendship, romance, emotion, weighted, branch):
+def apply_relationship_effects(actor, recipient, turn, friendship, romance, emotion, weighted, branch, intensity=1):
     import services
     from relationships.relationship_track import RelationshipTrack
     from sims4.resources import Types
@@ -91,7 +138,9 @@ def apply_relationship_effects(actor, recipient, turn, friendship, romance, emot
     adults = are_adults(actor, recipient)
     moodlet = MOODLETS.get(emotion) if emotion != "flirt" or adults else None
     tracker = recipient.relationship_tracker
-    if not adults or (romance and tracker.get_relationship_score(actor.sim_id, track=RelationshipTrack.ROMANCE_TRACK) <= 0):
+    if not adults or (
+        romance and tracker.get_relationship_score(actor.sim_id, track=RelationshipTrack.ROMANCE_TRACK) <= 0
+    ):
         romance = 0
     if emotion == "flirt" and not adults:
         friendship = 0
@@ -101,9 +150,17 @@ def apply_relationship_effects(actor, recipient, turn, friendship, romance, emot
         from townwhisper_weight import reserve_effect
 
         day = int(services.game_clock_service().now().absolute_days())
-        amounts = reserve_effect(local_data_path("weighted-outcomes.json"), branch, day,
-                                 (actor.sim_id, recipient.sim_id), turn["operation_id"],
-                                 friendship, romance, turn.get("importance"), emotion)
+        amounts = reserve_effect(
+            local_data_path("weighted-outcomes.json"),
+            branch,
+            day,
+            (actor.sim_id, recipient.sim_id),
+            turn["operation_id"],
+            friendship,
+            romance,
+            turn.get("importance"),
+            emotion,
+        )
         if amounts is None:
             return
         friendship, romance = amounts

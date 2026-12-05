@@ -10,7 +10,7 @@ from townwhisper_branch import local_data_path
 from townwhisper_slice import dev_enabled
 
 
-BUILD = "0.4.7-visit-text"
+BUILD = "1.3.1"
 _LIMIT = 128 * 1024
 _events = deque(maxlen=20)
 _lock = RLock()

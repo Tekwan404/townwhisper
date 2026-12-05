@@ -77,7 +77,8 @@ class AutonomyTests(unittest.TestCase):
         observations = ContactObservations()
 
         def tick(minute, *contacts):
-            return list(observations.sample(minute, contacts))
+            result = observations.sample(minute, contacts)
+            return [result] if result else []
 
         self.assertEqual(tick(420, (1, (20, 0), "happy")), [])
         self.assertEqual(tick(425, (1, (25, 0), "happy")), [(1, "relationship_shift")])

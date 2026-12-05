@@ -60,7 +60,8 @@ def exchange_scene(turns, token, port=8765):
 def validate_reply(data, payload):
     if (
         not isinstance(data, dict)
-        or set(data) - {"emotion", "action", "memory", "importance", "friendship_delta", "romance_delta", "plan"}
+        or set(data) - {"emotion", "action", "memory", "importance", "friendship_delta", "romance_delta", "plan",
+                        "thought", "emotion_intensity", "mood_reason_hint", "world_command"}
         != {"schema_version", "operation_id", "source", "reply"}
         or data["operation_id"] != payload["operation_id"]
         or data["schema_version"] != 1
@@ -68,7 +69,7 @@ def validate_reply(data, payload):
         or not isinstance(data["reply"], str)
         or not 1 <= len(data["reply"].strip()) <= 400
         or data.get("action", "none") not in ("none", "hug", "high_five")
-        or any(type(data.get(field, 0)) is not int or not -2 <= data.get(field, 0) <= 2
+        or any(type(data.get(field, 0)) is not int or not -5 <= data.get(field, 0) <= 5
                for field in ("friendship_delta", "romance_delta"))
     ):
         raise ValueError("Invalid dialogue response")

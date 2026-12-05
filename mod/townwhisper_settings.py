@@ -1,3 +1,4 @@
+# Python 3.7 compatible (The Sims 4 runtime)
 import json
 import uuid
 
@@ -14,12 +15,51 @@ APPEARANCE_FIELDS = {
     "phone_size": ("standard", "compact", "large"),
     "bubble_style": ("paper", "night", "contrast"),
 }
-DEFAULTS = {
-    "messenger_replaces_stock": True, "bubbles": True, "autonomy": False, "actions": False, "weighted_outcomes": False,
-    "story_notes": False, "memory_panel": False, "promises": False, "invitations": True, "contextual_autonomy": False,
-    "ordinary_socials": False, "phone_messages": False, "phone_initiative": False, "autonomy_limit": 3, "reply_language": "auto",
-    **{key: choices[0] for key, choices in APPEARANCE_FIELDS.items()},
+
+UI_DISPLAY_ENUMS = {
+    "dialogue_size": ("compact", "standard", "wide", "large"),
+    "bubble_duration_mode": ("auto", "fixed", "manual"),
+    "hud_position": ("top_left", "mid_left", "bottom_left", "top_right", "hidden"),
+    "effects_mode": ("full", "subtle", "off"),
 }
+
+DEFAULTS = {
+    "messenger_replaces_stock": True,
+    "bubbles": True,
+    "autonomy": True,
+    "actions": True,
+    "weighted_outcomes": True,
+    "story_notes": True,
+    "memory_panel": True,
+    "promises": True,
+    "invitations": True,
+    "contextual_autonomy": True,
+    "ordinary_socials": False,
+    "phone_messages": True,
+    "phone_initiative": True,
+    "phone_moodlets": True,
+    "show_thoughts": True,
+    "gossip_enabled": True,
+    "memory_reflections": True,
+    "economy_transfers": True,
+    "wickedwhims_enabled": False,
+    "coop_enabled": True,
+    "autonomy_limit": 4,
+    "autonomy_cooldown": 120,
+    "drama_level": "normal",
+    "reply_language": "auto",
+    "phone_theme": "dusk",
+    "phone_size": "standard",
+    "bubble_style": "paper",
+    "dialogue_size": "standard",
+    "bubble_duration_mode": "auto",
+    "bubble_duration_sec": 12,
+    "font_scale": 100,
+    "bubble_opacity": 96,
+    "hud_position": "mid_left",
+    "effects_mode": "full",
+}
+
 _session = None
 _appearance_session = None
 
@@ -27,12 +67,24 @@ _appearance_session = None
 def valid_value(key, value):
     if key in APPEARANCE_FIELDS:
         return value in APPEARANCE_FIELDS[key]
+    if key in UI_DISPLAY_ENUMS:
+        return value in UI_DISPLAY_ENUMS[key]
     if key == "reply_language":
         return value in ("auto", "ru", "en")
+    if key == "drama_level":
+        return value in ("low", "normal", "high")
     if key == "ordinary_socials":
         return value is False
     if key == "autonomy_limit":
         return type(value) is int and 0 <= value <= 12
+    if key == "autonomy_cooldown":
+        return type(value) is int and 30 <= value <= 600
+    if key == "bubble_duration_sec":
+        return type(value) is int and 3 <= value <= 30
+    if key == "font_scale":
+        return type(value) is int and 85 <= value <= 130
+    if key == "bubble_opacity":
+        return type(value) is int and 70 <= value <= 100
     return key in DEFAULTS and type(value) is bool
 
 
@@ -44,7 +96,10 @@ def load_settings():
         saved = {}
     if not isinstance(saved, dict):
         saved = {}
-    return {key: saved[key] if valid_value(key, saved.get(key)) else default for key, default in DEFAULTS.items()}
+    return {
+        key: saved[key] if valid_value(key, saved.get(key)) else default
+        for key, default in DEFAULTS.items()
+    }
 
 
 def get_setting(key):
@@ -58,7 +113,7 @@ def write_settings(settings):
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         pending = path.with_suffix(".tmp")
-        pending.write_text(json.dumps(settings), encoding="utf-8")
+        pending.write_text(json.dumps(settings, indent=2), encoding="utf-8")
         pending.replace(path)
         return True
     except OSError:
@@ -115,8 +170,12 @@ def appearance(command: str = "", _connection=None):
             return current(actor, zone)
 
         if command == "sync":
-            send_widget_frame(actor, encode_hud(HUD_DIALOGUE_PREFIX, "appearance_state", *get_appearance()),
-                              valid, HUD_DIALOGUE_PREFIX)
+            send_widget_frame(
+                actor,
+                encode_hud(HUD_DIALOGUE_PREFIX, "appearance_state", *get_appearance()),
+                valid,
+                HUD_DIALOGUE_PREFIX,
+            )
             return
         from townwhisper_phone import phone_home
 
@@ -156,6 +215,40 @@ def appearance(command: str = "", _connection=None):
         send_widget_frame(actor, frame, valid_session, HUD_DIALOGUE_PREFIX)
 
 
+@sims4.commands.Command("townwhisper.sync_ui", command_type=sims4.commands.CommandType.Live)
+def sync_ui(_connection=None):
+    from phase0_dialogue import read_local_token, valid_token
+    from townwhisper_forms import service_request
+    from townwhisper_native_speech import send_widget_frame
+    from townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, encode_hud
+
+    actor, zone = services.active_sim_info(), services.current_zone()
+    if actor is None or zone is None:
+        return
+    keys = ("hud_position", "phone_theme", "dialogue_size", "bubble_duration_mode",
+            "bubble_duration_sec", "font_scale", "bubble_opacity", "effects_mode")
+
+    def valid():
+        return current(actor, zone)
+
+    def render(remote):
+        settings = load_settings()
+        if remote:
+            for key in keys:
+                value = remote.get("theme" if key == "phone_theme" else key)
+                if valid_value(key, value):
+                    settings[key] = value
+            write_settings(settings)
+        frame = encode_hud(HUD_DIALOGUE_PREFIX, "studio_ui", *(settings[key] for key in keys))
+        send_widget_frame(actor, frame, valid, HUD_DIALOGUE_PREFIX)
+
+    token = read_local_token()
+    if valid_token(token):
+        service_request(actor, "/v1/studio/game-ui-settings", {}, token, valid, render, timeout=4)
+    else:
+        render(None)
+
+
 def current(actor, zone):
     return services.current_zone() is zone and services.active_sim_info() is actor
 
@@ -167,9 +260,9 @@ def set_game_option(session: str = "", key: str = "", value: str = "", _connecti
     _, actor, zone = _session
     if not current(actor, zone):
         return
-    if key == "reply_language":
+    if key in ("reply_language", "drama_level") or key in UI_DISPLAY_ENUMS:
         parsed = value
-    elif key == "autonomy_limit" and value.isascii() and value.isdecimal() and len(value) <= 2:
+    elif key in ("autonomy_limit", "autonomy_cooldown", "bubble_duration_sec", "font_scale", "bubble_opacity") and value.isascii() and value.isdecimal() and len(value) <= 3:
         parsed = int(value)
     else:
         parsed = {"0": False, "1": True}.get(value) if type(DEFAULTS.get(key)) is bool else None

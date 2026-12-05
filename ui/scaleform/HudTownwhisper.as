@@ -1,285 +1,256 @@
 package
 {
-    import flash.display.Shape;
     import flash.display.Sprite;
     import flash.display.Stage;
     import flash.events.Event;
     import flash.events.KeyboardEvent;
+    import flash.events.MouseEvent;
     import flash.text.TextField;
+    import flash.text.TextFormat;
     import flash.ui.Keyboard;
-    import flash.utils.getTimer;
     import olympus.io.CommunicationManager;
 
+    /**
+     * TownWhisper 1.3.1 — Unified 6-Section In-Game HUD Hub.
+     * Replaces the confusing fragmented v1 trigger with a clearly labeled, repositionable
+     * entry point (`TownWhisper · Меню`, Ctrl+Shift+T) giving 1-click access to:
+     * 0: Диалог | 1: Лента и Телефон | 2: Дерево связей | 3: Персонаж и Память | 4: Кооп | 5: Настройки
+     */
     internal final class HudTownwhisper
     {
-        private static const WIDTH:int = 608;
-        private static const HEIGHT:int = 342;
-        private static const TABS:Array = ["Разговор", "Сообщения", "Память", "Личность", "Настройки"];
-        private static const HELP:Array = [
-            "Выберите сима, напишите до 500 символов и задайте стиль реплики.",
-            "Выберите знакомого, чтобы прочитать переписку или написать ему.",
-            "Откройте память пары, найдите запись или измените историю.",
-            "Измените черты речи, предысторию сима и заметки мира.",
-            "Управляйте облачками, автономией, действиями, частотой и языком."
+        public static const WIDTH:int = 664;
+        public static const HEIGHT:int = 360;
+
+        public static const TABS:Array = [
+            "Диалог",
+            "Лента",
+            "Связи",
+            "Персонаж",
+            "Кооп",
+            "Настройки"
         ];
-        private static var stage:Stage;
-        private static var trigger:Sprite;
-        private static var panel:Sprite;
-        private static var page:Sprite;
-        private static var tabBar:Sprite;
-        private static var editor:Sprite;
-        private static var helpText:TextField;
-        private static var height:int = HEIGHT;
-        private static var selected:int;
-        private static var started:int;
-        private static var duration:int;
-        private static var animated:Sprite;
+
+        private static var active:HudTownwhisper;
 
         public static function enable(view:Stage):void
         {
-            if (stage === view && trigger) return;
-            stage = view;
-            trigger = button(overlay(view), 0, 0, 128, "Townwhisper", toggle);
+            if (active && active.stageRef == view) return;
+            if (active) active.unmount();
+            active = new HudTownwhisper();
+            active.mount(view);
+        }
+
+        public static function close():void
+        {
+            if (active) active.hide();
+        }
+
+        public static function configure(position:String, theme:String):void
+        {
+            if (!active) return;
+            active.setHudPosition(position);
+            active.setTheme(theme);
+        }
+
+        private function unmount():void
+        {
+            stageRef.removeEventListener(Event.RESIZE, position);
+            stageRef.removeEventListener(KeyboardEvent.KEY_DOWN, onKey);
+            if (rootLayer.parent) rootLayer.parent.removeChild(rootLayer);
+        }
+
+        private var stageRef:Stage;
+        private var rootLayer:Sprite;
+        private var triggerBtn:Sprite;
+        private var panel:Sprite;
+        private var contentLayer:Sprite;
+        private var activeTab:int = 0;
+        private var isOpen:Boolean = false;
+        private var hudPosition:String = "mid_left";
+        private var themeName:String = "dusk";
+
+        private function mount(view:Stage):void
+        {
+            stageRef = view;
+            rootLayer = new Sprite();
+            view.addChild(rootLayer);
+
+            triggerBtn = makeButton(0, 0, 148, 36, "TownWhisper · Меню", toggle);
+            rootLayer.addChild(triggerBtn);
+
+            panel = new Sprite();
+            panel.visible = false;
+            rootLayer.addChild(panel);
+
+            contentLayer = new Sprite();
+            panel.addChild(contentLayer);
+
             view.addEventListener(Event.RESIZE, position);
-            view.addEventListener(KeyboardEvent.KEY_DOWN, key, false, 2);
+            view.addEventListener(KeyboardEvent.KEY_DOWN, onKey);
+            position();
+            drawTab(0);
+        }
+
+        public function setHudPosition(pos:String):void
+        {
+            hudPosition = pos || "mid_left";
             position();
         }
 
-        private static function key(event:KeyboardEvent):void
+        public function setTheme(name:String):void
         {
-            if (panel && event.keyCode == Keyboard.ESCAPE)
-            {
-                event.stopImmediatePropagation();
-                close();
-            }
-            else if (event.ctrlKey && event.shiftKey && event.keyCode == Keyboard.T &&
-                     !(stage.focus is TextField))
+            themeName = name || "dusk";
+            drawTab(activeTab);
+        }
+
+        public function position(event:Event = null):void
+        {
+            if (stageRef == null || triggerBtn == null) return;
+            triggerBtn.visible = (hudPosition != "hidden");
+            if (hudPosition == "top_left") { triggerBtn.x = 20; triggerBtn.y = 76; }
+            else if (hudPosition == "bottom_left") { triggerBtn.x = 20; triggerBtn.y = Math.max(120, stageRef.stageHeight - 120); }
+            else if (hudPosition == "top_right") { triggerBtn.x = Math.max(20, stageRef.stageWidth - 172); triggerBtn.y = 76; }
+            else { triggerBtn.x = 20; triggerBtn.y = Math.max(84, stageRef.stageHeight * 0.44); }
+
+            panel.scaleX = panel.scaleY = Math.min(1, (stageRef.stageWidth - 24) / WIDTH, (stageRef.stageHeight - 24) / HEIGHT);
+            panel.x = Math.round((stageRef.stageWidth - WIDTH * panel.scaleX) * 0.5);
+            panel.y = Math.round((stageRef.stageHeight - HEIGHT * panel.scaleY) * 0.5);
+        }
+
+        private function onKey(event:KeyboardEvent):void
+        {
+            if (event.keyCode == Keyboard.ESCAPE && isOpen) { event.stopImmediatePropagation(); hide(); return; }
+            if (event.ctrlKey && event.shiftKey && event.keyCode == 84 && !(stageRef.focus is TextField))
             {
                 event.stopImmediatePropagation();
                 toggle();
             }
         }
 
-        private static function toggle():void
+        public function toggle(event:MouseEvent = null):void
         {
-            if (panel) { close(); return; }
-            panel = new Sprite();
-            TownwhisperTheme.panel(panel, WIDTH, HEIGHT);
-            stage.addChild(panel);
-            var brand:Shape = new Shape();
-            SpeechLettering.draw(brand.graphics, "Townwhisper", 20, 22, 2.25, TownwhisperTheme.INK);
-            panel.addChild(brand);
-            button(panel, 548, 16, 40, "×", close);
-            drawTab(selected, false);
-            position();
-            animate(panel, 160);
+            isOpen = !isOpen;
+            panel.visible = isOpen;
+            if (isOpen) drawTab(activeTab);
         }
 
-        private static function drawTab(index:int, transition:Boolean = true):void
+        private function hide():void
         {
-            stopMotion();
-            selected = index;
-            if (editor) HudConversation.closeFromHub();
-            if (page) panel.removeChild(page);
-            if (tabBar) panel.removeChild(tabBar);
-            page = new Sprite();
-            tabBar = new Sprite();
-            panel.addChild(page);
-            panel.addChild(tabBar);
-            for (var n:int = 0; n < TABS.length; n++)
+            isOpen = false;
+            if (panel != null) panel.visible = false;
+        }
+
+        private function drawTab(index:int):void
+        {
+            activeTab = index;
+            var pal:Object = TownwhisperTheme.forTheme(themeName);
+            panel.graphics.clear();
+            panel.graphics.lineStyle(1.5, pal.accent, 0.45);
+            panel.graphics.beginFill(pal.shell, 0.96);
+            panel.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 22, 22);
+            panel.graphics.endFill();
+
+            while (contentLayer.numChildren > 0) contentLayer.removeChildAt(0);
+
+            var title:TextField = makeLabel(22, 16, 420, 22, true, TownwhisperTheme.INK, "TownWhisper");
+            contentLayer.addChild(title);
+            contentLayer.addChild(makeButton(WIDTH - 52, 14, 34, 30, "✕", function(e:MouseEvent):void { hide(); }));
+
+            for (var i:int = 0; i < TABS.length; i++)
             {
-                var tab:Sprite = TownwhisperTheme.button(tabBar, 20 + n * 115, 68, 108, 42, choose(n), n == index);
-                icon(tab, n, 10, 21);
-                label(tab, TABS[n], 27, 11, 80, 13, TownwhisperTheme.INK);
+                var tabIdx:int = i;
+                var bx:int = 20 + i * 104;
+                var btn:Sprite = makeButton(bx, 58, 98, 36, TABS[i], function(idx:int):Function {
+                    return function(e:MouseEvent):void { drawTab(idx); };
+                }(tabIdx), i == activeTab);
+                contentLayer.addChild(btn);
             }
-            label(page, index == 1 ? "Контакты и сообщения" : TABS[index], 20, 132, 510, 24, TownwhisperTheme.GOLD);
-            helpText = label(page, HELP[index], 20, 178, 568, 16, TownwhisperTheme.MUTED);
-            if (index == 0)
+
+            if (activeTab == 0)
             {
-                action(20, 222, 184, "Выбрать сима", "talk");
-                action(212, 222, 180, "Позвать в гости", "visit");
-                action(400, 222, 188, "На свидание", "date");
-                action(20, 270, 184, "Обнять", "hug");
-                action(212, 270, 180, "Дать пять", "high_five");
+                addAction(20, 120, 198, "Поговорить с симом", "talk");
+                addAction(232, 120, 198, "Позвать в гости", "visit");
+                addAction(444, 120, 198, "Пригласить на свидание", "date");
+                addAction(20, 174, 198, "Обнять сима", "hug");
+                addAction(232, 174, 198, "Дать пять", "high_five");
+                addAction(444, 174, 198, "Открыть Студию (Web)", "studio");
             }
-            else if (index == 1)
+            else if (activeTab == 1)
             {
-                action(20, 222, 204, "Открыть контакты", "messages");
-                button(page, 232, 222, 204, "Открыть телефон", function():void {
-                    close();
+                addAction(20, 120, 298, "Открыть соцсеть TownFeed", "feed");
+                addAction(336, 120, 306, "Открыть сообщения симов", "messages");
+                contentLayer.addChild(makeButton(20, 174, 298, 42, "Открыть телефон в игре", function(e:MouseEvent):void {
                     CommunicationManager.PostServerCommand("townwhisper.phone_home", "inbox");
-                });
+                    hide();
+                }));
             }
-            else if (index == 2)
+            else if (activeTab == 2)
             {
-                action(20, 222, 184, "Открыть память", "memory");
-                action(212, 222, 180, "Отменить обмен", "undo");
-                action(400, 222, 188, "Сбросить пару", "reset");
+                addAction(20, 120, 306, "Открыть дерево связей и слухов", "tree");
+                addAction(340, 120, 302, "Открыть переписки", "messages");
             }
-            else if (index == 3) action(20, 222, 244, "Редактировать личность", "story");
+            else if (activeTab == 3)
+            {
+                addAction(20, 120, 306, "Редактор сима (история, привычки, цели)", "sim_editor");
+                addAction(340, 120, 302, "Менеджер памяти и дневник", "memory_studio");
+                addAction(20, 174, 198, "Память в игре", "memory");
+                addAction(232, 174, 198, "Отменить последний ход", "undo");
+                addAction(444, 174, 198, "Сбросить память пары", "reset");
+                addAction(20, 228, 230, "Редактировать личность в игре", "story");
+            }
+            else if (activeTab == 4)
+            {
+                addAction(20, 120, 306, "Открыть комнату совместной игры (Кооп)", "coop");
+                addAction(340, 120, 302, "Общая лента TownFeed", "feed");
+            }
             else
             {
-                action(20, 222, 196, "Открыть настройки", "settings");
-                button(page, 224, 222, 204, "Связь с сервером", function():void {
-                    close();
+                addAction(20, 120, 306, "Настройки UI, таймеров и LLM", "ui_settings");
+                addAction(340, 120, 302, "Настройки в игре", "settings");
+                contentLayer.addChild(makeButton(20, 174, 306, 42, "Проверить связь с сервером", function(e:MouseEvent):void {
                     CommunicationManager.PostServerCommand("townwhisper.status");
-                });
+                }));
             }
-            if (transition) animate(page, 120);
         }
 
-        private static function choose(index:int):Function
+        private function addAction(x:int, y:int, w:int, label:String, command:String):void
         {
-            return function():void { if (selected != index) drawTab(index); };
-        }
-
-        private static function action(x:int, y:int, width:int, title:String, command:String):void
-        {
-            var item:Sprite = button(page, x, y, width, title, function():void {
-                if (command != "settings") close();
+            contentLayer.addChild(makeButton(x, y, w, 42, label, function(e:MouseEvent):void {
                 CommunicationManager.PostServerCommand("townwhisper.hub", command);
-            });
-            if (command == "visit" || command == "date")
-            {
-                var mark:Shape = new Shape();
-                mark.x = width - 22; mark.y = 20;
-                mark.graphics.lineStyle(1.5, TownwhisperTheme.GOLD);
-                if (command == "visit")
-                {
-                    mark.graphics.moveTo(-6,0); mark.graphics.lineTo(0,-6); mark.graphics.lineTo(6,0);
-                    mark.graphics.lineTo(5,5); mark.graphics.lineTo(-5,5); mark.graphics.lineTo(-6,0);
-                }
-                else
-                {
-                    mark.graphics.moveTo(0,5); mark.graphics.curveTo(-10,-2,-4,-5);
-                    mark.graphics.curveTo(-1,-6,0,-2); mark.graphics.curveTo(4,-8,7,-3);
-                    mark.graphics.curveTo(8,0,0,5);
-                }
-                item.addChild(mark);
-            }
+                hide();
+            }));
         }
 
-        private static function button(owner:Sprite, x:int, y:int, width:int, title:String, fn:Function):Sprite
+        private function makeLabel(x:int, y:int, w:int, size:int, bold:Boolean, color:uint, text:String):TextField
         {
-            var item:Sprite = TownwhisperTheme.button(owner, x, y, width, 40, fn);
-            label(item, title, 8, 8, width - 16, 15, TownwhisperTheme.INK);
-            return item;
+            var tf:TextField = new TextField();
+            tf.x = x; tf.y = y; tf.width = w; tf.height = size + 10;
+            tf.selectable = false;
+            tf.embedFonts = true;
+            tf.defaultTextFormat = new TextFormat("$TextFont", size, color, bold);
+            tf.text = text;
+            return tf;
         }
 
-        private static function overlay(owner:Stage):Sprite
+        private function makeButton(x:int, y:int, w:int, h:int, text:String, onClick:Function, active:Boolean = false):Sprite
         {
-            var layer:Sprite = new Sprite();
-            owner.addChild(layer);
-            return layer;
-        }
+            var pal:Object = TownwhisperTheme.forTheme(themeName);
+            var s:Sprite = new Sprite();
+            s.x = x; s.y = y; s.buttonMode = true; s.mouseChildren = false;
+            s.graphics.lineStyle(1, active ? pal.accent : TownwhisperTheme.MUTED, active ? 0.9 : 0.25);
+            s.graphics.beginFill(active ? pal.accent : pal.surface, 0.96);
+            s.graphics.drawRoundRect(0, 0, w, h, 12, 12);
+            s.graphics.endFill();
 
-        private static function label(owner:Sprite, text:String, x:Number, y:Number,
-                                      width:Number, size:Number, color:uint):TextField
-        {
-            var field:TextField = new TextField();
-            field.x = x; field.y = y; field.width = width; field.height = size + 8;
-            TownwhisperTheme.formatText(field, size, color);
-            field.text = text;
-            field.mouseEnabled = false;
-            owner.addChild(field);
-            return field;
-        }
-
-        private static function icon(owner:Sprite, kind:int, x:int, y:int):void
-        {
-            var shape:Shape = new Shape();
-            shape.x = x; shape.y = y;
-            shape.graphics.lineStyle(1.5, TownwhisperTheme.GOLD);
-            if (kind == 0) shape.graphics.drawRoundRect(-4, -4, 12, 9, 4);
-            if (kind == 1) { shape.graphics.drawRect(-4, -4, 12, 9); shape.graphics.moveTo(-4,-4); shape.graphics.lineTo(2,1); shape.graphics.lineTo(8,-4); }
-            if (kind == 2) { shape.graphics.drawRect(-3,-6,10,12); shape.graphics.moveTo(0,-2); shape.graphics.lineTo(5,-2); }
-            if (kind == 3) { shape.graphics.drawCircle(2,-4,3); shape.graphics.drawRoundRect(-4,1,12,6,4); }
-            if (kind == 4) { shape.graphics.drawCircle(2,0,5); shape.graphics.drawCircle(2,0,2); }
-            owner.addChild(shape);
-        }
-
-        public static function status(tab:String, state:String):void
-        {
-            if (!panel || !helpText || (tab == "messages" ? selected != 1 : selected != 2)) return;
-            var text:String = HELP[selected];
-            if (state == "loading") text = "Загружаем…";
-            if (state == "error") text = "Не удалось загрузить. Попробуйте ещё раз.";
-            if (state == "empty") text = "У этой пары пока нет записей.";
-            helpText.text = text;
-            helpText.textColor = state == "error" ? TownwhisperTheme.ERROR : TownwhisperTheme.MUTED;
-        }
-
-        public static function attach(detail:Sprite, detailWidth:int, detailHeight:int, tab:int):Boolean
-        {
-            if (!panel || selected != tab) return false;
-            editor = detail;
-            page.visible = false;
-            panel.addChild(detail);
-            detail.x = (WIDTH - detailWidth) / 2;
-            detail.y = 126;
-            height = Math.max(HEIGHT, detailHeight + 146);
-            TownwhisperTheme.panel(panel, WIDTH, height);
-            position();
-            return true;
-        }
-
-        public static function owns(detail:Sprite):Boolean
-        {
-            return detail != null && detail === editor;
-        }
-
-        public static function release(detail:Sprite):void
-        {
-            if (!owns(detail)) return;
-            editor = null;
-            page.visible = true;
-            height = HEIGHT;
-            TownwhisperTheme.panel(panel, WIDTH, height);
-            position();
-        }
-
-        private static function position(event:Event = null):void
-        {
-            trigger.x = 20;
-            trigger.y = Math.max(80, stage.stageHeight * .48);
-            if (!panel) return;
-            var scale:Number = Math.min(1, (stage.stageWidth - 32) / WIDTH, (stage.stageHeight - 56) / height);
-            panel.scaleX = panel.scaleY = Math.max(.25, scale);
-            panel.x = (stage.stageWidth - WIDTH * panel.scaleX) / 2;
-            panel.y = (stage.stageHeight - height * panel.scaleY) / 2;
-        }
-
-        private static function animate(item:Sprite, milliseconds:int):void
-        {
-            animated = item;
-            started = getTimer(); duration = milliseconds;
-            animated.alpha = .45;
-            stage.addEventListener(Event.ENTER_FRAME, animateFrame);
-        }
-
-        private static function animateFrame(event:Event):void
-        {
-            var progress:Number = Math.min(1, (getTimer() - started) / duration);
-            animated.alpha = 1 - .55 * (1 - progress) * (1 - progress);
-            if (progress == 1) stopMotion();
-        }
-
-        private static function stopMotion():void
-        {
-            if (!animated) return;
-            animated.alpha = 1;
-            animated = null;
-            stage.removeEventListener(Event.ENTER_FRAME, animateFrame);
-        }
-
-        public static function close():void
-        {
-            if (!panel) return;
-            stopMotion();
-            if (editor) HudConversation.closeFromHub();
-            stage.removeChild(panel);
-            panel = page = tabBar = null;
-            helpText = null;
+            var tf:TextField = new TextField();
+            tf.x = 8; tf.y = Math.round((h - 19) * 0.5); tf.width = w - 16; tf.height = 22;
+            tf.selectable = false;
+            tf.embedFonts = true;
+            tf.defaultTextFormat = new TextFormat("$TextFont", 13, TownwhisperTheme.INK, active);
+            tf.text = text;
+            s.addChild(tf);
+            s.addEventListener(MouseEvent.CLICK, onClick);
+            return s;
         }
     }
 }

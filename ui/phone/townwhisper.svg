@@ -1,5 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect x="3" y="3" width="58" height="58" rx="18" fill="#60405f"/>
-  <path d="M15 29a17 13 0 1 1 17 13h-4l-9 7 2-10a12 12 0 0 1-6-10Z" fill="#ffcaad"/>
-  <path d="M26 30h12m-12 5h8" stroke="#60405f" stroke-width="2.5" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="tw-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2d5b50"/>
+      <stop offset="100%" stop-color="#142622"/>
+    </linearGradient>
+    <linearGradient id="tw-gold" x1="20" y1="14" x2="44" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fbe6be"/>
+      <stop offset="55%" stop-color="#f0c884"/>
+      <stop offset="100%" stop-color="#c9974c"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="18" fill="url(#tw-bg)" stroke="#f5d29c" stroke-opacity="0.35" stroke-width="1.5"/>
+  <!-- Stylized speech whisper + plumbob facet -->
+  <path d="M32 13L45 29.5C45 37.5 39.2 43.5 32 43.5C29.8 43.5 27.8 42.9 26 42L19 46L21.2 38.6C19.8 36.2 19 33 19 29.5L32 13Z" fill="url(#tw-gold)" fill-opacity="0.16" stroke="url(#tw-gold)" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M32 18.5L38.5 29.5L32 39L25.5 29.5L32 18.5Z" fill="url(#tw-gold)"/>
+  <path d="M32 18.5V39M25.5 29.5H38.5" stroke="#172320" stroke-opacity="0.35" stroke-width="1.2"/>
 </svg>
