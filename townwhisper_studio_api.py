@@ -527,15 +527,10 @@ def build_studio_router(
         authorize_ui(x_townwhisper_token)
         provider = get_provider()
         if provider is not None:
-            if data.base_url:
-                try:
-                    url, _ = validate_base_url(data.base_url)
-                except (RuntimeError, ValueError):
-                    raise HTTPException(422, "Некорректный адрес провайдера.") from None
-                if url != provider.base_url:
-                    raise HTTPException(409, "Адрес провайдера меняется в настройках сервера.")
             if data.preset and data.preset in PROVIDER_PRESETS:
                 provider.preset = data.preset
+            if data.base_url and data.base_url.strip().rstrip("/") != provider.base_url:
+                raise HTTPException(400, "Смена URL провайдера с прежним API-ключом запрещена; задайте новый URL и ключ в .env")
             if data.model:
                 provider.model = data.model
             if data.fast_model is not None:
@@ -561,6 +556,15 @@ def build_studio_router(
             value = getattr(data, key)
             if value is not None:
                 runtime_flags[key] = value
+        async with get_conn() as conn:
+            import json as _json
+            await conn.execute(
+                """INSERT INTO townwhisper_runtime_config (config_key, payload, updated_at)
+                   VALUES ('runtime_settings', %s::jsonb, now())
+                   ON CONFLICT (config_key) DO UPDATE SET payload = EXCLUDED.payload, updated_at = now()""",
+                (_json.dumps(runtime_flags),),
+            )
+            await conn.commit()
         return {"saved": True}
 
     @router.post("/ping")

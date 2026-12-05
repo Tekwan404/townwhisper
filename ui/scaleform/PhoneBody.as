@@ -1,86 +1,119 @@
 package
 {
-    import flash.display.GradientType;
-    import flash.display.Graphics;
     import flash.display.Shape;
-    import flash.geom.Matrix;
-    import flash.filters.DropShadowFilter;
 
+    /**
+     * TownWhisper 1.3.1 — Redesigned In-Game Scaleform Phone Chassis & Vector App Glyphs.
+     * Matches the Dusk / Sunrise / Rain visual craft system directly inside The Sims 4 phone (380x618).
+     */
     internal final class PhoneBody
     {
         public static const WIDTH:int = 380;
         public static const HEIGHT:int = 618;
         public static const SCREEN_TOP:int = 25;
 
-        public static function frame():Shape
+        public static function frame(themeName:String = "dusk"):Shape
         {
-            var shell:Shape = new Shape();
-            var g:Graphics = shell.graphics;
-            var look:Object = TownwhisperTheme.palette;
-            var metal:Matrix = new Matrix();
-            metal.createGradientBox(WIDTH, HEIGHT, Math.PI * .34);
-            MessengerVisuals.box(g, 0, 110, 8, 41, 5, look.edge);
-            MessengerVisuals.box(g, 0, 163, 8, 26, 5, look.edge);
-            MessengerVisuals.box(g, WIDTH - 8, 132, 8, 47, 5, look.edge);
-            g.lineStyle(1, look.edge, .85);
-            g.beginGradientFill(GradientType.LINEAR, [look.edge, look.shell, look.edge],
-                                [1, 1, 1], [0, 112, 255], metal);
-            g.drawRoundRect(3, 0, WIDTH - 6, HEIGHT, 42);
-            g.endFill();
-            g.lineStyle();
-            MessengerVisuals.box(g, 7, 4, WIDTH - 14, HEIGHT - 8, 37, 0x101719);
-            g.beginGradientFill(GradientType.LINEAR, look.gradient, [1, 1, 1], [0, 126, 255], metal);
-            g.drawRoundRect(10, SCREEN_TOP, WIDTH - 20, MessengerVisuals.HEIGHT, 26);
-            g.endFill();
-            g.lineStyle(1, 0xFFFFFF, .16);
-            g.moveTo(20, 24);
-            g.lineTo(WIDTH - 20, 24);
-            g.lineStyle();
-            MessengerVisuals.box(g, 173, 11, 34, 3, 3, look.edge);
-            g.beginFill(0x567078);
-            g.drawCircle(215, 12.5, 2.5);
-            g.endFill();
-            shell.filters = [new DropShadowFilter(7, 90, 0x101626, .65, 16, 16)];
-            return shell;
+            var pal:Object = TownwhisperTheme.palette(themeName);
+            var s:Shape = new Shape();
+
+            // Outer anodized metallic bezel
+            s.graphics.lineStyle(2, pal.accent, 0.35);
+            s.graphics.beginFill(pal.shell, 0.98);
+            s.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 38, 38);
+            s.graphics.endFill();
+
+            // Subtle inner dark rim
+            s.graphics.lineStyle(1, pal.muted, 0.14);
+            s.graphics.beginFill(pal.panel, 0.96);
+            s.graphics.drawRoundRect(10, 10, WIDTH - 20, HEIGHT - 20, 30, 30);
+            s.graphics.endFill();
+
+            // Screen viewport surface (328x538 aligned)
+            s.graphics.lineStyle(1, pal.accent, 0.18);
+            s.graphics.beginFill(pal.shell, 0.98);
+            s.graphics.drawRoundRect(24, SCREEN_TOP, WIDTH - 48, HEIGHT - 50, 22, 22);
+            s.graphics.endFill();
+
+            // Top camera pill with subtle lens dot
+            s.graphics.lineStyle(0, 0, 0);
+            s.graphics.beginFill(0x090F0E, 0.95);
+            s.graphics.drawRoundRect((WIDTH - 72) * 0.5, 14, 72, 14, 14, 14);
+            s.graphics.endFill();
+
+            s.graphics.beginFill(0x3D6B7C, 0.85);
+            s.graphics.drawCircle((WIDTH * 0.5) + 22, 21, 3.2);
+            s.graphics.endFill();
+
+            return s;
         }
 
-        public static function glyph(kind:String):Shape
+        public static function glyph(kind:String, color:uint = 0xFBF4E9):Shape
         {
-            var icon:Shape = new Shape();
-            var g:Graphics = icon.graphics;
-            var gold:uint = TownwhisperTheme.GOLD;
-            var white:uint = TownwhisperTheme.INK;
+            var g:Shape = new Shape();
+            g.graphics.lineStyle(1.8, color, 0.95);
+
             if (kind == "inbox")
             {
-                MessengerVisuals.box(g, 2, 6, 25, 16, 8, gold);
-                g.beginFill(gold);
-                g.moveTo(9, 20); g.lineTo(7, 27); g.lineTo(17, 21); g.endFill();
-                MessengerVisuals.box(g, 12, 1, 21, 15, 8, white);
-                MessengerVisuals.box(g, 17, 7, 11, 2, 2, TownwhisperTheme.FIELD);
+                // Chat speech bubble
+                g.graphics.drawRoundRect(-10, -8, 20, 14, 5, 5);
+                g.graphics.moveTo(-4, 6);
+                g.graphics.lineTo(-8, 10);
+                g.graphics.lineTo(1, 6);
             }
             else if (kind == "contacts")
             {
-                g.beginFill(gold);
-                g.drawCircle(24, 10, 4);
-                g.endFill();
-                MessengerVisuals.box(g, 17, 16, 15, 9, 6, gold);
-                g.beginFill(white);
-                g.drawCircle(12, 8, 6);
-                g.endFill();
-                MessengerVisuals.box(g, 2, 16, 20, 12, 9, white);
+                // Person silhouette
+                g.graphics.drawCircle(0, -5, 4.5);
+                g.graphics.moveTo(-8, 9);
+                g.graphics.curveTo(0, 1, 8, 9);
+            }
+            else if (kind == "feed")
+            {
+                // TownFeed social lines + spark
+                g.graphics.moveTo(-9, -6); g.graphics.lineTo(9, -6);
+                g.graphics.moveTo(-9, 0);  g.graphics.lineTo(4, 0);
+                g.graphics.moveTo(-9, 6);  g.graphics.lineTo(8, 6);
+            }
+            else if (kind == "tree")
+            {
+                // Relationship tree nodes
+                g.graphics.drawCircle(0, -7, 3);
+                g.graphics.drawCircle(-7, 6, 3);
+                g.graphics.drawCircle(7, 6, 3);
+                g.graphics.moveTo(0, -4); g.graphics.lineTo(-5, 3.5);
+                g.graphics.moveTo(0, -4); g.graphics.lineTo(5, 3.5);
+            }
+            else if (kind == "sim")
+            {
+                // Plumbob diamond for Sim customizer
+                g.graphics.moveTo(0, -10);
+                g.graphics.lineTo(7, 0);
+                g.graphics.lineTo(0, 10);
+                g.graphics.lineTo(-7, 0);
+                g.graphics.lineTo(0, -10);
+            }
+            else if (kind == "coop")
+            {
+                // Two players side by side
+                g.graphics.drawCircle(-4, -5, 3.5);
+                g.graphics.drawCircle(5, -4, 3);
+                g.graphics.moveTo(-10, 8); g.graphics.curveTo(-4, 1, 2, 8);
+                g.graphics.moveTo(1, 8);   g.graphics.curveTo(6, 2, 11, 8);
             }
             else
             {
-                for (var index:int = 0; index < 3; index++)
-                {
-                    var y:int = 5 + index * 9;
-                    MessengerVisuals.box(g, 3, y, 28, 2, 2, white);
-                    g.beginFill(index == 1 ? gold : white);
-                    g.drawCircle(index == 1 ? 22 : 13, y + 1, 4);
-                    g.endFill();
-                }
+                // Settings sliders (default)
+                g.graphics.moveTo(-9, -6); g.graphics.lineTo(9, -6);
+                g.graphics.moveTo(-9, 0);  g.graphics.lineTo(9, 0);
+                g.graphics.moveTo(-9, 6);  g.graphics.lineTo(9, 6);
+                g.graphics.beginFill(color, 1);
+                g.graphics.drawCircle(-3, -6, 2.2);
+                g.graphics.drawCircle(4, 0, 2.2);
+                g.graphics.drawCircle(-1, 6, 2.2);
+                g.graphics.endFill();
             }
-            return icon;
+            return g;
         }
     }
 }

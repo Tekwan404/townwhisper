@@ -7,19 +7,22 @@ import types
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "mod"))
 sys.path.insert(0, str(ROOT / "tools"))
 
-for _m in ("services", "sims4", "sims4.commands"):
+for _m in ("services", "sims4", "sims4.commands", "townwhisper_branch", "townwhisper_native_speech"):
     if _m not in sys.modules:
         _mod = types.ModuleType(_m)
         if _m == "sims4.commands":
             _mod.CommandType = types.SimpleNamespace(Live=1)
             _mod.Command = lambda *a, **kw: (lambda fn: fn)
+        elif _m == "townwhisper_branch":
+            _mod.local_data_path = lambda *a: None
+        elif _m == "townwhisper_native_speech":
+            _mod.show_game_options = lambda *a, **kw: True
         sys.modules[_m] = _mod
 sys.modules["sims4"].commands = sys.modules["sims4.commands"]
 
@@ -166,7 +169,7 @@ class TestAutoPatcherProviderAndPy37(unittest.TestCase):
             "install_phone(app, TOKEN, TurnRequest, create_turn, get_memory, MemoryRequest, bool(PROVIDER))\n"
         )
         patched, changes = patch_server_source(sample)
-        self.assertIn("wired_studio_api_into_install_phone", changes)
+        self.assertIn("wired_studio_and_coop_into_install_phone", changes)
         self.assertIn("expanded_turn_response_fields", changes)
         self.assertIn("ge=-5, le=5", patched)
         self.assertIn("get_conn=lambda:", patched)
@@ -294,9 +297,7 @@ class TestRelease131Audit(unittest.TestCase):
         self.assertIn("habits", sql)
         self.assertIn("goals", sql)
 
-        speech = types.SimpleNamespace(show_game_options=lambda *args: True)
-        with patch.dict(sys.modules, {"townwhisper_native_speech": speech}):
-            from townwhisper_settings import valid_value
+        from townwhisper_settings import valid_value
         self.assertTrue(valid_value("dialogue_size", "wide"))
         self.assertTrue(valid_value("bubble_duration_mode", "manual"))
         self.assertTrue(valid_value("bubble_duration_sec", 15))
@@ -305,9 +306,57 @@ class TestRelease131Audit(unittest.TestCase):
         self.assertTrue(valid_value("bubble_opacity", 85))
         self.assertTrue(valid_value("hud_position", "top_right"))
 
-        dlg_as = (ROOT / "ui" / "scaleform" / "HudConversation.as").read_text(encoding="utf-8")
-        self.assertIn("bubbleMode", dlg_as)
-        self.assertIn("bubbleSeconds", dlg_as)
+        dlg_as = (ROOT / "ui" / "scaleform" / "TownwhisperDialogue.as").read_text(encoding="utf-8")
+        self.assertIn("durationMode", dlg_as)
+        self.assertIn("durationSec", dlg_as)
         hud_as = (ROOT / "ui" / "scaleform" / "HudTownwhisper.as").read_text(encoding="utf-8")
         self.assertIn("TownWhisper 1.3.1", hud_as)
         self.assertIn("setHudPosition", hud_as)
+
+
+class TestInGameNativeAndWiringFixes(unittest.TestCase):
+    def test_patcher_forwards_world_command_in_model_turn(self):
+        sample = (
+            "def model_turn(request, turn):\n"
+            "    phone = request.channel == 'phone'\n"
+            "    return TurnResponse(\n"
+            "        operation_id=request.operation_id,\n"
+            '        source="model",\n'
+            '        reply=turn["say"],\n'
+            '        emotion=turn["emotion"],\n'
+            "    )\n"
+        )
+        patched, changes = patch_server_source(sample)
+        self.assertIn("forwarded_world_command_in_model_turn", changes)
+        self.assertIn('world_command=(turn.get("world_command")', patched)
+        self.assertIn('thought=turn.get("thought")', patched)
+
+    def test_hub_opens_native_ingame_panels_not_browser(self):
+        hub_src = (ROOT / "mod" / "townwhisper_hub.py").read_text(encoding="utf-8")
+        self.assertNotIn("webbrowser", hub_src)
+        self.assertIn("townwhisper_ingame_ui", hub_src)
+        as_src = (ROOT / "ui" / "scaleform" / "TownwhisperInGamePanels.as").read_text(encoding="utf-8")
+        for kind in ("feed_v1", "tree_v1", "sim_studio_v1", "coop_v1", "ui_config_v1"):
+            self.assertIn(kind, as_src)
+
+    def test_studio_blocks_base_url_key_leak_and_persists_runtime(self):
+        api_src = (ROOT / "townwhisper_studio_api.py").read_text(encoding="utf-8")
+        self.assertIn("Смена URL провайдера с прежним API-ключом запрещена", api_src)
+        self.assertIn("runtime_settings", api_src)
+
+    def test_persistent_sms_drafts_roundtrip(self):
+        import tempfile
+        import townwhisper_branch
+        from townwhisper_drafts import load_saved_draft, save_draft_persistent
+
+        with tempfile.TemporaryDirectory() as tmp:
+            import townwhisper_drafts
+            orig = townwhisper_drafts.local_data_path
+            townwhisper_drafts.local_data_path = lambda name: Path(tmp) / name
+            try:
+                self.assertTrue(save_draft_persistent("b1", "100", "200", "Приходи в гости с дочкой!"))
+                self.assertEqual(load_saved_draft("b1", "100", "200"), "Приходи в гости с дочкой!")
+                self.assertTrue(save_draft_persistent("b1", "100", "200", ""))
+                self.assertEqual(load_saved_draft("b1", "100", "200"), "")
+            finally:
+                townwhisper_drafts.local_data_path = orig
