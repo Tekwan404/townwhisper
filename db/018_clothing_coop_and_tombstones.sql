@@ -10,3 +10,10 @@ CREATE INDEX IF NOT EXISTS idx_tw_mem_v2_active
 
 ALTER TABLE townwhisper_coop_players
     ADD COLUMN IF NOT EXISTS member_token TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE phase0_turn
+    DROP CONSTRAINT IF EXISTS phase0_turn_action_outcome_check;
+
+ALTER TABLE phase0_turn
+    ADD CONSTRAINT phase0_turn_action_outcome_check
+    CHECK (action_outcome IN ('queued', 'started', 'rejected', 'fulfilled', 'unfulfilled'));

@@ -10,23 +10,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "mod"))
-sys.path.insert(0, str(ROOT / "tools"))
-
-for _m in ("services", "sims4", "sims4.commands"):
-    if _m not in sys.modules:
-        _mod = types.ModuleType(_m)
-        if _m == "sims4.commands":
-            _mod.CommandType = types.SimpleNamespace(Live=1)
-            _mod.Command = lambda *a, **kw: (lambda fn: fn)
-        sys.modules[_m] = _mod
-sys.modules["sims4"].commands = sys.modules["sims4.commands"]
-
-if "townwhisper_diagnostics" not in sys.modules:
-    stub = types.ModuleType("townwhisper_diagnostics")
-    stub.log = lambda *a, **kw: None
-    sys.modules["townwhisper_diagnostics"] = stub
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "mod") not in sys.path:
+    sys.path.insert(0, str(ROOT / "mod"))
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
 
 from patch_server_v3 import patch_server_source  # noqa: E402
 from townwhisper_director_rules import (  # noqa: E402
@@ -47,7 +36,6 @@ from townwhisper_provider import (  # noqa: E402
     parse_turn,
     validate_world_command,
 )
-from townwhisper_world_actions import _matches_companion_spec  # noqa: E402
 from townwhisper_world_pulse import build_town_graph, describe_time_gap  # noqa: E402
 
 
@@ -131,11 +119,31 @@ class TestMilestonesCompanionsAndPulse(unittest.TestCase):
         daughter = FakeSim(2, "Кассандра", "Гот", 10, "FEMALE")
         son = FakeSim(3, "Александр", "Гот", 10, "MALE")
 
-        self.assertTrue(_matches_companion_spec(mom, daughter, "daughter"))
-        self.assertTrue(_matches_companion_spec(mom, daughter, "дочка"))
-        self.assertFalse(_matches_companion_spec(mom, son, "дочка"))
-        self.assertTrue(_matches_companion_spec(mom, daughter, "Кассандра"))
-        self.assertTrue(_matches_companion_spec(mom, son, "семья"))
+        diag = types.ModuleType("townwhisper_diagnostics")
+        diag.log = lambda *a, **kw: None
+        sims4_cmd = types.ModuleType("sims4.commands")
+        sims4_cmd.CommandType = types.SimpleNamespace(Live=1)
+        sims4_cmd.Command = lambda *a, **kw: (lambda fn: fn)
+        sims4_pkg = types.ModuleType("sims4")
+        sims4_pkg.commands = sims4_cmd
+        with patch.dict(
+            sys.modules,
+            {
+                "services": types.ModuleType("services"),
+                "sims4": sims4_pkg,
+                "sims4.commands": sims4_cmd,
+                "townwhisper_diagnostics": diag,
+            },
+        ):
+            sys.modules.pop("townwhisper_world_actions", None)
+            from townwhisper_world_actions import _matches_companion_spec
+
+            self.assertTrue(_matches_companion_spec(mom, daughter, "daughter"))
+            self.assertTrue(_matches_companion_spec(mom, daughter, "дочка"))
+            self.assertFalse(_matches_companion_spec(mom, son, "дочка"))
+            self.assertTrue(_matches_companion_spec(mom, daughter, "Кассандра"))
+            self.assertTrue(_matches_companion_spec(mom, son, "семья"))
+        sys.modules.pop("townwhisper_world_actions", None)
 
     def test_time_gap_and_town_graph(self):
         now = datetime.now(timezone.utc)
@@ -295,15 +303,28 @@ class TestRelease131Audit(unittest.TestCase):
         self.assertIn("goals", sql)
 
         speech = types.SimpleNamespace(show_game_options=lambda *args: True)
-        with patch.dict(sys.modules, {"townwhisper_native_speech": speech}):
+        sims4_cmd = types.ModuleType("sims4.commands")
+        sims4_cmd.CommandType = types.SimpleNamespace(Live=1)
+        sims4_cmd.Command = lambda *a, **kw: (lambda fn: fn)
+        sims4_pkg = types.ModuleType("sims4")
+        sims4_pkg.commands = sims4_cmd
+        with patch.dict(
+            sys.modules,
+            {
+                "services": types.ModuleType("services"),
+                "sims4": sims4_pkg,
+                "sims4.commands": sims4_cmd,
+                "townwhisper_native_speech": speech,
+            },
+        ):
             from townwhisper_settings import valid_value
-        self.assertTrue(valid_value("dialogue_size", "wide"))
-        self.assertTrue(valid_value("bubble_duration_mode", "manual"))
-        self.assertTrue(valid_value("bubble_duration_sec", 15))
-        self.assertFalse(valid_value("bubble_duration_sec", 99))
-        self.assertTrue(valid_value("font_scale", 115))
-        self.assertTrue(valid_value("bubble_opacity", 85))
-        self.assertTrue(valid_value("hud_position", "top_right"))
+            self.assertTrue(valid_value("dialogue_size", "wide"))
+            self.assertTrue(valid_value("bubble_duration_mode", "manual"))
+            self.assertTrue(valid_value("bubble_duration_sec", 15))
+            self.assertFalse(valid_value("bubble_duration_sec", 99))
+            self.assertTrue(valid_value("font_scale", 115))
+            self.assertTrue(valid_value("bubble_opacity", 85))
+            self.assertTrue(valid_value("hud_position", "top_right"))
 
         dlg_as = (ROOT / "ui" / "scaleform" / "HudConversation.as").read_text(encoding="utf-8")
         self.assertIn("bubbleMode", dlg_as)

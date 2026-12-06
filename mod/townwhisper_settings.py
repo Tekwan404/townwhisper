@@ -201,8 +201,11 @@ def push_ui_state(actor, zone=None, settings=None):
 
 
 def sync_ui_to_server(actor, zone=None, settings=None):
-    from phase0_dialogue import read_local_token, valid_token
-    from townwhisper_forms import service_request
+    try:
+        from phase0_dialogue import read_local_token, valid_token
+        from townwhisper_forms import service_request
+    except ImportError:
+        return False
 
     target_zone = zone if zone is not None else services.current_zone()
     token = read_local_token()

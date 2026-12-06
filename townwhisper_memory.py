@@ -109,10 +109,11 @@ async def store_action_receipt(conn, receipt):
                       AND COALESCE(request->>'speech_style', 'normal') IN ('normal', 'shout'))
               )
               AND (action_outcome IS NULL OR action_outcome = %s
-                   OR (action_outcome = 'queued' AND %s IN ('started', 'fulfilled', 'unfulfilled', 'rejected')))
+                   OR (action_outcome = 'queued' AND %s IN ('started', 'fulfilled', 'unfulfilled', 'rejected'))
+                   OR (action_outcome = 'started' AND %s IN ('fulfilled', 'unfulfilled', 'rejected')))
             RETURNING action_outcome""",
         (receipt.outcome, receipt.operation_id, str(receipt.branch_id), receipt.actor_sim_id, receipt.sim_id,
-         receipt.action, receipt.action, receipt.outcome, receipt.outcome),
+         receipt.action, receipt.action, receipt.outcome, receipt.outcome, receipt.outcome),
     )
     row = await cursor.fetchone()
     return row[0] if row else None
