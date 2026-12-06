@@ -4,6 +4,7 @@ from uuid import UUID
 import psycopg
 
 from mod.townwhisper_invitation_text import UNCONFIRMED_PHONE_ACTION
+from townwhisper_memory_v2 import soft_delete_v2_for_operations
 
 
 PAIR_SCOPE = "request->>'branch_id' = %s AND request->>'actor_sim_id' = %s AND request->>'sim_id' = %s"
@@ -46,6 +47,14 @@ async def erase_pair(conn, branch, actor, recipient, mode, operation_id=None):
                 "INSERT INTO townwhisper_forgotten_operation(operation_id) SELECT unnest(%s::uuid[]) ON CONFLICT DO NOTHING",
                 (ids,),
             )
+        if mode == "pair":
+            await soft_delete_v2_for_operations(conn, branch, actor, recipient, erase_all=True)
+        else:
+            op_list = list(ids)
+            if mode == "entry" and operation_id is not None and operation_id not in op_list:
+                op_list.append(operation_id)
+            if op_list:
+                await soft_delete_v2_for_operations(conn, branch, actor, recipient, operation_ids=op_list)
     return len(ids)
 
 
@@ -61,6 +70,7 @@ async def recall_events(conn, branch, actor, recipient):
                             WHEN p.kind IS NOT NULL OR t.action_outcome IS NOT NULL THEN 1 ELSE 2 END AS category
                 FROM phase0_turn AS t LEFT JOIN townwhisper_promise p USING (operation_id)
                 WHERE {PAIR_SCOPE} AND (response->>'memory' IS NOT NULL OR t.action_outcome IS NOT NULL)
+                  AND NOT EXISTS (SELECT 1 FROM townwhisper_forgotten_operation f WHERE f.operation_id = t.operation_id)
             ), ranked AS (
                 SELECT *, row_number() OVER (PARTITION BY category ORDER BY happened_at DESC, operation_id DESC) AS category_rank
                 FROM events
@@ -113,16 +123,18 @@ async def read_memory(
     words: list[str], limit: int,
 ) -> list[dict[str, str]]:
     cursor = await conn.execute(
-        f"""SELECT CASE WHEN request->>'channel' = 'phone' AND request->>'autonomous' = 'true'
-                         THEN '' ELSE request->>'prompt' END, response->>'reply'
-            FROM phase0_turn WHERE {PAIR_SCOPE} AND (
+        f"""SELECT CASE WHEN t.request->>'channel' = 'phone' AND t.request->>'autonomous' = 'true'
+                         THEN '' ELSE t.request->>'prompt' END, t.response->>'reply'
+            FROM phase0_turn AS t WHERE {PAIR_SCOPE} AND (
                 cardinality(%s::text[]) = 0 OR EXISTS (
                     SELECT 1 FROM unnest(%s::text[]) AS words(word)
-                    WHERE strpos(lower(request->>'prompt'), lower(words.word)) > 0
-                       OR strpos(lower(response->>'reply'), lower(words.word)) > 0
-                       OR strpos(lower(response->>'memory'), lower(words.word)) > 0
+                    WHERE strpos(lower(t.request->>'prompt'), lower(words.word)) > 0
+                       OR strpos(lower(t.response->>'reply'), lower(words.word)) > 0
+                       OR strpos(lower(t.response->>'memory'), lower(words.word)) > 0
                 )
-            ) ORDER BY created_at DESC, operation_id DESC LIMIT %s""",
+            )
+              AND NOT EXISTS (SELECT 1 FROM townwhisper_forgotten_operation f WHERE f.operation_id = t.operation_id)
+            ORDER BY t.created_at DESC, t.operation_id DESC LIMIT %s""",
         (str(branch), actor, recipient, words, words, limit),
     )
     return [{"player_message": prompt, "recipient_reply": reply} for prompt, reply in await cursor.fetchall()]

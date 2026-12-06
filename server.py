@@ -14,7 +14,7 @@ import psycopg
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from mod.townwhisper_invitation_text import MEETING_FOLLOWUP, UNCONFIRMED_PHONE_ACTION
@@ -22,15 +22,16 @@ from townwhisper_invitations import InvitationRequest, MeetingCommand, change_me
 from townwhisper_memory import erase_pair, lock_pair, memory_terms, read_entries, read_memory, read_phone_thread, read_phone_inbox, mark_phone_thread_seen, read_profile, recall_events, store_action_receipt
 from townwhisper_memory import phone_activity_cursor
 from townwhisper_local_reply import local_reply
-from townwhisper_memory_v2 import load_sim_profile
+from townwhisper_memory_v2 import apply_runtime_settings, load_runtime_settings, load_sim_profile
 from townwhisper_phone_api import install_phone
 from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, PromiseScope, DateClaim, claim_due, due_date, record_receipt, store_promise
 from townwhisper_provider import (
-    InvalidProviderReply, ProviderBudgetExhausted, ProviderConfig, ProviderError,
+    PROVIDER_PRESETS, CallBudget, InvalidProviderReply, ProviderBudgetExhausted, ProviderConfig, ProviderError,
     plan_invitation, request_reply, validate_plan, validate_world_command,
 )
 from mod.townwhisper_slice import adult_pair, dev_enabled
 from townwhisper_story import StoryNotes, StoryUpdate, load_story, save_story
+from townwhisper_v2_bridge import enrich_turn_input, record_turn_consequences
 
 
 DSN = os.environ["PHASE0_DSN"]
@@ -41,7 +42,35 @@ if len(TOKEN) != 64 or any(ch not in "0123456789abcdef" for ch in TOKEN):
 
 DEV = dev_enabled()
 
-app = FastAPI(title="Townwhisper", docs_url=None, redoc_url=None)
+RUNTIME_FLAGS: dict[str, _TWAny] = {
+    "gossip_enabled": True,
+    "reflections_enabled": True,
+    "show_thoughts": True,
+    "wickedwhims_enabled": False,
+    "autonomy_cooldown": 120,
+    "autonomy_limit": 4,
+    "reply_language": "auto",
+}
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as conn:
+            saved = await load_runtime_settings(conn)
+        apply_runtime_settings(
+            saved,
+            PROVIDER,
+            RUNTIME_FLAGS,
+            presets=PROVIDER_PRESETS,
+            call_budget_cls=CallBudget,
+        )
+    except psycopg.Error as error:
+        logger.warning("Runtime settings load skipped (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
+    yield
+
+
+app = FastAPI(title="Townwhisper", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 logger = logging.getLogger("uvicorn.error")
 
@@ -134,6 +163,7 @@ class ModelReply(BaseModel):
 
 
 class TurnResponse(ModelReply):
+    _consequences: dict[str, _TWAny] = PrivateAttr(default_factory=dict)
     thought: str | None = None
     emotion_intensity: int | None = Field(default=None, ge=1, le=3)
     mood_reason_hint: str | None = None
@@ -519,17 +549,19 @@ def fixture_reply(request, previous_turns, memories):
             reply = "Договорились. Загляну через десять минут." if russian else "I'll stop by in ten minutes."
         else:
             reply = "Договорились. Напишу через десять минут." if russian else "I'll text you in ten minutes."
-    return TurnResponse(
+    response = TurnResponse(
         operation_id=request.operation_id,
         source="fixture",
         reply=reply, emotion=emotion, action=action, memory=memory, importance=2 if memory else 0,
         friendship_delta=1 if action != "none" else 0, romance_delta=0, plan=plan,
     )
+    response._consequences = {"memory": memory, "importance": 2 if memory else 0, "emotion": emotion}
+    return response
 
 
 async def generate(
     request: TurnRequest, previous_turns: list[dict[str, str]], memories: list[dict[str, str]] | None = None,
-    story: dict[str, str] | None = None,
+    story: dict[str, str] | None = None, v2_context: dict[str, _TWAny] | None = None,
 ) -> TurnResponse:
     context = request.game_context
     if not context or not adult_pair(context.actor_age, context.age):
@@ -542,7 +574,8 @@ async def generate(
             raise HTTPException(status_code=424, detail="Model not configured")
         return fixture_reply(request, previous_turns, memories)
 
-    model_input = {
+    model_input = dict(v2_context) if v2_context else {}
+    model_input.update({
         "player_message": request.prompt,
         "speech_style": request.speech_style or "normal",
         "autonomous_opening": bool(request.autonomous),
@@ -553,7 +586,7 @@ async def generate(
         "previous_turns": previous_turns,
         "remembered_dialogue": memories or [],
         "character_context": context.model_dump(mode="json", exclude_none=True) if context else None,
-    }
+    })
     try:
         turn = await request_reply(PROVIDER, model_input)
         return model_turn(request, turn)
@@ -602,7 +635,7 @@ def model_turn(request, turn):
     mapped_action = {"comfort": "hug", "joke": "high_five"}.get(raw_action, raw_action)
     if mapped_action not in ("none", "hug", "high_five"):
         mapped_action = "none"
-    return TurnResponse(
+    response = TurnResponse(
         operation_id=request.operation_id,
         source="model",
         reply=turn["say"],
@@ -618,6 +651,12 @@ def model_turn(request, turn):
         mood_reason_hint=turn.get("mood_reason_hint"),
         world_command=world_cmd,
     )
+    response._consequences = {
+        key: turn.get(key)
+        for key in ("memory", "importance", "thought", "emotion", "emotion_intensity", "memory_tags", "impression_shift", "gossip_seed")
+        if turn.get(key) is not None
+    }
+    return response
 
 
 async def claim_autonomous_call(conn, operation_id, limit):
@@ -654,8 +693,8 @@ async def store_turns(requests: list[TurnRequest]) -> list[TurnResponse]:
                     if isinstance(result, TurnResponse):
                         known[request.operation_id] = result
                     else:
-                        previous, memories, story, meeting_reply = result
-                        pending.append((request, payload, previous, memories, story, meeting_reply))
+                        previous, memories, story, meeting_reply, v2_context = result
+                        pending.append((request, payload, previous, memories, story, meeting_reply, v2_context))
 
             if not pending:
                 return [known[turn.operation_id] for turn in requests]
@@ -674,7 +713,7 @@ async def store_turns(requests: list[TurnRequest]) -> list[TurnResponse]:
                 )
                 raise
             async with conn.transaction():
-                for (request, payload, _, _, _, _), response in zip(pending, generated, strict=True):
+                for (request, payload, _, _, _, _, _), response in zip(pending, generated, strict=True):
                     await conn.execute(
                         "INSERT INTO phase0_turn (operation_id, request, response) VALUES (%s, %s, %s)",
                         (response.operation_id, Jsonb(payload), Jsonb(response.model_dump(mode="json", exclude_none=True))),
@@ -686,6 +725,37 @@ async def store_turns(requests: list[TurnRequest]) -> list[TurnResponse]:
                     "UPDATE townwhisper_turn_job SET status = 'done', updated_at = clock_timestamp() WHERE operation_id = ANY(%s)",
                     (ids,),
                 )
+        for (request, _, _, _, _, _, _), response in zip(pending, generated, strict=True):
+            if request.branch_id and request.actor_sim_id and response.source in ("model", "fixture"):
+                turn_result = {
+                    "emotion": response.emotion or "neutral",
+                    "emotion_intensity": response.emotion_intensity or 1,
+                    "thought": response.thought or "",
+                    "memory": response.memory,
+                    "importance": response.importance or 0,
+                    **response._consequences,
+                }
+                try:
+                    async with await psycopg.AsyncConnection.connect(DSN, connect_timeout=3) as v2_conn:
+                        await record_turn_consequences(
+                            v2_conn,
+                            branch_id=request.branch_id,
+                            actor_sim_id=request.actor_sim_id,
+                            sim_id=request.sim_id,
+                            sim_name=(request.game_context.recipient_name if request.game_context else "Sim"),
+                            operation_id=response.operation_id,
+                            turn_result=turn_result,
+                            game_context=(request.game_context.model_dump(mode="json", exclude_none=True) if request.game_context else {}),
+                            game_minute=request.game_minute or 0,
+                            provider=(PROVIDER if isinstance(PROVIDER, ProviderConfig) else None),
+                            reflections_enabled=bool(RUNTIME_FLAGS.get("reflections_enabled", True)),
+                            gossip_enabled=bool(RUNTIME_FLAGS.get("gossip_enabled", True)),
+                            auto_feed_enabled=isinstance(PROVIDER, ProviderConfig),
+                            language=request.reply_language or "ru",
+                        )
+                        await v2_conn.commit()
+                except Exception as error:
+                    logger.warning("V2 consequence recording failed: %s", error)
         return [known[turn.operation_id] for turn in requests]
     except psycopg.Error as error:
         logger.warning("Dialogue storage failed (%s, SQLSTATE %s)", type(error).__name__, error.sqlstate)
@@ -725,27 +795,60 @@ async def prepare_turn(conn, request, payload):
     if await cursor.fetchone() is None:
         raise HTTPException(status_code=409, detail="Operation ID already used")
     story = None
+    story_notes = None
     if request.use_story and request.branch_id and request.actor_sim_id:
-        story = (await load_story(conn, request.branch_id, request.sim_id)).model_dump()
+        story_notes = (await load_story(conn, request.branch_id, request.sim_id)).model_dump()
+        story = dict(story_notes)
         profile = await load_sim_profile(conn, request.branch_id, request.sim_id)
-        story.update({key: profile[key] for key in ("behavior_rules", "habits", "goals", "secrets")
+        story.update({key: profile[key] for key in ("clothing", "behavior_rules", "habits", "goals", "secrets")
                       if profile.get(key)})
+    v2_context = None
+    if request.branch_id and request.actor_sim_id and request.game_context:
+        seen_cursor = await conn.execute(
+            """SELECT max(created_at) FROM phase0_turn
+               WHERE request->>'branch_id' = %s
+                 AND ((request->>'actor_sim_id' = %s AND request->>'sim_id' = %s)
+                      OR (request->>'actor_sim_id' = %s AND request->>'sim_id' = %s))""",
+            (str(request.branch_id), request.actor_sim_id, request.sim_id,
+             request.sim_id, request.actor_sim_id),
+        )
+        seen_row = await seen_cursor.fetchone()
+        last_seen_at = seen_row[0] if seen_row else None
+        v2_context = await enrich_turn_input(
+            conn,
+            branch_id=request.branch_id,
+            actor_sim_id=request.actor_sim_id,
+            sim_id=request.sim_id,
+            player_message=request.prompt,
+            game_context=request.game_context.model_dump(mode="json", exclude_none=True),
+            story_notes=story_notes,
+            previous_turns=previous,
+            legacy_memories=memories,
+            last_seen_at=last_seen_at,
+            channel=request.channel or "in_person",
+            speech_style=request.speech_style or "normal",
+            autonomous_opening=bool(request.autonomous),
+            plans_allowed=request.plans_allowed,
+            reply_language=request.reply_language,
+            game_minute=request.game_minute or 0,
+            gossip_enabled=bool(RUNTIME_FLAGS.get("gossip_enabled", True)),
+        )
     meeting_reply = None
     phrase = request.prompt.casefold().replace("ё", "е").strip(" !?.")
     if (request.channel == "phone" and request.branch_id and request.actor_sim_id and not request.autonomous
             and MEETING_FOLLOWUP.match(phrase)):
         meeting = await latest_meeting(conn, request.branch_id, request.actor_sim_id, request.sim_id)
         meeting_reply = meeting_followup_reply(meeting)
-    return previous, memories, story, meeting_reply
+    return previous, memories, story, meeting_reply, v2_context
 
 
 async def generate_pending(pending):
     if (not PROVIDER or len(pending) == 1
             or any(meeting_reply or not turn.game_context or not adult_pair(turn.game_context.actor_age, turn.game_context.age)
-                   for turn, _, _, _, _, meeting_reply in pending)):
+                   for turn, _, _, _, _, meeting_reply, _ in pending)):
         return [TurnResponse(operation_id=turn.operation_id, source="meeting", reply=meeting_reply)
-                if meeting_reply else await generate(turn, previous, memories, story)
-                for turn, _, previous, memories, story, meeting_reply in pending]
+                if meeting_reply else await generate(turn, previous, memories, story, v2_context=v2_context)
+                for turn, _, previous, memories, story, meeting_reply, v2_context in pending]
     first = pending[0][0]
     model_input = {
         "player_message": first.prompt,
@@ -753,12 +856,15 @@ async def generate_pending(pending):
         "speakers": [{
             "speaker": slot,
             "character_context": turn.game_context.model_dump(mode="json", exclude_none=True) if turn.game_context else None,
+            "character": v2_context.get("character") if v2_context else None,
             "story_data": story,
+            "story_and_persona": v2_context.get("story_and_persona") if v2_context else None,
             "plans_allowed": turn.plans_allowed,
             "reply_language": turn.reply_language,
             "previous_turns": previous,
             "remembered_dialogue": memories,
-        } for slot, (turn, _, previous, memories, story, _) in enumerate(pending, 1)],
+            "memories": v2_context.get("memories") if v2_context else [],
+        } for slot, (turn, _, previous, memories, story, _, v2_context) in enumerate(pending, 1)],
     }
     try:
         replies = await request_reply(PROVIDER, model_input, count=len(pending))
@@ -766,11 +872,11 @@ async def generate_pending(pending):
         if not DEV:
             raise HTTPException(status_code=502, detail="Dialogue unavailable") from None
         logger.warning("Using scene fixture: %s", error)
-        return [fixture_reply(turn, previous, memories) for turn, _, previous, memories, _, _ in pending]
+        return [fixture_reply(turn, previous, memories) for turn, _, previous, memories, _, _, _ in pending]
     except ProviderError as error:
         logger.warning("Scene provider failed: %s", error)
         raise HTTPException(status_code=502, detail="Dialogue provider failed") from None
-    return [model_turn(turn, row) for (turn, _, _, _, _, _), row in zip(pending, replies, strict=True)]
+    return [model_turn(turn, row) for (turn, _, _, _, _, _, _), row in zip(pending, replies, strict=True)]
 
 
 @app.post("/v1/dialogue/turn", response_model=TurnResponse, response_model_exclude_none=True)
@@ -833,6 +939,7 @@ install_phone(
     app, TOKEN, TurnRequest, create_turn, get_memory, MemoryRequest, bool(PROVIDER),
     get_conn=phone_connection,
     get_provider=lambda: PROVIDER,
+    runtime_flags=RUNTIME_FLAGS,
 )
 
 

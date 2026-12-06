@@ -772,6 +772,10 @@ def _coop_poll_tick(_alarm):
             if _panel_state.get("kind") == "coop_v1":
                 _send_coop_frame(actor, zone, st, state="active")
 
+        def on_poll_error(reason):
+            if reason in ("auth_error", "forbidden", "not_found"):
+                _reset_coop_state()
+
         service_request(
             actor,
             path,
@@ -781,6 +785,7 @@ def _coop_poll_tick(_alarm):
             on_state,
             timeout=6,
             transport=lambda _d, auth: request_json("GET", path, None, auth, extra_headers=headers),
+            on_error=on_poll_error,
         )
 
     hb_payload = {

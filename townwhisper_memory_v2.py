@@ -75,6 +75,7 @@ def score_memory(
 def default_sim_profile(sim_id: str) -> dict[str, Any]:
     return {
         "sim_id": sim_id,
+        "clothing": "",
         "behavior_rules": "",
         "habits": "",
         "goals": "",
@@ -91,7 +92,7 @@ def default_sim_profile(sim_id: str) -> dict[str, Any]:
 
 async def load_sim_profile(conn, branch_id: UUID, sim_id: str) -> dict[str, Any]:
     cursor = await conn.execute(
-        """SELECT behavior_rules, habits, goals, secrets, dynamic_summary, impression_of_actor,
+        """SELECT clothing, behavior_rules, habits, goals, secrets, dynamic_summary, impression_of_actor,
                   preset, sliders, autonomy_override, asked_for_space_until, reflection_accumulator
            FROM townwhisper_sim_profile
            WHERE branch_id = %s AND sim_id = %s""",
@@ -101,6 +102,7 @@ async def load_sim_profile(conn, branch_id: UUID, sim_id: str) -> dict[str, Any]
     if not row:
         return default_sim_profile(sim_id)
     (
+        clothing,
         behavior_rules,
         habits,
         goals,
@@ -118,6 +120,7 @@ async def load_sim_profile(conn, branch_id: UUID, sim_id: str) -> dict[str, Any]
         base_sliders.update({k: int(v) for k, v in sliders.items() if k in base_sliders})
     return {
         "sim_id": sim_id,
+        "clothing": clothing or "",
         "behavior_rules": behavior_rules or "",
         "habits": habits or "",
         "goals": goals or "",
@@ -144,6 +147,7 @@ async def save_sim_profile(conn, branch_id: UUID, sim_id: str, data: dict[str, A
                 sliders[key] = max(0, min(100, int(data["sliders"][key])))
 
     updated = {
+        "clothing": str(data.get("clothing", current["clothing"]))[:320],
         "behavior_rules": str(data.get("behavior_rules", current["behavior_rules"]))[:600],
         "habits": str(data.get("habits", current["habits"]))[:400],
         "goals": str(data.get("goals", current["goals"]))[:400],
@@ -160,10 +164,11 @@ async def save_sim_profile(conn, branch_id: UUID, sim_id: str, data: dict[str, A
     }
     await conn.execute(
         """INSERT INTO townwhisper_sim_profile (
-               branch_id, sim_id, behavior_rules, habits, goals, secrets, dynamic_summary, impression_of_actor,
+               branch_id, sim_id, clothing, behavior_rules, habits, goals, secrets, dynamic_summary, impression_of_actor,
                preset, sliders, autonomy_override, asked_for_space_until, reflection_accumulator, updated_at
-           ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, now())
+           ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, now())
            ON CONFLICT (branch_id, sim_id) DO UPDATE SET
+               clothing = EXCLUDED.clothing,
                behavior_rules = EXCLUDED.behavior_rules,
                habits = EXCLUDED.habits,
                goals = EXCLUDED.goals,
@@ -179,6 +184,7 @@ async def save_sim_profile(conn, branch_id: UUID, sim_id: str, data: dict[str, A
         (
             branch_id,
             sim_id,
+            updated["clothing"],
             updated["behavior_rules"],
             updated["habits"],
             updated["goals"],
@@ -235,6 +241,82 @@ async def save_ui_settings(conn, updates: dict[str, Any]) -> dict[str, Any]:
     return clean
 
 
+RUNTIME_FLAG_KEYS = (
+    "gossip_enabled",
+    "reflections_enabled",
+    "show_thoughts",
+    "wickedwhims_enabled",
+    "autonomy_cooldown",
+    "autonomy_limit",
+    "reply_language",
+)
+
+SAFE_PROVIDER_KEYS = (
+    "preset",
+    "model",
+    "fast_model",
+    "temperature",
+    "anti_slop",
+    "disable_thinking",
+    "call_limit",
+)
+
+
+async def load_runtime_settings(conn) -> dict[str, Any]:
+    cursor = await conn.execute(
+        "SELECT payload FROM townwhisper_runtime_config WHERE config_key = 'runtime_settings'"
+    )
+    row = await cursor.fetchone()
+    return dict(row[0]) if row and isinstance(row[0], dict) else {}
+
+
+async def save_runtime_settings(conn, updates: dict[str, Any]) -> dict[str, Any]:
+    current = await load_runtime_settings(conn)
+    clean = dict(current)
+    for key in (*RUNTIME_FLAG_KEYS, *SAFE_PROVIDER_KEYS):
+        if key in updates and updates[key] is not None:
+            clean[key] = updates[key]
+    await conn.execute(
+        """INSERT INTO townwhisper_runtime_config (config_key, payload, updated_at)
+           VALUES ('runtime_settings', %s::jsonb, now())
+           ON CONFLICT (config_key) DO UPDATE SET payload = EXCLUDED.payload, updated_at = now()""",
+        (json.dumps(clean),),
+    )
+    return clean
+
+
+def apply_runtime_settings(
+    saved: dict[str, Any] | None,
+    provider: Any,
+    runtime_flags: dict[str, Any],
+    *,
+    presets: dict[str, Any] | None = None,
+    call_budget_cls: Any = None,
+) -> None:
+    if not isinstance(saved, dict):
+        return
+    for key in RUNTIME_FLAG_KEYS:
+        if key in saved and saved[key] is not None:
+            runtime_flags[key] = saved[key]
+    if provider is None:
+        return
+    preset = saved.get("preset")
+    if isinstance(preset, str) and (presets is None or preset in presets):
+        provider.preset = preset
+    if isinstance(saved.get("model"), str) and saved["model"]:
+        provider.model = saved["model"]
+    if "fast_model" in saved and saved["fast_model"] is not None:
+        provider.fast_model = saved["fast_model"] or None
+    if isinstance(saved.get("temperature"), (int, float)):
+        provider.temperature = float(saved["temperature"])
+    if isinstance(saved.get("anti_slop"), bool):
+        provider.anti_slop = saved["anti_slop"]
+    if isinstance(saved.get("disable_thinking"), bool):
+        provider.disable_thinking = saved["disable_thinking"]
+    if isinstance(saved.get("call_limit"), int) and call_budget_cls is not None:
+        provider.budget = call_budget_cls(max(0, min(5000, int(saved["call_limit"]))))
+
+
 async def store_memory_v2(
     conn,
     *,
@@ -283,7 +365,7 @@ async def update_memory_v2(conn, branch_id: UUID, memory_id: UUID, summary: str,
     cursor = await conn.execute(
         """UPDATE townwhisper_memory_v2
            SET summary = %s, importance = %s
-           WHERE branch_id = %s AND memory_id = %s
+           WHERE branch_id = %s AND memory_id = %s AND deleted_at IS NULL
            RETURNING memory_id""",
         (summary.strip()[:360], max(1, min(5, int(importance))), branch_id, memory_id),
     )
@@ -303,6 +385,7 @@ async def retrieve_ranked_memories(
         """SELECT memory_id, kind, summary, thought, emotion, importance, tags, witnesses, pinned, created_at
            FROM townwhisper_memory_v2
            WHERE branch_id = %s AND sim_id = %s
+             AND deleted_at IS NULL
              AND (actor_sim_id = %s OR kind IN ('reflection', 'gossip', 'manual'))
            ORDER BY pinned DESC, created_at DESC
            LIMIT 60""",
@@ -349,7 +432,7 @@ async def list_memories_v2(
     query: str = "",
     limit: int = 40,
 ) -> list[dict[str, Any]]:
-    clauses = ["branch_id = %s", "sim_id = %s"]
+    clauses = ["branch_id = %s", "sim_id = %s", "deleted_at IS NULL"]
     params: list[Any] = [branch_id, sim_id]
     if kind and kind != "all":
         clauses.append("kind = %s")
@@ -387,18 +470,77 @@ async def list_memories_v2(
 
 async def delete_memory_v2(conn, branch_id: UUID, memory_id: UUID) -> bool:
     cursor = await conn.execute(
-        "DELETE FROM townwhisper_memory_v2 WHERE branch_id = %s AND memory_id = %s RETURNING memory_id",
+        """UPDATE townwhisper_memory_v2
+           SET deleted_at = now()
+           WHERE branch_id = %s AND memory_id = %s AND deleted_at IS NULL
+           RETURNING memory_id, source_operation_id""",
         (branch_id, memory_id),
     )
-    return (await cursor.fetchone()) is not None
+    row = await cursor.fetchone()
+    if not row:
+        return False
+    source_op = row[1]
+    if source_op is not None:
+        await conn.execute(
+            "INSERT INTO townwhisper_forgotten_operation(operation_id) VALUES (%s) ON CONFLICT DO NOTHING",
+            (source_op,),
+        )
+    return True
 
 
 async def toggle_pin_memory_v2(conn, branch_id: UUID, memory_id: UUID, pinned: bool) -> bool:
     cursor = await conn.execute(
-        "UPDATE townwhisper_memory_v2 SET pinned = %s WHERE branch_id = %s AND memory_id = %s RETURNING memory_id",
+        "UPDATE townwhisper_memory_v2 SET pinned = %s WHERE branch_id = %s AND memory_id = %s AND deleted_at IS NULL RETURNING memory_id",
         (pinned, branch_id, memory_id),
     )
     return (await cursor.fetchone()) is not None
+
+
+async def forgotten_v2_operation_ids(conn, branch_id: UUID, actor_sim_id: str, sim_id: str) -> set[UUID]:
+    cursor = await conn.execute(
+        """SELECT DISTINCT source_operation_id
+           FROM townwhisper_memory_v2
+           WHERE branch_id = %s AND deleted_at IS NOT NULL AND source_operation_id IS NOT NULL
+             AND (
+                 (actor_sim_id = %s AND sim_id = %s)
+                 OR (actor_sim_id = %s AND sim_id = %s)
+             )""",
+        (branch_id, actor_sim_id, sim_id, sim_id, actor_sim_id),
+    )
+    return {row[0] for row in await cursor.fetchall() if row[0] is not None}
+
+
+async def soft_delete_v2_for_operations(
+    conn,
+    branch_id: UUID,
+    actor_sim_id: str,
+    sim_id: str,
+    operation_ids: list[UUID] | None = None,
+    erase_all: bool = False,
+) -> int:
+    if erase_all:
+        cursor = await conn.execute(
+            """UPDATE townwhisper_memory_v2
+               SET deleted_at = now()
+               WHERE branch_id = %s AND deleted_at IS NULL
+                 AND (
+                     (actor_sim_id = %s AND sim_id = %s)
+                     OR (actor_sim_id = %s AND sim_id = %s)
+                 )
+               RETURNING memory_id""",
+            (branch_id, actor_sim_id, sim_id, sim_id, actor_sim_id),
+        )
+        return len(await cursor.fetchall())
+    if not operation_ids:
+        return 0
+    cursor = await conn.execute(
+        """UPDATE townwhisper_memory_v2
+           SET deleted_at = now()
+           WHERE branch_id = %s AND source_operation_id = ANY(%s) AND deleted_at IS NULL
+           RETURNING memory_id""",
+        (branch_id, operation_ids),
+    )
+    return len(await cursor.fetchall())
 
 
 async def enqueue_gossip(

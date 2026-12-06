@@ -381,6 +381,8 @@ def build_turn_payload(
             "mood": mood_key,
             "mood_voice": MOOD_VOICE_GUIDANCE.get(mood_key, MOOD_VOICE_GUIDANCE["fine"]),
             "careers": game_context.get("careers") or [],
+            "behavior_preset": preset,
+            "behavior_sliders": dict(profile.get("sliders") or BEHAVIOR_PRESETS.get(preset, BEHAVIOR_PRESETS["balanced"])["sliders"]),
             "behavior_style": describe_sliders(profile.get("sliders"), preset),
         },
         "player": {
@@ -398,9 +400,11 @@ def build_turn_payload(
         for key in ("speech_traits", "background", "world_notes"):
             if story_notes.get(key):
                 story[key] = story_notes[key]
-    for key in ("behavior_rules", "habits", "goals", "secrets", "dynamic_summary", "impression_of_actor"):
+    for key in ("clothing", "behavior_rules", "habits", "goals", "secrets", "dynamic_summary", "impression_of_actor"):
         if profile.get(key):
             story[key] = profile[key]
+    if profile.get("autonomy_override") and profile.get("autonomy_override") != "default":
+        story["autonomy_override"] = str(profile["autonomy_override"])
     if story:
         payload["story_and_persona"] = story
 

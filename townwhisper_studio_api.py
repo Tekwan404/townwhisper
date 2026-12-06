@@ -9,13 +9,16 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from townwhisper_memory_v2 import (
+    apply_runtime_settings,
     delete_memory_v2,
     list_gossip,
     list_memories_v2,
     load_lot_atmosphere,
+    load_runtime_settings,
     load_sim_profile,
     load_ui_settings,
     save_lot_atmosphere,
+    save_runtime_settings,
     save_sim_profile,
     save_ui_settings,
     store_memory_v2,
@@ -47,6 +50,7 @@ from townwhisper_story import StoryNotes, StoryUpdate, load_story, save_story
 class SimProfileUpdatePayload(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     branch_id: UUID
+    clothing: str = Field(default="", max_length=320)
     speech_traits: str = Field(default="", max_length=240)
     background: str = Field(default="", max_length=800)
     world_notes: str = Field(default="", max_length=1000)
@@ -344,7 +348,15 @@ def build_studio_router(
 
     @router.post("/sim/{sim_id}")
     async def update_sim_studio(sim_id: str, data: SimProfileUpdatePayload):
-        for text in (data.behavior_rules, data.habits, data.goals, data.secrets, data.dynamic_summary, data.impression_of_actor):
+        for text in (
+            data.clothing,
+            data.behavior_rules,
+            data.habits,
+            data.goals,
+            data.secrets,
+            data.dynamic_summary,
+            data.impression_of_actor,
+        ):
             if not safe_text(text):
                 raise HTTPException(422, "Invalid text characters")
         async with get_conn() as conn:
@@ -490,8 +502,26 @@ def build_studio_router(
             await conn.commit()
         return {"lot_name": data.lot_name, "atmosphere": saved}
 
+    runtime_hydrated = False
+
+    async def ensure_runtime_hydrated() -> None:
+        nonlocal runtime_hydrated
+        if runtime_hydrated:
+            return
+        async with get_conn() as conn:
+            saved = await load_runtime_settings(conn)
+        apply_runtime_settings(
+            saved,
+            get_provider(),
+            runtime_flags,
+            presets=PROVIDER_PRESETS,
+            call_budget_cls=CallBudget,
+        )
+        runtime_hydrated = True
+
     @router.get("/runtime")
     async def get_runtime():
+        await ensure_runtime_hydrated()
         provider = get_provider()
         return {
             "version": "1.3.1",
@@ -511,7 +541,9 @@ def build_studio_router(
 
     @router.post("/runtime")
     async def update_runtime(data: RuntimeConfigUpdate):
+        await ensure_runtime_hydrated()
         provider = get_provider()
+        updates: dict[str, Any] = {}
         if provider is not None:
             if data.base_url:
                 try:
@@ -522,18 +554,25 @@ def build_studio_router(
                     raise HTTPException(409, "Адрес провайдера меняется в настройках сервера.")
             if data.preset and data.preset in PROVIDER_PRESETS:
                 provider.preset = data.preset
+                updates["preset"] = data.preset
             if data.model:
                 provider.model = data.model
+                updates["model"] = data.model
             if data.fast_model is not None:
                 provider.fast_model = data.fast_model or None
+                updates["fast_model"] = data.fast_model
             if data.temperature is not None:
                 provider.temperature = data.temperature
+                updates["temperature"] = data.temperature
             if data.anti_slop is not None:
                 provider.anti_slop = data.anti_slop
+                updates["anti_slop"] = data.anti_slop
             if data.disable_thinking is not None:
                 provider.disable_thinking = data.disable_thinking
+                updates["disable_thinking"] = data.disable_thinking
             if data.call_limit is not None:
                 provider.budget = CallBudget(data.call_limit)
+                updates["call_limit"] = data.call_limit
 
         for key in (
             "gossip_enabled",
@@ -547,6 +586,10 @@ def build_studio_router(
             value = getattr(data, key)
             if value is not None:
                 runtime_flags[key] = value
+                updates[key] = value
+        async with get_conn() as conn:
+            await save_runtime_settings(conn, updates)
+            await conn.commit()
         return {"saved": True}
 
     @router.post("/ping")

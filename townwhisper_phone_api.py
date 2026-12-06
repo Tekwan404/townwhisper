@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from townwhisper_coop_api import build_coop_router
+from townwhisper_memory import read_phone_thread
 from townwhisper_studio_api import build_studio_router
 
 PHONE_UI = Path(__file__).parent / "ui" / "phone"
@@ -218,6 +219,7 @@ def install_phone(
             previous_operation_id=prior[0] if prior else None,
             prompt=data.prompt,
             game_context=contact.game_context,
+            use_story=True,
             channel="phone" if active.branch_id is not None else None,
         )
         in_flight.add(key)
@@ -239,18 +241,50 @@ def install_phone(
         if not any(contact.sim_id == sim_id for contact in active.contacts):
             raise HTTPException(404, "Контакт недоступен")
         if active.branch_id is None:
-            return {"turns": []}
+            return {"messages": [], "turns": []}
+        if get_conn is not None:
+            async with get_conn() as conn:
+                raw_messages = await read_phone_thread(
+                    conn, active.branch_id, active.actor_sim_id, sim_id,
+                    details=True, include_operations=True,
+                )
+            if current(session_id) is not active:
+                raise HTTPException(409, "Игровой контекст изменился")
+            filtered = [
+                msg
+                for msg in raw_messages
+                if not (
+                    str(msg.get("body") or "").startswith("Тестовый контекст:")
+                    or msg.get("body") == "Local test reply. Dialogue persistence is active."
+                )
+            ]
+            return {
+                "messages": filtered,
+                "turns": [
+                    {
+                        "player_message": msg["body"] if msg.get("outgoing") else "",
+                        "recipient_reply": "" if msg.get("outgoing") else msg.get("body", ""),
+                    }
+                    for msg in filtered
+                    if msg.get("body")
+                ],
+            }
         query = memory_request_type(branch_id=active.branch_id, actor_sim_id=active.actor_sim_id, sim_id=sim_id)
         history = await get_memory(query, authorization="Bearer " + game_token)
         if current(session_id) is not active:
             raise HTTPException(409, "Игровой контекст изменился")
-        return {
-            "turns": [
-                turn
-                for turn in history.turns
-                if not (
-                    turn.recipient_reply.startswith("Тестовый контекст:")
-                    or turn.recipient_reply == "Local test reply. Dialogue persistence is active."
-                )
-            ]
-        }
+        turns = [
+            turn
+            for turn in reversed(history.turns)
+            if not (
+                turn.recipient_reply.startswith("Тестовый контекст:")
+                or turn.recipient_reply == "Local test reply. Dialogue persistence is active."
+            )
+        ]
+        messages = []
+        for t in turns:
+            if t.player_message:
+                messages.append({"outgoing": True, "body": t.player_message})
+            if t.recipient_reply:
+                messages.append({"outgoing": False, "body": t.recipient_reply})
+        return {"messages": messages, "turns": turns}

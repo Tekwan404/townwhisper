@@ -58,7 +58,12 @@ async def enrich_turn_input(
             limit=7,
         )
         if gossip_enabled:
-            gossip_heard = await deliver_due_gossip(conn, branch_id, sim_id, game_minute)
+            raw_gossip = await deliver_due_gossip(conn, branch_id, sim_id, game_minute)
+            gossip_heard = [
+                {"fact": item.get("fact", ""), "created_at": item.get("created_at", "")}
+                for item in raw_gossip
+                if item.get("fact")
+            ]
         lot_name = str(game_context.get("location") or "")
         if lot_name:
             lot_atmosphere = await load_lot_atmosphere(conn, branch_id, lot_name)

@@ -11,14 +11,28 @@ Once in a room:
 
 from __future__ import annotations
 
+import hmac
 import secrets
-import string
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
 ONLINE_WINDOW_SECONDS = 45
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def make_member_token() -> str:
+    return secrets.token_urlsafe(24)
+
+
+def _sync_scope(allow_shared_feed: bool, allow_shared_gossip: bool) -> dict[str, Any]:
+    return {
+        "room_chat_invites": True,
+        "presence": True,
+        "shared_feed": bool(allow_shared_feed),
+        "shared_gossip": bool(allow_shared_gossip),
+        "live_world_simulation": False,
+    }
 
 
 def generate_invite_code() -> str:
@@ -33,6 +47,8 @@ async def create_room(
     host_player_id: str,
     host_display_name: str,
     shared_branch_id: UUID | None = None,
+    allow_shared_feed: bool = True,
+    allow_shared_gossip: bool = True,
     active_sim_id: str = "",
     active_sim_name: str = "",
     current_lot: str = "",
@@ -40,26 +56,39 @@ async def create_room(
     room_id = uuid4()
     branch_id = shared_branch_id or uuid4()
     code = generate_invite_code()
+    member_id = (host_player_id or f"host-{uuid4().hex[:8]}").strip()[:64]
+    member_token = make_member_token()
 
     await conn.execute(
-        """INSERT INTO townwhisper_coop_rooms (room_id, invite_code, room_name, shared_branch_id, host_player_id)
-           VALUES (%s, %s, %s, %s, %s)""",
-        (room_id, code, room_name.strip()[:80] or "Общий город", branch_id, host_player_id),
+        """INSERT INTO townwhisper_coop_rooms (
+               room_id, invite_code, room_name, shared_branch_id, host_player_id,
+               allow_shared_feed, allow_shared_gossip
+           ) VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+        (
+            room_id,
+            code,
+            room_name.strip()[:80] or "Общий город",
+            branch_id,
+            member_id,
+            bool(allow_shared_feed),
+            bool(allow_shared_gossip),
+        ),
     )
     await upsert_player(
         conn,
         room_id=room_id,
-        player_id=host_player_id,
+        player_id=member_id,
         display_name=host_display_name,
         active_sim_id=active_sim_id,
         active_sim_name=active_sim_name,
         current_lot=current_lot,
         mood="happy",
+        member_token=member_token,
     )
     await post_coop_message(
         conn,
         room_id=room_id,
-        sender_player_id=host_player_id,
+        sender_player_id=member_id,
         sender_name=host_display_name,
         sim_name=active_sim_name,
         mode="system",
@@ -70,6 +99,12 @@ async def create_room(
         "invite_code": code,
         "room_name": room_name.strip()[:80] or "Общий город",
         "shared_branch_id": str(branch_id),
+        "host_player_id": member_id,
+        "member_id": member_id,
+        "member_token": member_token,
+        "allow_shared_feed": bool(allow_shared_feed),
+        "allow_shared_gossip": bool(allow_shared_gossip),
+        "sync_scope": _sync_scope(allow_shared_feed, allow_shared_gossip),
     }
 
 
@@ -85,28 +120,39 @@ async def join_room_by_code(
 ) -> dict[str, Any] | None:
     code = invite_code.strip().upper()
     cursor = await conn.execute(
-        """SELECT room_id, invite_code, room_name, shared_branch_id, host_player_id
+        """SELECT room_id, invite_code, room_name, shared_branch_id, host_player_id,
+                  allow_shared_feed, allow_shared_gossip
            FROM townwhisper_coop_rooms WHERE invite_code = %s""",
         (code,),
     )
     row = await cursor.fetchone()
     if not row:
         return None
-    room_id, code_db, name, branch_id, host_id = row
+    room_id, code_db, name, branch_id, host_id, allow_feed, allow_gossip = row
+    base_id = (player_id or f"guest-{uuid4().hex[:8]}").strip()[:48]
+    member_id = base_id
+    exists_cur = await conn.execute(
+        "SELECT 1 FROM townwhisper_coop_players WHERE room_id = %s AND player_id = %s",
+        (room_id, member_id),
+    )
+    if await exists_cur.fetchone() is not None:
+        member_id = f"{base_id}-{uuid4().hex[:6]}"[:64]
+    member_token = make_member_token()
     await upsert_player(
         conn,
         room_id=room_id,
-        player_id=player_id,
+        player_id=member_id,
         display_name=display_name,
         active_sim_id=active_sim_id,
         active_sim_name=active_sim_name,
         current_lot=current_lot,
         mood="happy",
+        member_token=member_token,
     )
     await post_coop_message(
         conn,
         room_id=room_id,
-        sender_player_id=player_id,
+        sender_player_id=member_id,
         sender_name=display_name,
         sim_name=active_sim_name,
         mode="system",
@@ -118,6 +164,11 @@ async def join_room_by_code(
         "room_name": name,
         "shared_branch_id": str(branch_id),
         "host_player_id": host_id,
+        "member_id": member_id,
+        "member_token": member_token,
+        "allow_shared_feed": bool(allow_feed),
+        "allow_shared_gossip": bool(allow_gossip),
+        "sync_scope": _sync_scope(allow_feed, allow_gossip),
     }
 
 
@@ -131,7 +182,34 @@ async def upsert_player(
     active_sim_name: str = "",
     current_lot: str = "",
     mood: str = "fine",
+    member_token: str | None = None,
 ) -> None:
+    if member_token is not None:
+        await conn.execute(
+            """INSERT INTO townwhisper_coop_players (
+                   room_id, player_id, display_name, active_sim_id, active_sim_name,
+                   current_lot, mood, member_token, last_heartbeat
+               ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())
+               ON CONFLICT (room_id, player_id) DO UPDATE SET
+                   display_name = EXCLUDED.display_name,
+                   active_sim_id = EXCLUDED.active_sim_id,
+                   active_sim_name = EXCLUDED.active_sim_name,
+                   current_lot = EXCLUDED.current_lot,
+                   mood = EXCLUDED.mood,
+                   member_token = EXCLUDED.member_token,
+                   last_heartbeat = now()""",
+            (
+                room_id,
+                player_id,
+                display_name[:64],
+                active_sim_id[:32],
+                active_sim_name[:128],
+                current_lot[:128],
+                mood[:32],
+                member_token,
+            ),
+        )
+        return
     await conn.execute(
         """INSERT INTO townwhisper_coop_players (
                room_id, player_id, display_name, active_sim_id, active_sim_name, current_lot, mood, last_heartbeat
@@ -145,6 +223,117 @@ async def upsert_player(
                last_heartbeat = now()""",
         (room_id, player_id, display_name[:64], active_sim_id[:32], active_sim_name[:128], current_lot[:128], mood[:32]),
     )
+
+
+async def room_exists(conn, room_id: UUID) -> bool:
+    cursor = await conn.execute("SELECT 1 FROM townwhisper_coop_rooms WHERE room_id = %s", (room_id,))
+    return (await cursor.fetchone()) is not None
+
+
+async def authenticate_member(conn, room_id: UUID, member_token: str) -> dict[str, Any] | None:
+    if not member_token:
+        return None
+    cursor = await conn.execute(
+        """SELECT player_id, display_name, active_sim_id, active_sim_name, member_token
+           FROM townwhisper_coop_players
+           WHERE room_id = %s AND member_token != ''""",
+        (room_id,),
+    )
+    for pid, display_name, sim_id, sim_name, db_token in await cursor.fetchall():
+        if db_token and hmac.compare_digest(db_token, member_token):
+            return {
+                "player_id": pid,
+                "display_name": display_name,
+                "active_sim_id": sim_id,
+                "active_sim_name": sim_name,
+            }
+    return None
+
+
+async def is_room_member(conn, room_id: UUID, player_id: str) -> bool:
+    cursor = await conn.execute(
+        "SELECT 1 FROM townwhisper_coop_players WHERE room_id = %s AND player_id = %s",
+        (room_id, player_id),
+    )
+    return (await cursor.fetchone()) is not None
+
+
+async def heartbeat_member(
+    conn,
+    *,
+    room_id: UUID,
+    player_id: str,
+    display_name: str,
+    active_sim_id: str = "",
+    active_sim_name: str = "",
+    current_lot: str = "",
+    mood: str = "fine",
+) -> bool:
+    cursor = await conn.execute(
+        """UPDATE townwhisper_coop_players
+           SET display_name = %s,
+               active_sim_id = %s,
+               active_sim_name = %s,
+               current_lot = %s,
+               mood = %s,
+               last_heartbeat = now()
+           WHERE room_id = %s AND player_id = %s
+           RETURNING player_id""",
+        (
+            display_name[:64],
+            active_sim_id[:32],
+            active_sim_name[:128],
+            current_lot[:128],
+            mood[:32],
+            room_id,
+            player_id,
+        ),
+    )
+    return (await cursor.fetchone()) is not None
+
+
+async def get_coop_invite(conn, room_id: UUID, invite_id: UUID) -> dict[str, Any] | None:
+    cursor = await conn.execute(
+        """SELECT invite_id, from_player_id, to_player_id, status
+           FROM townwhisper_coop_invites
+           WHERE room_id = %s AND invite_id = %s""",
+        (room_id, invite_id),
+    )
+    row = await cursor.fetchone()
+    if not row:
+        return None
+    return {
+        "invite_id": str(row[0]),
+        "from_player_id": row[1],
+        "to_player_id": row[2],
+        "status": row[3],
+    }
+
+
+async def leave_room(conn, room_id: UUID, player_id: str, display_name: str = "") -> dict[str, Any]:
+    cursor = await conn.execute(
+        "DELETE FROM townwhisper_coop_players WHERE room_id = %s AND player_id = %s RETURNING display_name",
+        (room_id, player_id),
+    )
+    row = await cursor.fetchone()
+    left_name = (row[0] if row else "") or display_name or player_id
+    count_cur = await conn.execute(
+        "SELECT count(*) FROM townwhisper_coop_players WHERE room_id = %s",
+        (room_id,),
+    )
+    remaining = int((await count_cur.fetchone())[0])
+    if remaining <= 0:
+        await conn.execute("DELETE FROM townwhisper_coop_rooms WHERE room_id = %s", (room_id,))
+        return {"left": True, "room_closed": True}
+    await post_coop_message(
+        conn,
+        room_id=room_id,
+        sender_player_id=player_id,
+        sender_name=left_name,
+        mode="system",
+        body=f"{left_name} покинул(а) комнату.",
+    )
+    return {"left": True, "room_closed": False}
 
 
 async def post_coop_message(
@@ -295,6 +484,7 @@ async def get_room_state(conn, room_id: UUID, now: datetime | None = None) -> di
         "host_player_id": room[4],
         "allow_shared_feed": bool(room[5]),
         "allow_shared_gossip": bool(room[6]),
+        "sync_scope": _sync_scope(room[5], room[6]),
         "players": players,
         "messages": messages,
         "invites": invites,

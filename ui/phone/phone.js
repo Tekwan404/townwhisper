@@ -75,7 +75,10 @@ const state = {
     return id;
   })(),
   coopRoom: null,
+  coopMemberId: localStorage.getItem('tw_coop_member_id') || '',
+  coopMemberToken: localStorage.getItem('tw_coop_member_token') || '',
   coopMode: 'ic',
+  coopTimer: null,
 };
 
 function applyUiSettings() {
@@ -133,6 +136,7 @@ async function api(path, options = {}) {
     method: options.method || (options.body ? 'POST' : 'GET'),
     headers: {
       'X-Townwhisper-Token': token,
+      ...(options.headers || {}),
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
@@ -310,9 +314,24 @@ async function openChat(simId) {
   try {
     const hist = await api(`/v1/phone/history?session_id=${state.session.session_id}&sim_id=${simId}`);
     const msgs = [];
-    for (const t of hist.turns || []) {
-      if (t.player_message) msgs.push({ me: true, body: t.player_message });
-      if (t.recipient_reply) msgs.push({ me: false, body: t.recipient_reply, emotion: 'neutral', intensity: 1 });
+    if (Array.isArray(hist.messages)) {
+      for (const m of hist.messages) {
+        if (!m.body && !m.card) continue;
+        msgs.push({
+          me: Boolean(m.outgoing),
+          body: m.body || '',
+          card: m.card || '',
+          emotion: 'neutral',
+          intensity: 1,
+          friendship_delta: m.relationship_effect?.friendship_delta || 0,
+          romance_delta: m.relationship_effect?.romance_delta || 0,
+        });
+      }
+    } else {
+      for (const t of hist.turns || []) {
+        if (t.player_message) msgs.push({ me: true, body: t.player_message });
+        if (t.recipient_reply) msgs.push({ me: false, body: t.recipient_reply, emotion: 'neutral', intensity: 1 });
+      }
     }
     state.threads.set(simId, msgs);
     render();
@@ -414,16 +433,17 @@ function renderChat() {
     if (msg.style && msg.style !== 'normal') bubble.dataset.style = msg.style;
     wrap.append(bubble);
 
-    if (!msg.me) {
+    if (!msg.me || msg.card) {
       const meta = el('div', 'msg-meta');
-      if (msg.world_command?.intent) {
+      if (!msg.me && msg.world_command?.intent) {
         const wLabel = WORLD_LABELS[msg.world_command.intent] || msg.world_command.intent;
         const extra = msg.world_command.companions?.length ? ` (${msg.world_command.companions.join(', ')})` : '';
         meta.append(el('span', 'world-badge', `▶ ${wLabel}${extra}`));
       }
-      if (msg.emotion && msg.emotion !== 'neutral') meta.append(el('span', 'tag', msg.mood_reason_hint || msg.emotion));
-      if (msg.friendship_delta) meta.append(el('span', `tag ${msg.friendship_delta > 0 ? 'ok' : 'danger'}`, `Дружба ${msg.friendship_delta > 0 ? '+' : ''}${msg.friendship_delta}`));
-      if (msg.romance_delta) meta.append(el('span', 'tag accent', `Романтика ${msg.romance_delta > 0 ? '+' : ''}${msg.romance_delta}`));
+      if (msg.card) meta.append(el('span', 'world-badge', msg.card));
+      if (!msg.me && msg.emotion && msg.emotion !== 'neutral') meta.append(el('span', 'tag', msg.mood_reason_hint || msg.emotion));
+      if (!msg.me && msg.friendship_delta) meta.append(el('span', `tag ${msg.friendship_delta > 0 ? 'ok' : 'danger'}`, `Дружба ${msg.friendship_delta > 0 ? '+' : ''}${msg.friendship_delta}`));
+      if (!msg.me && msg.romance_delta) meta.append(el('span', 'tag accent', `Романтика ${msg.romance_delta > 0 ? '+' : ''}${msg.romance_delta}`));
       if (meta.childElementCount) wrap.append(meta);
     }
     thread.append(wrap);
@@ -753,6 +773,7 @@ function renderSimStudio() {
         body: {
           branch_id: session.branch_id,
           ...story,
+          clothing: profile.clothing || '',
           behavior_rules: profile.behavior_rules,
           habits: profile.habits,
           goals: profile.goals,
@@ -800,6 +821,7 @@ function renderSimStudio() {
     for (const [label, obj, key, placeholder] of [
       ['Предыстория сима', story, 'background', 'Откуда родом, ключевые события прошлого...'],
       ['Речевой портрет и интонация', story, 'speech_traits', 'Короткие фразы, ирония, любимые словечки...'],
+      ['Одежда и внешний облик', profile, 'clothing', 'В чём ходит, стиль одежды, заметные детали...'],
       ['Привычки и манеры', profile, 'habits', 'Пьёт кофе по ночам, нервно перебивает, избегает толпы...'],
       ['Жизненные цели и мотивация', profile, 'goals', 'Чего сим добивается сейчас, чего боится...'],
       ['Правила поведения', profile, 'behavior_rules', 'Как реагировать на флирт, критику, чужие тайны...'],
@@ -902,12 +924,15 @@ function renderMemory() {
   addBtn.onclick = async () => {
     const summary = addIn.value.trim();
     if (summary.length < 2) return;
-    await api(`/v1/studio/memories/${c.sim_id}`, {
-      body: { branch_id: state.session.branch_id, actor_sim_id: state.session.actor_sim_id, summary, importance: 5, pinned: true },
-    });
-    addIn.value = '';
-    toast('Факт сохранён');
-    loadMemories();
+    addBtn.disabled = true;
+    try {
+      await api(`/v1/studio/memories/${c.sim_id}`, {
+        body: { branch_id: state.session.branch_id, actor_sim_id: state.session.actor_sim_id, summary, importance: 5, pinned: true },
+      });
+      addIn.value = '';
+      toast('Факт сохранён');
+      await loadMemories();
+    } catch (err) { toast(err.message); } finally { addBtn.disabled = false; }
   };
   addCard.append(addIn, addBtn);
   frag.append(addCard);
@@ -928,15 +953,19 @@ function renderMemory() {
         await loadMemories();
       } catch (err) { toast(err.message); }
     };
-    const pinBtn = el('button', 'icon-btn'); pinBtn.title = m.pinned ? 'Открепить' : 'Закрепить'; pinBtn.append(svgIcon('pin'));
+    const pinBtn = el('button', 'icon-btn' + (m.pinned ? ' active' : '')); pinBtn.title = m.pinned ? 'Открепить' : 'Закрепить'; pinBtn.setAttribute('aria-pressed', m.pinned ? 'true' : 'false'); pinBtn.append(svgIcon('pin'));
     pinBtn.onclick = async () => {
-      await api(`/v1/studio/memories/${m.memory_id}/pin`, { method: 'PATCH', body: { branch_id: state.session.branch_id, pinned: !m.pinned } });
-      loadMemories();
+      try {
+        await api(`/v1/studio/memories/${m.memory_id}/pin`, { method: 'PATCH', body: { branch_id: state.session.branch_id, pinned: !m.pinned } });
+        await loadMemories();
+      } catch (err) { toast(err.message); }
     };
     const delBtn = el('button', 'icon-btn'); delBtn.title = 'Удалить'; delBtn.append(svgIcon('trash'));
     delBtn.onclick = async () => {
-      await api(`/v1/studio/memories/${m.memory_id}?branch_id=${state.session.branch_id}`, { method: 'DELETE' });
-      loadMemories();
+      try {
+        await api(`/v1/studio/memories/${m.memory_id}?branch_id=${state.session.branch_id}`, { method: 'DELETE' });
+        await loadMemories();
+      } catch (err) { toast(err.message); }
     };
     btns.append(editBtn, pinBtn, delBtn);
     row.append(btns);
@@ -948,10 +977,79 @@ function renderMemory() {
 }
 
 /* ==================== SCREEN 7: CO-OP ==================== */
+function stopCoopSync() {
+  if (state.coopTimer) {
+    clearInterval(state.coopTimer);
+    state.coopTimer = null;
+  }
+}
+
+function clearCoopSession() {
+  stopCoopSync();
+  state.coopRoom = null;
+  state.coopMemberId = '';
+  state.coopMemberToken = '';
+  localStorage.removeItem('tw_coop_room_id');
+  localStorage.removeItem('tw_coop_member_id');
+  localStorage.removeItem('tw_coop_member_token');
+}
+
+function startCoopSync() {
+  stopCoopSync();
+  const roomId = state.coopRoom?.room_id || localStorage.getItem('tw_coop_room_id');
+  if (!roomId || !state.coopMemberToken || !state.studioReady) return;
+  const tick = async () => {
+    const activeId = state.coopRoom?.room_id || localStorage.getItem('tw_coop_room_id');
+    if (!activeId || !state.coopMemberToken) {
+      stopCoopSync();
+      return;
+    }
+    const headers = { 'X-Coop-Member-Token': state.coopMemberToken };
+    const c = activeContact();
+    const s = state.session;
+    try {
+      if (state.coopMemberId) {
+        await api('/v1/coop/heartbeat', {
+          headers,
+          body: {
+            room_id: activeId,
+            player_id: state.coopMemberId,
+            display_name: s?.actor_name || 'Игрок',
+            active_sim_id: s?.actor_sim_id || '',
+            active_sim_name: s?.actor_name || '',
+            current_lot: c?.location || '',
+            mood: c?.mood || 'fine',
+          },
+        });
+      }
+      state.coopRoom = await api(`/v1/coop/state?room_id=${activeId}`, { headers });
+      if (state.screen === 'coop') render();
+    } catch (err) {
+      if (String(err.message).includes('401') || String(err.message).includes('403') || String(err.message).includes('404') || String(err.message).includes('не найдена')) {
+        clearCoopSession();
+        if (state.screen === 'coop') render();
+      }
+    }
+  };
+  state.coopTimer = setInterval(tick, 4000);
+}
+
 async function refreshCoop() {
   const savedRoom = state.coopRoom?.room_id || localStorage.getItem('tw_coop_room_id');
-  if (!savedRoom || !state.studioReady) return;
-  try { state.coopRoom = await api(`/v1/coop/state?room_id=${savedRoom}`); render(); } catch (_) {}
+  if (!savedRoom || !state.coopMemberToken || !state.studioReady) {
+    if (!state.coopMemberToken && savedRoom) clearCoopSession();
+    return;
+  }
+  try {
+    state.coopRoom = await api(`/v1/coop/state?room_id=${savedRoom}`, {
+      headers: { 'X-Coop-Member-Token': state.coopMemberToken },
+    });
+    startCoopSync();
+    render();
+  } catch (_) {
+    clearCoopSession();
+    render();
+  }
 }
 
 /* ==================== SCREEN 8: SETTINGS (UI TIMERS/SIZES + LLM + WORLD) ==================== */
@@ -963,14 +1061,18 @@ async function loadRuntimeAndUi() {
       api('/v1/studio/ui-settings'),
     ]);
     state.runtime = rt;
+    state.uiLoaded = true;
     state.uiSettings = { ...state.uiSettings, ...ui };
     applyUiSettings();
     render();
-  } catch (_) {}
+  } catch (err) { toast(err.message); }
 }
 
 function renderSettings() {
   const frag = document.createDocumentFragment();
+  if (state.studioReady && !state.runtime && !state.uiLoaded) {
+    loadRuntimeAndUi();
+  }
   const seg = el('div', 'seg');
   for (const [id, lbl] of [['ui', 'Интерфейс и таймеры'], ['llm', 'Нейросеть (LLM)'], ['world', 'Мир и моды']]) {
     const b = el('button', state.settingsSubTab === id ? 'active' : '', lbl);
@@ -1069,7 +1171,9 @@ function renderSettings() {
     );
 
     const saveUiBtn = el('button', 'btn', 'Сохранить настройки интерфейса');
+    saveUiBtn.disabled = Boolean(state.studioReady && !state.uiLoaded);
     saveUiBtn.onclick = async () => {
+      if (state.studioReady && !state.uiLoaded) return toast('Дождитесь загрузки настроек с сервера.');
       applyUiSettings();
       if (state.studioReady) {
         try { await api('/v1/studio/ui-settings', { body: u }); } catch (err) { toast(err.message); return; }
@@ -1081,6 +1185,8 @@ function renderSettings() {
   } else if (state.settingsSubTab === 'llm') {
     const card = el('div', 'card');
     card.append(el('h3', '', 'Настройки нейросети (LLM)'));
+    const rtLoading = Boolean(state.studioReady && !state.runtime);
+    if (rtLoading) card.append(el('p', 'muted', 'Загрузка текущих настроек с сервера...'));
     const mIn = el('input'); mIn.type = 'text'; mIn.value = rt.model || ''; mIn.oninput = () => { rt.model = mIn.value; };
     const mW = el('label', 'field', 'Основная модель (диалоги)'); mW.append(mIn);
     const fIn = el('input'); fIn.type = 'text'; fIn.value = rt.fast_model || ''; fIn.oninput = () => { rt.fast_model = fIn.value; };
@@ -1095,7 +1201,9 @@ function renderSettings() {
       } catch (err) { toast(err.message); }
     };
     const saveBtn = el('button', 'btn', 'Применить');
+    saveBtn.disabled = Boolean(state.studioReady && !state.runtime);
     saveBtn.onclick = async () => {
+      if (state.studioReady && !state.runtime) return toast('Дождитесь загрузки настроек с сервера.');
       try {
         await api('/v1/studio/runtime', { body: { model: rt.model || undefined, fast_model: rt.fast_model, anti_slop: rt.anti_slop } });
         toast('Параметры LLM обновлены');
@@ -1113,7 +1221,9 @@ function renderSettings() {
       mkToggle('Интеграция WickedWhims (строго 18+, химия и приватность)', rt.wickedwhims_enabled, (v) => { rt.wickedwhims_enabled = v; })
     );
     const saveBtn = el('button', 'btn', 'Сохранить параметры мира');
+    saveBtn.disabled = Boolean(state.studioReady && !state.runtime);
     saveBtn.onclick = async () => {
+      if (state.studioReady && !state.runtime) return toast('Дождитесь загрузки настроек с сервера.');
       try {
         await api('/v1/studio/runtime', {
           body: { gossip_enabled: rt.gossip_enabled, reflections_enabled: rt.reflections_enabled, wickedwhims_enabled: rt.wickedwhims_enabled },
@@ -1169,7 +1279,7 @@ function render() {
   else if (state.screen === 'tree') content = renderTreeScreen();
   else if (state.screen === 'sim') content = renderSimStudio();
   else if (state.screen === 'memory') content = renderMemory();
-  else if (state.screen === 'coop') content = renderCoopScreen({ state, el, api, toast, render });
+  else if (state.screen === 'coop') content = renderCoopScreen({ state, el, api, toast, render, startCoopSync, clearCoopSession });
   else content = renderSettings();
   $view.replaceChildren(content);
   renderInspector();
@@ -1178,6 +1288,7 @@ function render() {
 async function pollState() {
   try {
     const data = await api('/v1/phone/state');
+    const prevStudioReady = state.studioReady;
     state.modelEnabled = Boolean(data.model_enabled);
     state.studioReady = Boolean(data.studio_ready);
     $llmPill.textContent = state.modelEnabled ? 'LLM OK' : 'DEV';
@@ -1188,6 +1299,12 @@ async function pollState() {
     $signal.classList.toggle('online', Boolean(state.session));
     const first = activeContact();
     $gameMeta.textContent = first?.game_time || '';
+
+    if (state.studioReady && !prevStudioReady && state.screen === 'settings') {
+      loadRuntimeAndUi();
+    } else if (state.studioReady && !prevStudioReady && state.screen === 'coop') {
+      refreshCoop();
+    }
 
     if (state.session && state.session.session_id !== prevId) {
       state.selectedSimId = state.session.selected || state.session.contacts?.[0]?.sim_id || null;
