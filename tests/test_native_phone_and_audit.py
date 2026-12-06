@@ -86,6 +86,11 @@ class TestScaleformAndBuildArtifacts(unittest.TestCase):
         self.assertIn("dsave", hud_as)
         self.assertIn("dchunk", hud_as)
         self.assertIn("ConversationSteerBar", hud_as)
+        self.assertIn("speech_meta", hud_as)
+        phone_js = (ROOT / "ui" / "phone" / "phone.js").read_text(encoding="utf-8")
+        self.assertIn("memory-map-svg", phone_js)
+        self.assertIn("unsaved-bar", phone_js)
+        self.assertIn("renderInviteModal", phone_js)
         for theme_id in ("dusk", "sunrise", "rain", "paper", "contrast"):
             self.assertIn(theme_id, theme_as)
             self.assertIn(f'[data-theme="{theme_id}"]', phone_css)

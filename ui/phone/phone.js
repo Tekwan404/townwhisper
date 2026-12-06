@@ -42,8 +42,14 @@ const state = {
   treeFilter: 'all',           // all | friendship | romance | rivalry | gossip
   chatFilter: 'all',           // all | drafts
   memoryFilter: 'all',
+  memoryViewMode: 'list',      // list | map
+  selectedMemoryId: '',
   memoryQuery: '',
   memoryConfirmId: '',
+  simDirty: false,
+  pendingLeaveTarget: null,
+  inviteModalOpen: false,
+  inviteLocked: false,
   contactQuery: '',
   speechStyle: 'normal',
   serverStatus: 'checking',    // connected | checking | offline
@@ -157,8 +163,14 @@ function activeContact() {
 }
 
 function selectContact(simId) {
+  if (state.screen === 'sim' && state.simDirty && simId !== state.selectedSimId) {
+    state.pendingLeaveTarget = { kind: 'contact', simId };
+    render();
+    return;
+  }
   state.selectedSimId = simId;
   state.simStudio = null;
+  state.simDirty = false;
   state.milestones = null;
   state.memories = [];
   loadMilestones();
@@ -169,6 +181,11 @@ function selectContact(simId) {
 
 function navigate(next) {
   if (!VALID_SCREENS.has(next)) next = 'home';
+  if (state.screen === 'sim' && state.simDirty && next !== 'sim') {
+    state.pendingLeaveTarget = { kind: 'screen', screen: next };
+    render();
+    return;
+  }
   state.screen = next;
   if (location.hash !== '#' + next) history.replaceState(null, '', '#' + next);
   if (next === 'feed') loadFeed();
@@ -774,6 +791,8 @@ async function loadSimStudio() {
       : null;
     if (!scope()) return;
     state.simStudio = data;
+    state.simDirty = false;
+    state.pendingLeaveTarget = null;
     state.lotAtmosphere = lot?.atmosphere || '';
     render();
   } catch (err) { if (scope()) toast(err.message); }
@@ -844,9 +863,34 @@ function renderSimStudio() {
           body: { branch_id: session.branch_id, lot_name: c.location, atmosphere },
         });
       }
+      state.simDirty = false;
+      const target = state.pendingLeaveTarget;
+      state.pendingLeaveTarget = null;
       toast(`Профиль ${c.name} сохранён`);
+      if (target?.kind === 'contact') selectContact(target.simId);
+      else if (target?.kind === 'screen') navigate(target.screen);
     } catch (err) { toast(err.message); }
   };
+
+  if (state.pendingLeaveTarget) {
+    const ubar = el('div', 'unsaved-bar');
+    ubar.append(el('strong', '', 'Есть несохранённые изменения'));
+    const urow = el('div', 'row-wrap');
+    const bSave = el('button', 'btn btn-sm', 'Сохранить'); bSave.onclick = saveAll;
+    const bDisc = el('button', 'btn btn-ghost btn-sm', 'Не сохранять');
+    bDisc.onclick = () => {
+      const target = state.pendingLeaveTarget;
+      state.simDirty = false;
+      state.pendingLeaveTarget = null;
+      if (target?.kind === 'contact') selectContact(target.simId);
+      else if (target?.kind === 'screen') navigate(target.screen);
+    };
+    const bStay = el('button', 'btn btn-ghost btn-sm', 'Остаться');
+    bStay.onclick = () => { state.pendingLeaveTarget = null; render(); };
+    urow.append(bSave, bDisc, bStay);
+    ubar.append(urow);
+    frag.append(ubar);
+  }
 
   if (state.simSubTab === 'behavior') {
     const card = el('div', 'card');
@@ -854,7 +898,7 @@ function renderSimStudio() {
     for (const [pid, pcfg] of Object.entries(state.presets.behavior_presets || {})) {
       const btn = el('button', 'preset-btn' + (profile.preset === pid ? ' active' : ''));
       btn.append(el('strong', '', pcfg.label_ru), el('span', '', pcfg.description_ru));
-      btn.onclick = () => { profile.preset = pid; profile.sliders = { ...pcfg.sliders }; state.simStudio = data; render(); };
+      btn.onclick = () => { profile.preset = pid; profile.sliders = { ...pcfg.sliders }; state.simStudio = data; state.simDirty = true; render(); };
       pGrid.append(btn);
     }
     card.append(el('h3', '', 'Пресет характера'), pGrid);
@@ -863,7 +907,7 @@ function renderSimStudio() {
       const valSpan = el('span', 'tag', String(profile.sliders[key] ?? 50));
       const head = el('div', 'row'); head.append(el('span', 'muted', label), valSpan);
       const range = el('input'); range.type = 'range'; range.min = '0'; range.max = '100'; range.value = String(profile.sliders[key] ?? 50);
-      range.oninput = () => { profile.sliders[key] = Number(range.value); valSpan.textContent = range.value; };
+      range.oninput = () => { profile.sliders[key] = Number(range.value); valSpan.textContent = range.value; state.simDirty = true; };
       row.append(head, range);
       card.append(row);
     }
@@ -884,7 +928,7 @@ function renderSimStudio() {
     ]) {
       const w = el('label', 'field', label);
       const ta = el('textarea'); ta.placeholder = placeholder; ta.value = obj[key] || '';
-      ta.oninput = () => { obj[key] = ta.value; };
+      ta.oninput = () => { obj[key] = ta.value; state.simDirty = true; };
       w.append(ta); card.append(w);
     }
     if (c.location) {
@@ -958,6 +1002,41 @@ function renderMemory() {
     seg.append(b);
   }
   frag.append(seg);
+
+  const viewBar = el('div', 'row-wrap');
+  for (const [vid, vlbl] of [['list', 'Список'], ['map', 'Карта воспоминаний']]) {
+    const vb = el('button', `quick-chip${state.memoryViewMode === vid ? ' world' : ''}`, vlbl);
+    vb.onclick = () => { state.memoryViewMode = vid; render(); };
+    viewBar.append(vb);
+  }
+  if (state.memorySubTab === 'timeline') frag.append(viewBar);
+
+  if (state.memorySubTab === 'timeline' && state.memoryViewMode === 'map' && state.memories.length) {
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 360 210');
+    svg.setAttribute('class', 'memory-map-svg');
+    const emotionColors = { joy: '#8fe0ae', flirt: '#eb7da7', anger: '#ff9c91', sadness: '#7ea8d1', neutral: '#f3ce92' };
+    const shown = state.memories.slice(0, 12);
+    shown.forEach((m, idx) => {
+      const angle = (Math.PI * 2 * idx) / shown.length - Math.PI / 2;
+      const rx = 180 + Math.cos(angle) * (64 + (idx % 2) * 26);
+      const ry = 105 + Math.sin(angle) * (54 + (idx % 2) * 18);
+      const orb = document.createElementNS(svgNS, 'circle');
+      orb.setAttribute('cx', rx);
+      orb.setAttribute('cy', ry);
+      orb.setAttribute('r', String(10 + Math.min(8, m.importance * 1.6)));
+      orb.setAttribute('fill', emotionColors[m.emotion] || '#f3ce92');
+      orb.setAttribute('stroke', m.pinned ? '#ffd452' : m.memory_id === state.selectedMemoryId ? '#ffffff' : 'rgba(255,255,255,0.35)');
+      orb.setAttribute('stroke-width', m.pinned || m.memory_id === state.selectedMemoryId ? '2.5' : '1');
+      orb.style.cursor = 'pointer';
+      orb.onclick = () => { state.selectedMemoryId = m.memory_id; render(); };
+      svg.appendChild(orb);
+    });
+    const mapCard = el('div', 'card');
+    mapCard.append(svg, el('p', 'muted', 'Нажмите на сферу воспоминания, чтобы выделить её карточку ниже.'));
+    frag.append(mapCard);
+  }
 
   if (state.memorySubTab === 'gossip') {
     if (!state.gossip.length) {
@@ -1376,8 +1455,51 @@ function render() {
   else if (state.screen === 'coop') content = renderCoopScreen({ state, el, api, toast, render, startCoopSync, clearCoopSession });
   else content = renderSettings();
   $view.replaceChildren(content);
+  renderInviteModal();
   renderInspector();
   updateDynamicIsland();
+}
+
+function renderInviteModal() {
+  const existing = document.getElementById('tw-invite-modal');
+  if (existing) existing.remove();
+  if (!state.inviteModalOpen) return;
+  const inv = (state.coopRoom?.invites || []).find(
+    (i) => i.status === 'pending' && i.to_player_id === (state.coopMemberId || state.playerId)
+  );
+  if (!inv) {
+    state.inviteModalOpen = false;
+    return;
+  }
+  const backdrop = el('div', 'invite-sheet-backdrop');
+  backdrop.id = 'tw-invite-modal';
+  const modal = el('div', 'invite-sheet-modal');
+  modal.append(
+    el('p', 'eyebrow', 'Приглашение'),
+    el('h3', '', inv.from_sim_name),
+    el('p', 'muted', inv.note || inv.lot_name || inv.kind)
+  );
+  const actions = el('div', 'row');
+  const sendResp = async (accept) => {
+    if (state.inviteLocked) return;
+    state.inviteLocked = true;
+    try {
+      await api(`/v1/coop/invite/${inv.invite_id}/respond`, {
+        headers: state.coopMemberToken ? { 'X-Coop-Member-Token': state.coopMemberToken } : {},
+        body: { room_id: state.coopRoom.room_id, accept },
+      });
+      state.inviteModalOpen = false;
+      toast(accept ? 'Приглашение принято' : 'Приглашение отклонено');
+      refreshCoop();
+    } catch (err) { toast(err.message); } finally { state.inviteLocked = false; render(); }
+  };
+  const bAcc = el('button', 'btn btn-sm', 'Принять'); bAcc.onclick = () => sendResp(true);
+  const bDec = el('button', 'btn btn-ghost btn-sm', 'Отклонить'); bDec.onclick = () => sendResp(false);
+  const bLater = el('button', 'btn btn-ghost btn-sm', 'Позже'); bLater.onclick = () => { state.inviteModalOpen = false; render(); };
+  actions.append(bAcc, bDec, bLater);
+  modal.append(actions);
+  backdrop.append(modal);
+  $phoneShell?.append(backdrop);
 }
 
 function updateDynamicIsland() {
@@ -1388,7 +1510,7 @@ function updateDynamicIsland() {
   if (pendingInv) {
     $island.dataset.kind = 'invite';
     $island.textContent = `Приглашение от ${pendingInv.from_sim_name}`;
-    $island.onclick = () => navigate('coop');
+    $island.onclick = () => { state.inviteModalOpen = true; render(); };
     return;
   }
   if (state.serverStatus === 'offline') {

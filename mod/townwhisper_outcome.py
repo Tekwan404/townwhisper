@@ -55,6 +55,35 @@ def are_adults(*participants):
 _last_world_outcome = None
 
 
+_WORLD_STATUS_LABELS = {
+    "queued": "Действие: В очереди",
+    "started": "Действие: Запущено",
+    "fulfilled": "Действие: Выполнено",
+    "unfulfilled": "Действие: Не завершено",
+    "rejected": "Действие: Отклонено",
+}
+
+
+def _emit_speech_meta(actor, thought="", world_status=""):
+    if not thought and not world_status:
+        return
+    try:
+        from townwhisper_native_speech import send_widget_frame
+        from townwhisper_settings import current
+        from townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, encode_hud
+        import services
+
+        zone = services.current_zone()
+        if actor is None or zone is None:
+            return
+        status_label = _WORLD_STATUS_LABELS.get(world_status, world_status or "")
+        safe_thought = " ".join(str(thought or "").replace("|", " ").split())[:180]
+        frame = encode_hud(HUD_DIALOGUE_PREFIX, "speech_meta", safe_thought, status_label[:64])
+        send_widget_frame(actor, frame, lambda: current(actor, zone), HUD_DIALOGUE_PREFIX)
+    except Exception:
+        pass
+
+
 def last_world_outcome():
     return _last_world_outcome
 
@@ -99,6 +128,9 @@ def apply_outcome(actor, recipient, turn, weighted=False, branch=None, actions=F
         )
     except (AttributeError, TypeError, ValueError, RuntimeError) as error:
         log("OUTCOME_ERROR", "Не удалось применить последствия реплики", type(error).__name__)
+    thought = turn.get("thought") or ""
+    if thought or action_status:
+        _emit_speech_meta(actor, thought=thought, world_status=action_status or "")
     return action_status
 
 

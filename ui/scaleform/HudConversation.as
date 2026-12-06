@@ -57,6 +57,11 @@ package
         private static var anchor:Sprite;
         private static var card:Sprite;
         private static var steerBar:ConversationSteerBar;
+        private static var thoughtBox:Sprite;
+        private static var speechThought:String = "";
+        private static var speechCommandLabel:String = "";
+        private static var activeCanReply:Boolean = false;
+        private static var activeContinuation:String = "";
         private static var holdPaused:Boolean;
         private static var holdRemainingMs:Number;
         private static var expiresStartedAt:Number;
@@ -251,6 +256,13 @@ package
             if (fields[0] == "profile" && fields.length == 3)
             {
                 profile(fields[1], fields[2]);
+                return;
+            }
+            if (fields[0] == "speech_meta" && fields.length >= 3)
+            {
+                speechThought = String(fields[1] || "");
+                speechCommandLabel = String(fields[2] || "");
+                if (anchor) rebuildSteerBar();
                 return;
             }
             if (fields[0] == "speech" && (fields.length == 5 || fields.length == 6 || fields.length == 8 || fields.length == 9 || fields.length == 10) &&
@@ -1487,27 +1499,9 @@ package
             card.filters = effectsMode == "off" ? [] : [new DropShadowFilter(3, 90, 0x251A2C, effectsMode == "subtle" ? .22 : .43, 12, 12)];
             card.alpha = 0;
             anchor.addChild(card);
-            if (!player)
-            {
-                steerBar = new ConversationSteerBar(
-                    bubbleWidth,
-                    false,
-                    "",
-                    function(pausedNow:Boolean):void {
-                        holdPaused = pausedNow;
-                        if (pausedNow) pauseExpiresTimer();
-                        else resumeExpiresTimer();
-                    },
-                    null,
-                    function():void {
-                        if (canReply) CommunicationManager.PostServerCommand("townwhisper.continue", "r" + continuation);
-                        else CommunicationManager.PostServerCommand("townwhisper.talk");
-                    }
-                );
-                steerBar.x = -bubbleWidth / 2;
-                steerBar.y = 4;
-                anchor.addChild(steerBar);
-            }
+            activeCanReply = !player && canReply;
+            activeContinuation = continuation;
+            if (!player) rebuildSteerBar();
             viewport.addChild(anchor);
             CommunicationManager.CallGameService("BindDisplayObject", {
                 displayObject:anchor, objectId:objectId, attachPoint:"BALLOON",
@@ -1611,6 +1605,48 @@ package
             if (fade.currentCount == 6) { dismissSpeech(); nextSpeech(); }
         }
 
+        private static function rebuildSteerBar():void
+        {
+            if (!anchor) return;
+            if (steerBar && steerBar.parent == anchor) anchor.removeChild(steerBar);
+            steerBar = new ConversationSteerBar(
+                bubbleWidth,
+                speechThought.length > 0,
+                speechCommandLabel,
+                function(pausedNow:Boolean):void {
+                    holdPaused = pausedNow;
+                    if (pausedNow) pauseExpiresTimer();
+                    else resumeExpiresTimer();
+                },
+                toggleThoughtCloud,
+                function():void {
+                    if (activeCanReply) CommunicationManager.PostServerCommand("townwhisper.continue", "r" + activeContinuation);
+                    else CommunicationManager.PostServerCommand("townwhisper.talk");
+                }
+            );
+            steerBar.x = -bubbleWidth / 2;
+            steerBar.y = 4;
+            anchor.addChild(steerBar);
+        }
+
+        private static function toggleThoughtCloud(show:Boolean):void
+        {
+            if (!anchor) return;
+            if (thoughtBox && thoughtBox.parent == anchor) anchor.removeChild(thoughtBox);
+            thoughtBox = null;
+            if (!show || !speechThought) return;
+            thoughtBox = new Sprite();
+            var pal:Object = TownwhisperTheme.palette;
+            thoughtBox.graphics.lineStyle(1, TownwhisperTheme.GOLD_COLOR, .8);
+            thoughtBox.graphics.beginFill(uint(pal.panel), .95);
+            thoughtBox.graphics.drawRoundRect(0, 0, bubbleWidth, 58, 16);
+            thoughtBox.graphics.endFill();
+            MessengerVisuals.label(thoughtBox, "💭 " + speechThought, 10, 6, bubbleWidth - 20, 12, TownwhisperTheme.GOLD_COLOR, true);
+            thoughtBox.x = -bubbleWidth / 2;
+            thoughtBox.y = -(bubbleHeight + 78);
+            anchor.addChild(thoughtBox);
+        }
+
         private static function pauseExpiresTimer():void
         {
             if (!expires || !expires.running) return;
@@ -1648,6 +1684,11 @@ package
                 card.removeEventListener(MouseEvent.ROLL_OUT, onSpeechHoverOut);
             }
             steerBar = null;
+            thoughtBox = null;
+            speechThought = "";
+            speechCommandLabel = "";
+            activeCanReply = false;
+            activeContinuation = "";
             holdPaused = false;
             holdRemainingMs = 0;
             if (fade) { fade.stop(); fade.removeEventListener(TimerEvent.TIMER, reveal); fade.removeEventListener(TimerEvent.TIMER, fadeOut); fade = null; }
