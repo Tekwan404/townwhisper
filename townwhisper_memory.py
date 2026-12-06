@@ -53,7 +53,9 @@ async def recall_events(conn, branch, actor, recipient):
     cursor = await conn.execute(
         f"""WITH events AS (
                 SELECT request->>'prompt' AS prompt, response->>'reply' AS reply, response->>'memory' AS summary,
-                       p.kind, p.status, p.receipt_result, response->>'action' AS action, t.action_outcome,
+                       p.kind, p.status, p.receipt_result,
+                       COALESCE(NULLIF(response->>'action', 'none'), response->'world_command'->>'intent') AS action,
+                       t.action_outcome,
                        COALESCE(p.delivered_at, t.created_at) AS happened_at, t.operation_id,
                        CASE WHEN p.kind = 'visit' AND p.status = 'fulfilled' THEN 0
                             WHEN p.kind IS NOT NULL OR t.action_outcome IS NOT NULL THEN 1 ELSE 2 END AS category
@@ -89,13 +91,18 @@ async def recall_events(conn, branch, actor, recipient):
 async def store_action_receipt(conn, receipt):
     cursor = await conn.execute(
         f"""UPDATE phase0_turn SET action_outcome = %s
-            WHERE operation_id = %s AND {PAIR_SCOPE} AND response->>'action' = %s
-              AND request->>'channel' IS NULL
-              AND COALESCE(request->>'speech_style', 'normal') IN ('normal', 'shout')
-              AND (action_outcome IS NULL OR action_outcome = %s)
+            WHERE operation_id = %s AND {PAIR_SCOPE}
+              AND (
+                  (response->>'action' = %s AND request->>'channel' IS NULL
+                   AND COALESCE(request->>'speech_style', 'normal') IN ('normal', 'shout'))
+                  OR (response->'world_command'->>'intent' = %s
+                      AND COALESCE(request->>'speech_style', 'normal') IN ('normal', 'shout'))
+              )
+              AND (action_outcome IS NULL OR action_outcome = %s
+                   OR (action_outcome = 'queued' AND %s IN ('started', 'fulfilled', 'unfulfilled', 'rejected')))
             RETURNING action_outcome""",
         (receipt.outcome, receipt.operation_id, str(receipt.branch_id), receipt.actor_sim_id, receipt.sim_id,
-         receipt.action, receipt.outcome),
+         receipt.action, receipt.action, receipt.outcome, receipt.outcome),
     )
     row = await cursor.fetchone()
     return row[0] if row else None
@@ -145,7 +152,9 @@ async def read_entries(conn, branch, actor, recipient, query, offset, moments=Fa
         f"""SELECT t.operation_id, request->>'prompt', response->>'reply', response->>'memory',
                    request->>'actor_sim_id', COALESCE(request->>'channel', 'in_person'),
                    request->>'autonomous' = 'true', p.status, p.subject, p.kind,
-                   CASE WHEN t.action_outcome IS NOT NULL THEN response->>'action' END, t.action_outcome,
+                   CASE WHEN t.action_outcome IS NOT NULL
+                        THEN COALESCE(NULLIF(response->>'action', 'none'), response->'world_command'->>'intent') END,
+                   t.action_outcome,
                    {occurred_at} AS occurred_at
             FROM phase0_turn AS t LEFT JOIN townwhisper_promise p USING (operation_id)
             WHERE (({PAIR_SCOPE}) OR ({PAIR_SCOPE})) {confirmed} AND (
@@ -175,7 +184,8 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False, inclu
                            CASE response->'invitation'->>'decision'
                                 WHEN 'declined' THEN 'Приглашение отклонено'
                                 WHEN 'needs_time' THEN 'Уточнение времени' END) AS card,
-                       response->'plan' IS NOT NULL AS has_model_plan,
+                       response->'invitation'->>'system_reason' AS system_reason,
+                       (response->'plan' IS NOT NULL OR response->'world_command'->>'intent' = 'visit_with_group') AS has_model_plan,
                        request->>'kind' AS card_kind,
                        CASE WHEN request->>'phone_relationships' = 'true' AND request->>'autonomous' IS NULL
                            AND response->>'source' = 'model'
@@ -186,10 +196,10 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False, inclu
                 FROM phase0_turn WHERE request->>'channel' = 'phone' AND (({PAIR_SCOPE}) OR ({PAIR_SCOPE}))
             ), messages AS (
                 SELECT operation_id, sent_at, actor AS sender, prompt AS body, 0 AS position, source,
-                       NULL::text AS card, NULL::text AS card_kind, actor AS original_actor, NULL::jsonb AS effect, false AS has_model_plan
+                       NULL::text AS card, NULL::text AS card_kind, actor AS original_actor, NULL::jsonb AS effect, false AS has_model_plan, NULL::text AS system_reason
                 FROM conversation WHERE autonomous IS DISTINCT FROM true
                 UNION ALL
-                SELECT operation_id, sent_at, recipient, reply, 1, source, card, card_kind, actor, effect, has_model_plan FROM conversation
+                SELECT operation_id, sent_at, recipient, reply, 1, source, card, card_kind, actor, effect, has_model_plan, system_reason FROM conversation
                 UNION ALL
                 SELECT operation_id, delivered_at, sim_id, message, 2, NULL::text,
                        CASE receipt_result
@@ -199,24 +209,33 @@ async def read_phone_thread(conn, branch, actor, recipient, details=False, inclu
                            WHEN 'date_unavailable' THEN 'Игра не открыла выбор места'
                            WHEN 'date_ended' THEN 'Свидание завершилось'
                            WHEN 'date_unconfirmed' THEN 'Итог свидания не подтверждён'
-                       END, kind, actor_sim_id, NULL::jsonb, false
+                       END, kind, actor_sim_id, NULL::jsonb, false,
+                       CASE WHEN receipt_result IN ('date_ended', 'date_unconfirmed', 'date_unavailable')
+                                 OR (receipt_result = 'visit_unavailable' AND receipt_reason IN ('game_rejected', 'arrival_timeout', 'guest_unavailable'))
+                            THEN message END
                 FROM townwhisper_promise WHERE branch_id = %s AND actor_sim_id = %s AND sim_id = %s
                     AND delivered_at IS NOT NULL AND message IS NOT NULL
             )
-            SELECT sender, body, sent_at, source, card, card_kind, operation_id, position, original_actor, effect, has_model_plan
+            SELECT sender, body, sent_at, source, card, card_kind, operation_id, position, original_actor, effect, has_model_plan, system_reason
             FROM messages ORDER BY sent_at DESC, operation_id DESC, position DESC LIMIT 12""",
         (str(branch), actor, recipient, str(branch), recipient, actor, branch, actor, recipient),
     )
     messages = []
-    for sender, body, sent_at, source, card, card_kind, operation, position, original_actor, effect, has_model_plan in reversed(await cursor.fetchall()):
+    for sender, body, sent_at, source, card, card_kind, operation, position, original_actor, effect, has_model_plan, system_reason in reversed(await cursor.fetchall()):
         outgoing = sender == actor
         if details and card and body and "\n" + card in body:
             body = body.split("\n" + card, 1)[0]
+        if details and system_reason:
+            body = ""
         message = {"outgoing": outgoing, "body": body}
         if details:
             if card:
                 title = "Свидание" if card_kind == "date" else "В гости"
                 card = title + " · " + card.removeprefix("Договорились: ")
+                if system_reason and system_reason not in card:
+                    card = card + " · " + system_reason
+            elif system_reason:
+                card = system_reason
             elif position == 1 and source == "model" and not has_model_plan and UNCONFIRMED_PHONE_ACTION.search(body):
                 card = "Без подтверждённого плана"
             message.update(sent_at=sent_at.isoformat(), card=card,

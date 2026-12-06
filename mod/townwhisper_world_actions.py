@@ -150,29 +150,54 @@ def _push_matching_affordance(sim_inst, target_obj, keyword_fragments, fallback_
     return False
 
 
-def execute_sit_together(actor_info, recipient_info, target_hint="sofa"):
-    actor_inst = actor_info.get_sim_instance() if actor_info is not None else None
-    recip_inst = recipient_info.get_sim_instance() if recipient_info is not None else None
-    anchor = recip_inst or actor_inst
-    if anchor is None:
-        return "rejected"
+def _sim_ready_for_lot_action(sim_info):
+    if sim_info is None:
+        return None, "missing_sim"
+    inst = sim_info.get_sim_instance() if hasattr(sim_info, "get_sim_instance") else None
+    if inst is None:
+        return None, "not_instanced"
+    if hasattr(inst, "is_on_active_lot") and not inst.is_on_active_lot():
+        return None, "off_lot"
+    try:
+        from interactions.priority import Priority
+        for interaction in getattr(inst, "queue", ()) or ():
+            aff_name = getattr(getattr(interaction, "affordance", None), "__name__", "").lower()
+            if "leave_lot" in aff_name:
+                return None, "leaving_lot"
+            if getattr(interaction, "priority", None) == Priority.Critical:
+                return None, "busy_critical"
+    except Exception:
+        pass
+    return inst, None
+
+
+def execute_sit_together(actor_info, recipient_info, target_hint="sofa", detail=False):
+    actor_inst, actor_reason = _sim_ready_for_lot_action(actor_info)
+    recip_inst, recip_reason = _sim_ready_for_lot_action(recipient_info)
+    if actor_inst is None or recip_inst is None:
+        res = {"status": "rejected", "intent": "sit_together", "reason": recip_reason or actor_reason or "participant_unavailable"}
+        return res if detail else "rejected"
+    anchor = recip_inst
 
     seats = find_lot_objects(target_hint or "sofa", near_sim=anchor, limit=4)
     if not seats and target_hint != "chair":
         seats = find_lot_objects("chair", near_sim=anchor, limit=4)
     if not seats:
-        return "rejected"
+        res = {"status": "rejected", "intent": "sit_together", "reason": "no_object"}
+        return res if detail else "rejected"
 
     primary_seat = seats[0]
     secondary_seat = seats[1] if len(seats) > 1 and target_hint == "chair" else primary_seat
 
-    ok_recip = _push_matching_affordance(recip_inst, primary_seat, ("sit",), fallback_ids=SI_SIT_IDS) if recip_inst else False
-    ok_actor = _push_matching_affordance(actor_inst, secondary_seat, ("sit",), fallback_ids=SI_SIT_IDS) if actor_inst else False
+    ok_recip = _push_matching_affordance(recip_inst, primary_seat, ("sit",), fallback_ids=SI_SIT_IDS)
+    ok_actor = _push_matching_affordance(actor_inst, secondary_seat, ("sit",), fallback_ids=SI_SIT_IDS)
 
-    if ok_recip or ok_actor:
+    if ok_recip and ok_actor:
         log("WORLD_ACTION_OK", "Поставлена команда сесть вместе", target_hint)
-        return "queued"
-    return "rejected"
+        res = {"status": "queued", "intent": "sit_together", "reason": None}
+        return res if detail else "queued"
+    res = {"status": "rejected", "intent": "sit_together", "reason": "queue_rejected"}
+    return res if detail else "rejected"
 
 
 def _sim_full_name_lower(sim_info):
@@ -256,20 +281,66 @@ def resolve_companions(recipient_info, companion_specs, limit=3):
     return found
 
 
-def execute_visit_with_group(actor_info, recipient_info, companion_specs=()):
+def execute_visit_with_group(actor_info, recipient_info, companion_specs=(), detail=False):
     import services
 
     zone_sit_mgr = services.get_zone_situation_manager()
     if zone_sit_mgr is None or recipient_info is None:
-        return "rejected"
+        res = {"status": "rejected", "intent": "visit_with_group", "reason": "guest_unavailable"}
+        return res if detail else "rejected"
+    if getattr(recipient_info, "is_dead", False):
+        res = {"status": "rejected", "intent": "visit_with_group", "reason": "guest_unavailable"}
+        return res if detail else "rejected"
+    zone = services.current_zone() if hasattr(services, "current_zone") else None
+    actor_hh = getattr(actor_info, "household", None) if actor_info is not None else None
+    if zone is not None and actor_hh is not None and getattr(actor_hh, "home_zone_id", zone.id) != zone.id:
+        res = {"status": "rejected", "intent": "visit_with_group", "reason": "host_away"}
+        return res if detail else "rejected"
+    if actor_info is not None and actor_hh is not None and actor_hh is getattr(recipient_info, "household", None):
+        res = {"status": "rejected", "intent": "visit_with_group", "reason": "same_household"}
+        return res if detail else "rejected"
+    career = getattr(recipient_info, "career_tracker", None)
+    if career is not None and getattr(career, "currently_at_work", False):
+        res = {"status": "rejected", "intent": "visit_with_group", "reason": "guest_busy"}
+        return res if detail else "rejected"
 
-    group = [recipient_info] + resolve_companions(recipient_info, companion_specs, limit=3)
+    resolved = [
+        m for m in resolve_companions(recipient_info, companion_specs, limit=3)
+        if not getattr(m, "is_dead", False)
+        and (actor_info is None or m.sim_id != actor_info.sim_id)
+        and not getattr(getattr(m, "career_tracker", None), "currently_at_work", False)
+    ]
+    group = [recipient_info] + resolved
     summoned = 0
+    already_here = 0
+    visit = getattr(zone_sit_mgr, "DEFAULT_VISIT_SITUATION", None)
+    if visit is not None:
+        try:
+            from situations.situation_guest_list import SituationGuestInfo, SituationGuestList, SituationInvitationPurpose
+            guests = SituationGuestList(invite_only=True)
+            for member in group:
+                if member.get_sim_instance() is not None:
+                    already_here += 1
+                    continue
+                guests.add_guest_info(SituationGuestInfo.construct_from_purpose(
+                    member.sim_id, visit.default_job(), SituationInvitationPurpose.INVITED
+                ))
+                summoned += 1
+            if summoned > 0:
+                sit_id = zone_sit_mgr.create_situation(visit, guest_list=guests, user_facing=False)
+                if sit_id:
+                    log("WORLD_GROUP_VISIT", "Приглашена группа симов на участок", str(summoned))
+                    res = {"status": "queued", "intent": "visit_with_group", "reason": None, "count": summoned}
+                    return res if detail else "queued"
+                summoned = 0
+        except Exception:
+            summoned = 0
+
     for member in group:
         if actor_info is not None and member.sim_id == actor_info.sim_id:
             continue
         if member.get_sim_instance() is not None:
-            summoned += 1
+            already_here += 1
             continue
         try:
             zone_sit_mgr.make_sim_visit_lot(member)
@@ -277,48 +348,64 @@ def execute_visit_with_group(actor_info, recipient_info, companion_specs=()):
         except Exception as err:
             log("WORLD_VISIT_ERROR", "Не удалось позвать сима на участок", type(err).__name__)
 
-    if summoned > 0:
-        log("WORLD_GROUP_VISIT", "Приглашена группа симов на участок", str(summoned))
-        return "queued"
-    return "rejected"
+    if summoned > 0 or already_here > 0:
+        status = "started" if (summoned == 0 and already_here > 0) else "queued"
+        log("WORLD_GROUP_VISIT", "Приглашена группа симов на участок", str(summoned or already_here))
+        res = {"status": status, "intent": "visit_with_group", "reason": None, "count": summoned or already_here}
+        return res if detail else "queued"
+    res = {"status": "rejected", "intent": "visit_with_group", "reason": "game_rejected"}
+    return res if detail else "rejected"
 
 
-def execute_object_activity(actor_info, recipient_info, target_hint, affordance_keywords, together=True):
-    actor_inst = actor_info.get_sim_instance() if actor_info is not None else None
-    recip_inst = recipient_info.get_sim_instance() if recipient_info is not None else None
-    anchor = recip_inst or actor_inst
-    if anchor is None:
-        return "rejected"
+def execute_object_activity(actor_info, recipient_info, target_hint, affordance_keywords, together=True, detail=False):
+    recip_inst, recip_reason = _sim_ready_for_lot_action(recipient_info)
+    if together:
+        actor_inst, actor_reason = _sim_ready_for_lot_action(actor_info)
+        if recip_inst is None or actor_inst is None:
+            res = {"status": "rejected", "intent": target_hint, "reason": recip_reason or actor_reason or "participant_unavailable"}
+            return res if detail else "rejected"
+    else:
+        actor_inst = actor_info.get_sim_instance() if actor_info is not None else None
+        if recip_inst is None:
+            res = {"status": "rejected", "intent": target_hint, "reason": recip_reason or "participant_unavailable"}
+            return res if detail else "rejected"
 
-    objs = find_lot_objects(target_hint, near_sim=anchor, limit=2)
+    objs = find_lot_objects(target_hint, near_sim=recip_inst, limit=2)
     if not objs:
-        return "rejected"
+        res = {"status": "rejected", "intent": target_hint, "reason": "no_object"}
+        return res if detail else "rejected"
     obj = objs[0]
-    ok_r = _push_matching_affordance(recip_inst, obj, affordance_keywords) if recip_inst else False
-    ok_a = _push_matching_affordance(actor_inst, obj, affordance_keywords) if (together and actor_inst) else False
-    return "queued" if (ok_r or ok_a) else "rejected"
+    ok_r = _push_matching_affordance(recip_inst, obj, affordance_keywords)
+    ok_a = _push_matching_affordance(actor_inst, obj, affordance_keywords) if together else True
+    ok = ok_r and ok_a
+    res = {"status": "queued" if ok else "rejected", "intent": target_hint, "reason": None if ok else "queue_rejected"}
+    return res if detail else ("queued" if ok else "rejected")
 
 
-def execute_leave_lot(recipient_info):
+def execute_leave_lot(recipient_info, detail=False):
     import services
 
     if recipient_info is None:
-        return "rejected"
+        res = {"status": "rejected", "intent": "leave_lot", "reason": "missing_sim"}
+        return res if detail else "rejected"
     recip_inst = recipient_info.get_sim_instance()
     if recip_inst is None:
-        return "rejected"
+        res = {"status": "rejected", "intent": "leave_lot", "reason": "not_instanced"}
+        return res if detail else "rejected"
     try:
         zone_sit_mgr = services.get_zone_situation_manager()
         if zone_sit_mgr is not None:
             zone_sit_mgr.make_sim_leave_now_must_run(recip_inst)
             log("WORLD_LEAVE_OK", "Сим покидает участок")
-            return "queued"
+            res = {"status": "queued", "intent": "leave_lot", "reason": None}
+            return res if detail else "queued"
     except Exception:
         pass
-    return "rejected"
+    res = {"status": "rejected", "intent": "leave_lot", "reason": "game_rejected"}
+    return res if detail else "rejected"
 
 
-def dispatch_world_command(actor_info, recipient_info, world_command):
+def dispatch_world_command_detail(actor_info, recipient_info, world_command):
     if not isinstance(world_command, dict):
         return None
     intent = str(world_command.get("intent") or "none").lower().strip()
@@ -326,22 +413,29 @@ def dispatch_world_command(actor_info, recipient_info, world_command):
     companions = world_command.get("companions") or []
 
     if intent == "sit_together":
-        return execute_sit_together(actor_info, recipient_info, target_hint=target or "sofa")
+        return execute_sit_together(actor_info, recipient_info, target_hint=target or "sofa", detail=True)
     if intent == "visit_with_group":
-        return execute_visit_with_group(actor_info, recipient_info, companion_specs=companions)
+        return execute_visit_with_group(actor_info, recipient_info, companion_specs=companions, detail=True)
     if intent == "grab_drink_together":
-        return execute_object_activity(actor_info, recipient_info, "bar", ("drink", "make", "order", "bar"), together=True)
+        return execute_object_activity(actor_info, recipient_info, "bar", ("drink", "make", "order", "bar"), together=True, detail=True)
     if intent == "watch_tv_together":
-        return execute_object_activity(actor_info, recipient_info, "tv", ("watch", "tv"), together=True)
+        return execute_object_activity(actor_info, recipient_info, "tv", ("watch", "tv"), together=True, detail=True)
     if intent == "dance_together":
-        return execute_object_activity(actor_info, recipient_info, "stereo", ("dance", "listen"), together=True)
+        return execute_object_activity(actor_info, recipient_info, "stereo", ("dance", "listen"), together=True, detail=True)
     if intent == "eat_together":
-        return execute_object_activity(actor_info, recipient_info, "kitchen", ("grab", "eat", "cook", "snack"), together=True)
+        return execute_object_activity(actor_info, recipient_info, "kitchen", ("grab", "eat", "cook", "snack"), together=True, detail=True)
     if intent == "walk_to_object" and target in OBJECT_KEYWORDS:
-        return execute_object_activity(actor_info, recipient_info, target, ("sit", "use", "view", "watch", "drink"), together=True)
+        return execute_object_activity(actor_info, recipient_info, target, ("sit", "use", "view", "watch", "drink"), together=True, detail=True)
     if intent == "leave_lot":
-        return execute_leave_lot(recipient_info)
+        return execute_leave_lot(recipient_info, detail=True)
     return None
+
+
+def dispatch_world_command(actor_info, recipient_info, world_command):
+    result = dispatch_world_command_detail(actor_info, recipient_info, world_command)
+    if result is None:
+        return None
+    return "queued" if result["status"] in ("queued", "started") else "rejected"
 
 
 def execute_send_simoleons(actor_info, recipient_info, amount):

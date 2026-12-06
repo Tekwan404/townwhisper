@@ -52,7 +52,15 @@ def are_adults(*participants):
     return all(getattr(getattr(sim, "age", None), "name", "") in ADULT_AGES for sim in participants)
 
 
+_last_world_outcome = None
+
+
+def last_world_outcome():
+    return _last_world_outcome
+
+
 def apply_outcome(actor, recipient, turn, weighted=False, branch=None, actions=False):
+    global _last_world_outcome
     if actor is recipient:
         return None
     raw_action = turn.get("action") if actions else None
@@ -69,10 +77,14 @@ def apply_outcome(actor, recipient, turn, weighted=False, branch=None, actions=F
         return None
 
     action_status = None
+    _last_world_outcome = None
     if isinstance(world_cmd, dict):
-        from townwhisper_world_actions import dispatch_world_command
+        from townwhisper_world_actions import dispatch_world_command_detail
 
-        action_status = dispatch_world_command(actor, recipient, world_cmd)
+        detail = dispatch_world_command_detail(actor, recipient, world_cmd)
+        _last_world_outcome = detail
+        if detail is not None:
+            action_status = "queued" if detail["status"] in ("queued", "started") else "rejected"
     elif gesture:
         from townwhisper_in_person import try_speech_action
 
@@ -91,6 +103,7 @@ def apply_outcome(actor, recipient, turn, weighted=False, branch=None, actions=F
 
 
 def apply_phone_relationship(actor, recipient, turn, branch, allow_moodlets=False, allow_group_visit=True):
+    global _last_world_outcome
     from relationships.relationship_track import RelationshipTrack
 
     friendship = clamped_delta(turn, "friendship_delta", bound=5)
@@ -106,9 +119,10 @@ def apply_phone_relationship(actor, recipient, turn, branch, allow_moodlets=Fals
     if not claim_outcome(turn["operation_id"]):
         return None
 
+    _last_world_outcome = None
     if has_group_visit:
-        from townwhisper_world_actions import dispatch_world_command
-        dispatch_world_command(actor, recipient, world_cmd)
+        from townwhisper_world_actions import dispatch_world_command_detail
+        _last_world_outcome = dispatch_world_command_detail(actor, recipient, world_cmd)
 
     tracker = recipient.relationship_tracker
     tracks = RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK

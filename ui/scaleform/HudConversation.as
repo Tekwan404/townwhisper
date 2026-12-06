@@ -48,6 +48,8 @@ package
         private static var animatePending:Boolean;
         private static var phoneError:String = "";
         private static var dotsTimer:Timer;
+        private static var draftTimer:Timer;
+        private static var draftHint:TextField;
         private static var panelHeight:int = HEIGHT;
         private static var styleButton:Sprite;
         private static const STYLES:Array = ["normal", "whisper", "shout", "thought"];
@@ -180,6 +182,19 @@ package
                 phonePending = fields[2] == "pending" || fields[2] == "delivered";
                 pendingStatus = fields[2] == "delivered" ? "Доставлено" : "Отправлено";
                 thread(threadFields, true);
+                return;
+            }
+            if (fields[0] == "thread_draft" && fields.length == 3 && /^[0-9a-f]{32}$/.test(fields[1]))
+            {
+                if (threadMode && threadFields && threadFields[8] == fields[1] && input && !input.text)
+                {
+                    var savedView:Object = threadViews[fields[1]];
+                    if (!savedView || !savedView.draft)
+                    {
+                        input.text = fields[2];
+                        if (draftHint) draftHint.visible = !fields[2];
+                    }
+                }
                 return;
             }
             if ((fields[0] == "thread_v4" && fields.length >= 20 && fields.length <= 50 &&
@@ -373,8 +388,9 @@ package
                                       fields[i+7] == fields[i+2] && !fields[i+4];
                 var status:String = fields[i+3] == "read" ? "Прочитано" :
                     fields[i+3] == "delivered" ? "Доставлено" : "";
-                y = addBubble(content, y, fields[i+1], outgoing, grouped ? "" : status,
-                              !keepState && wasSending && i + 5 == fields.length, grouped);
+                if (fields[i+1])
+                    y = addBubble(content, y, fields[i+1], outgoing, grouped ? "" : status,
+                                  !keepState && wasSending && i + 5 == fields.length, grouped);
                 if (fields[i+4]) y = addCard(content, y, fields[i+4], false);
             }
             if (fields[14] && fields[5] == "0" && fields[15] != "declined" && fields[15] != "needs_time")
@@ -429,9 +445,14 @@ package
             bindInput();
             composer.addChild(input);
             var hint:TextField = MessengerVisuals.label(composer, "Сообщение", 24, 516, 245, 15, MessengerVisuals.MUTED);
+            draftHint = hint;
             hint.visible = !draft && !keepFocus;
             input.addEventListener(FocusEvent.FOCUS_IN, function(e:FocusEvent):void { hint.visible = false; });
-            input.addEventListener(FocusEvent.FOCUS_OUT, function(e:FocusEvent):void { hint.visible = !TextField(e.currentTarget).text; });
+            input.addEventListener(FocusEvent.FOCUS_OUT, function(e:FocusEvent):void {
+                hint.visible = !TextField(e.currentTarget).text;
+                saveDraftToDisk();
+            });
+            input.addEventListener(Event.CHANGE, onDraftChanged);
             var sendButton:Sprite = TownwhisperTheme.button(composer, 307, 503, 40, 48, send, true, MessengerVisuals.ACCENT);
             var arrow:Shape = new Shape();
             arrow.graphics.lineStyle(2.5, MessengerVisuals.INK, 1, true);
@@ -1175,9 +1196,10 @@ package
 
         private static function onFocus(event:FocusEvent = null):void
         {
-            if (input && capturedInput != input)
+            var target:TextField = (event ? event.currentTarget as TextField : null) || input;
+            if (target && capturedInput != target)
             {
-                capturedInput = input;
+                capturedInput = target;
                 CommunicationManager.CallGameService("SetTextFieldInput", true);
                 var focused:TextField = capturedInput;
                 setTimeout(function():void {
@@ -1253,11 +1275,39 @@ package
             closeComposer();
         }
 
+        private static function onDraftChanged(event:Event = null):void
+        {
+            if (!threadMode || !input) return;
+            if (draftTimer) { draftTimer.stop(); draftTimer = null; }
+            draftTimer = new Timer(1200, 1);
+            draftTimer.addEventListener(TimerEvent.TIMER_COMPLETE, function(e:TimerEvent):void {
+                saveDraftToDisk();
+            });
+            draftTimer.start();
+        }
+
+        private static function saveDraftToDisk():void
+        {
+            if (!threadMode || !session || !input || phonePending) return;
+            var text:String = input.text.replace(/^\s+|\s+$/g, "").substr(0, 500);
+            var count:int = 0;
+            for (var i:int = 0; i < text.length; i += 24)
+            {
+                var part:String = "";
+                for (var j:int = i; j < Math.min(i + 24, text.length); j++)
+                    part += ("000" + text.charCodeAt(j).toString(16)).substr(-4);
+                CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + session + "xdchunkx" + String(count++) + "x" + part);
+            }
+            CommunicationManager.PostServerCommand("townwhisper.phone_compose", "s" + session + "xdsavex" + String(count));
+        }
+
         private static function closeComposer(replacing:Boolean = false):void
         {
             if (!composer) return;
+            if (draftTimer) { draftTimer.stop(); draftTimer = null; }
             if (threadMode && input && !replacing)
             {
+                saveDraftToDisk();
                 var key:String = threadFields[8];
                 var known:int = threadViewOrder.indexOf(key);
                 if (known >= 0) threadViewOrder.splice(known, 1);
@@ -1274,9 +1324,11 @@ package
                 input.removeEventListener(FocusEvent.FOCUS_IN, onFocus);
                 input.removeEventListener(FocusEvent.FOCUS_OUT, onBlur);
                 input.removeEventListener(Event.REMOVED_FROM_STAGE, onBlur);
+                input.removeEventListener(Event.CHANGE, onDraftChanged);
                 input.removeEventListener(KeyboardEvent.KEY_DOWN, onKey);
                 input.removeEventListener(KeyboardEvent.KEY_UP, consumeKey);
             }
+            draftHint = null;
             viewport.removeEventListener(Event.RESIZE, positionComposer);
             if (!replacing) TownwhisperPhoneScreen.discard(composer);
             if (composer.parent) composer.parent.removeChild(composer);
@@ -1307,6 +1359,7 @@ package
                 input.textColor = TownwhisperTheme.ERROR;
                 return;
             }
+            if (draftTimer) { draftTimer.stop(); draftTimer = null; }
             var key:String = session;
             var style:String = STYLES[styleIndex];
             var phone:Boolean = threadMode;

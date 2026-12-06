@@ -192,10 +192,11 @@ def poll_due(alarm):
             if home_visit and get_setting("invitations"):
                 try:
                     from townwhisper_invitation_ui import observe_home_visit
+                    companions = promise.get("companions") or ()
                     if promise.get("structured"):
-                        observe_home_visit(actor, recipient, valid, complete, on_stage=record_stage)
+                        observe_home_visit(actor, recipient, valid, complete, on_stage=record_stage, companions=companions)
                     else:
-                        observe_home_visit(actor, recipient, valid, complete)
+                        observe_home_visit(actor, recipient, valid, complete, companions=companions)
                     return
                 except (ImportError, AttributeError, TypeError, ValueError, RuntimeError):
                     _trace("invitation-visit-engine-unavailable")

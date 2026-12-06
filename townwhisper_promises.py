@@ -98,11 +98,17 @@ async def claim_due(conn, request):
                  AND ((place IS NOT NULL AND %s) OR (place IS NULL AND %s))
                ORDER BY due_minute, operation_id LIMIT 1 FOR UPDATE SKIP LOCKED
            ) RETURNING operation_id, sim_id, kind, subject, message, place,
-                     (SELECT request->>'structured' = 'true' FROM phase0_turn WHERE operation_id = townwhisper_promise.operation_id)""",
+                     (SELECT request->>'structured' = 'true' FROM phase0_turn WHERE operation_id = townwhisper_promise.operation_id),
+                     (SELECT request->'companions' FROM phase0_turn WHERE operation_id = townwhisper_promise.operation_id)""",
         (now, branch, actor, now, request.include_dates, request.invitations, request.legacy),
     )
     row = await cursor.fetchone()
-    return dict(zip(("operation_id", "sim_id", "kind", "subject", "message", "place", "structured"), row)) if row else None
+    if not row:
+        return None
+    promise = dict(zip(("operation_id", "sim_id", "kind", "subject", "message", "place", "structured"), row[:7]))
+    if row[7]:
+        promise["companions"] = row[7]
+    return promise
 
 
 async def due_date(conn, branch, actor, sim_id, minute, claim=False):

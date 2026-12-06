@@ -27,7 +27,7 @@ from townwhisper_phone_api import install_phone
 from townwhisper_promises import PromisePlan, PromisePoll, PromiseReceipt, PromiseScope, DateClaim, claim_due, due_date, record_receipt, store_promise
 from townwhisper_provider import (
     InvalidProviderReply, ProviderBudgetExhausted, ProviderConfig, ProviderError,
-    plan_invitation, request_reply, validate_plan,
+    plan_invitation, request_reply, validate_plan, validate_world_command,
 )
 from mod.townwhisper_slice import adult_pair, dev_enabled
 from townwhisper_story import StoryNotes, StoryUpdate, load_story, save_story
@@ -141,7 +141,10 @@ class TurnResponse(ModelReply):
     schema_version: Literal[1] = 1
     operation_id: UUID
     source: Literal["fixture", "model", "age_policy", "meeting"]
-    emotion: Literal["joy", "sadness", "anger", "flirt", "embarrassment", "fear", "boredom", "surprise", "neutral"] | None = None
+    emotion: Literal[
+        "joy", "sadness", "anger", "flirt", "embarrassment", "fear", "boredom", "surprise",
+        "tense", "confident", "playful", "energized", "neutral",
+    ] | None = None
     action: Literal["none", "hug", "high_five"] | None = None
     memory: str | None = Field(default=None, max_length=360)
     importance: int | None = Field(default=None, ge=0, le=5)
@@ -197,15 +200,22 @@ class MemoryEntry(RememberedTurn):
     promise_status: Literal["pending", "claimed", "fulfilled", "unfulfilled", "handed_off"] | None
     promise_subject: str | None
     promise_kind: Literal["visit", "date", "phone_message"] | None = None
-    action: Literal["hug", "high_five"] | None = None
-    action_outcome: Literal["queued", "rejected"] | None = None
+    action: Literal[
+        "hug", "high_five", "sit_together", "visit_with_group", "grab_drink_together",
+        "watch_tv_together", "dance_together", "eat_together", "walk_to_object", "leave_lot",
+    ] | None = None
+    action_outcome: Literal["queued", "started", "rejected", "fulfilled", "unfulfilled"] | None = None
 
 
 class ActionReceipt(PromiseScope):
     operation_id: UUID
     sim_id: SimId
-    action: Literal["hug", "high_five"]
-    outcome: Literal["queued", "rejected"]
+    action: Literal[
+        "hug", "high_five", "sit_together", "visit_with_group", "grab_drink_together",
+        "watch_tv_together", "dance_together", "eat_together", "walk_to_object", "leave_lot",
+    ]
+    outcome: Literal["queued", "started", "rejected", "fulfilled", "unfulfilled"]
+    reason: str | None = Field(default=None, max_length=64)
 
 
 class PhoneRelationshipEffect(BaseModel):
@@ -562,8 +572,18 @@ def model_turn(request, turn):
     phone = request.channel == "phone"
     scoped_phone = (phone and request.phone_relationships and not request.autonomous
                     and request.branch_id and request.actor_sim_id and request.actor_sim_id != request.sim_id)
-    if phone and (PHONE_INVITATION_REDIRECT.search(turn["say"]) or
-                  (plan is None and (turn.get("plan") or UNCONFIRMED_PHONE_ACTION.search(turn["say"])))):
+    world_cmd = validate_world_command(turn.get("world_command"))
+    if phone:
+        if world_cmd is not None and world_cmd.get("intent") != "visit_with_group":
+            world_cmd = None
+    elif request.speech_style in ("thought", "whisper") or request.autonomous:
+        world_cmd = None
+
+    has_group_visit = phone and world_cmd is not None and world_cmd.get("intent") == "visit_with_group"
+    if phone and not has_group_visit and (
+        PHONE_INVITATION_REDIRECT.search(turn["say"]) or
+        (plan is None and (turn.get("plan") or UNCONFIRMED_PHONE_ACTION.search(turn["say"])))
+    ):
         alternate = turn.get("alternate_say")
         if alternate and not (PHONE_INVITATION_REDIRECT.search(alternate) or UNCONFIRMED_PHONE_ACTION.search(alternate)):
             reply = alternate
@@ -578,9 +598,26 @@ def model_turn(request, turn):
         relationship = request.game_context.relationship if request.game_context else None
         friendship = friendship if scoped_phone else 0
         romance = romance if scoped_phone and relationship and (relationship.romance or 0) > 0 else 0
-    return TurnResponse(operation_id=request.operation_id, source="model", reply=turn["say"],
-                        emotion=turn["emotion"], action="none" if phone else turn["action"], memory=turn["memory"],
-                        importance=turn["importance"], friendship_delta=friendship, romance_delta=romance, plan=plan)
+    raw_action = turn.get("action") or "none"
+    mapped_action = {"comfort": "hug", "joke": "high_five"}.get(raw_action, raw_action)
+    if mapped_action not in ("none", "hug", "high_five"):
+        mapped_action = "none"
+    return TurnResponse(
+        operation_id=request.operation_id,
+        source="model",
+        reply=turn["say"],
+        emotion=turn["emotion"],
+        action="none" if phone else mapped_action,
+        memory=turn["memory"],
+        importance=turn["importance"],
+        friendship_delta=friendship,
+        romance_delta=romance,
+        plan=plan,
+        thought=turn.get("thought") or None,
+        emotion_intensity=turn.get("emotion_intensity"),
+        mood_reason_hint=turn.get("mood_reason_hint"),
+        world_command=world_cmd,
+    )
 
 
 async def claim_autonomous_call(conn, operation_id, limit):

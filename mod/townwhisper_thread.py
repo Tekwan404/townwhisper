@@ -24,6 +24,30 @@ _page_offsets = {}
 MAX_FAILED_THREADS = 16
 
 
+def _load_draft(branch, actor_id, sim_id):
+    try:
+        from townwhisper_drafts import load_saved_draft
+        return load_saved_draft(branch, actor_id, sim_id)
+    except Exception:
+        return ""
+
+
+def _save_draft(branch, actor_id, sim_id, text):
+    try:
+        from townwhisper_drafts import save_draft_persistent
+        return save_draft_persistent(branch, actor_id, sim_id, text)
+    except Exception:
+        return False
+
+
+def _saved_drafts_for_actor(branch, actor_id):
+    try:
+        from townwhisper_drafts import saved_drafts_for_actor
+        return saved_drafts_for_actor(branch, actor_id)
+    except Exception:
+        return {}
+
+
 def unsynced_threads(branch, actor_id):
     """Keep the original contact reachable before its first server reply."""
     scope = branch, actor_id
@@ -32,6 +56,9 @@ def unsynced_threads(branch, actor_id):
     for key, (turn, _error, invitation) in _failed_outgoing.items():
         if key[:2] == scope and key[2] not in rows:
             rows[key[2]] = (turn["prompt"] if turn else "Приглашение", "Повторить")
+    for sim_id, draft in _saved_drafts_for_actor(branch, actor_id).items():
+        if sim_id not in rows:
+            rows[sim_id] = (draft, "Черновик")
     return rows
 
 
@@ -42,8 +69,10 @@ class PhoneSession:
         self.invitation_kind = invitation_kind
         self.key = uuid4().hex
         self.parts = []
+        self.draft_parts = []
         self.scope = {"branch_id": branch, "actor_sim_id": str(actor.sim_id), "sim_id": str(recipient.sim_id)}
         self.request_key = (branch, actor.sim_id, recipient.sim_id)
+        self.disk_draft = _load_draft(branch, actor.sim_id, recipient.sim_id)
         self.view_key = sha256(":".join(map(str, self.request_key)).encode("ascii")).hexdigest()[:32]
         self.revision = 0
         self.messages = []
@@ -82,6 +111,9 @@ class PhoneSession:
             _failed_outgoing.pop(self.request_key, None)
             self.retry_turn = None
             self.send_error = ""
+            if self.disk_draft:
+                _save_draft(self.branch, self.actor.sim_id, self.recipient.sim_id, "")
+                self.disk_draft = ""
         self.date_ready = bool(result.get("date_ready"))
         self.meeting = result.get("meeting")
         self.seen_cursor = result.get("seen_cursor") or ""
@@ -94,17 +126,28 @@ class PhoneSession:
             self.choose_date_place()
 
     def apply_reply_relationship(self, result):
-        if not (result.get("friendship_delta") or result.get("romance_delta")) or current_branch(services) != self.branch:
+        if current_branch(services) != self.branch:
+            return
+        has_world_cmd = isinstance(result.get("world_command"), dict)
+        if not (result.get("friendship_delta") or result.get("romance_delta") or has_world_cmd or result.get("emotion")):
             return
         manager = services.sim_info_manager()
         actor, recipient = manager.get(self.actor.sim_id), manager.get(self.recipient.sim_id)
         if actor is None or recipient is None:
             return
         from phase0_dialogue import show_native_notice, sim_name
-        from townwhisper_outcome import apply_phone_relationship
+        from townwhisper_drafts import dispatch_sms_reply_effects
+        import townwhisper_outcome as _outcome
 
         try:
-            changes = apply_phone_relationship(actor, recipient, result, self.branch)
+            changes = dispatch_sms_reply_effects(actor, recipient, result, self.branch)
+            last_fn = getattr(_outcome, "last_world_outcome", None)
+            world_detail = last_fn() if last_fn is not None else None
+            if world_detail is not None and self.current():
+                if world_detail["status"] == "rejected":
+                    show_native_notice(actor, recipient, "Townwhisper", "Не удалось позвать на участок [ACT-02].")
+                elif world_detail["status"] == "queued":
+                    show_native_notice(actor, recipient, "Townwhisper", "Приглашение группы поставлено в очередь.")
             if not changes or not any(changes):
                 return
             labels = ("Дружба", "Романтика")
@@ -172,6 +215,9 @@ class PhoneSession:
             fallback()
         elif not send_widget_frame(self.actor, frame, self.visible, HUD_DIALOGUE_PREFIX, "hud-thread-received", fallback):
             fallback()
+        elif self.disk_draft:
+            draft_frame = encode_hud(HUD_DIALOGUE_PREFIX, "thread_draft", self.view_key, self.disk_draft[:420])
+            send_widget_frame(self.actor, draft_frame, self.visible, HUD_DIALOGUE_PREFIX)
 
     def navigate(self, action):
         if action == "older" and self.older_end:
@@ -430,10 +476,14 @@ class PhoneSession:
             return True
 
         def accepted():
-            if finish() and not self.reply_saved() and self.current():
-                from phase0_dialogue import show_native_notice
-                show_native_notice(self.actor, self.recipient, "Переписка · Townwhisper",
-                                   "Получен ответ на приглашение. Откройте переписку в телефоне.")
+            if finish():
+                if current_branch(services) == self.branch and self.disk_draft:
+                    _save_draft(self.branch, self.actor.sim_id, self.recipient.sim_id, "")
+                    self.disk_draft = ""
+                if not self.reply_saved() and self.current():
+                    from phase0_dialogue import show_native_notice
+                    show_native_notice(self.actor, self.recipient, "Переписка · Townwhisper",
+                                       "Получен ответ на приглашение. Откройте переписку в телефоне.")
 
         def rejected(message, retry=None):
             if finish():
@@ -490,21 +540,31 @@ class PhoneSession:
                     self.send_failed("Не удалось прочитать данные контакта [SMS-06].")
                 return False
             if not incoming:
-                from townwhisper_invitation_text import parse_invitation
+                import townwhisper_invitation_text as _inv_text
                 from townwhisper_promise_ui import game_minute
                 minute = game_minute()
-                kind, when = parse_invitation(prompt, self.invitation_kind, minute)
-                if not kind and self.meeting and self.meeting["state"] == "needs_time":
-                    kind, when = parse_invitation(prompt, self.meeting["kind"], minute,
-                                                  default_day=self.meeting.get("time_hint") or "сегодня")
+                if hasattr(_inv_text, "parse_invitation_with_companions"):
+                    kind, when, companions = _inv_text.parse_invitation_with_companions(prompt, self.invitation_kind, minute)
+                    if not kind and self.meeting and self.meeting["state"] == "needs_time":
+                        kind, when, companions = _inv_text.parse_invitation_with_companions(
+                            prompt, self.meeting["kind"], minute, default_day=self.meeting.get("time_hint") or "сегодня"
+                        )
+                else:
+                    kind, when = _inv_text.parse_invitation(prompt, self.invitation_kind, minute)
+                    companions = []
+                    if not kind and self.meeting and self.meeting["state"] == "needs_time":
+                        kind, when = _inv_text.parse_invitation(
+                            prompt, self.meeting["kind"], minute, default_day=self.meeting.get("time_hint") or "сегодня"
+                        )
                 if kind:
                     from townwhisper_invitation_ui import open_invitation
 
                     log("SMS_ACCEPT", "Принято приглашение из переписки", "sim_id=" + self.scope["sim_id"])
+                    extra_kw = {"companions": companions} if companions else {}
                     return self.submit_invitation(lambda accepted, rejected: open_invitation(
                         self.actor, self.recipient, kind, when, message=prompt, channel="phone",
                         selected_place="home" if kind == "visit" else "current_lot",
-                        on_result=accepted, on_error=rejected), preview=prompt)
+                        on_result=accepted, on_error=rejected, **extra_kw), preview=prompt)
             turn = turn_payload(self.scope["sim_id"], prompt, actor_sim_id=self.scope["actor_sim_id"],
                             game_context=profile, branch_id=self.branch, scene_id=str(uuid4()), autonomous=incoming)
             turn["channel"] = "phone"
@@ -542,6 +602,14 @@ class PhoneSession:
             if _inflight.get(self.request_key) != expires:
                 return
             release()
+            manager = services.sim_info_manager()
+            same_context = (
+                current_branch(services) == self.branch
+                and manager.get(self.recipient.sim_id) is self.recipient
+                and manager.get(self.actor.sim_id) in (self.actor, None)
+            )
+            if not same_context:
+                return
             if incoming:
                 target = self.active_thread()
                 if target is not None:
@@ -551,6 +619,8 @@ class PhoneSession:
             else:
                 detail = "sim_id={} operation={}".format(self.scope["sim_id"], turn["operation_id"])
                 if result:
+                    _save_draft(self.branch, self.actor.sim_id, self.recipient.sim_id, "")
+                    self.disk_draft = ""
                     self.apply_reply_relationship(result)
                     log("SMS_REPLY", "Ответ сохранён в переписке", detail)
                     if not self.reply_saved() and self.current():
@@ -671,6 +741,22 @@ def phone_compose(command: str = "", _connection=None):
         return
     if action in ("older", "newer"):
         thread.navigate(action)
+        return
+    if action == "dchunk":
+        extra = decoded[3]
+        if (chunk == str(len(thread.draft_parts)) and len(thread.draft_parts) < 42 and 0 < len(extra) <= 96
+                and len(extra) % 4 == 0 and all(char in "0123456789abcdef" for char in extra)):
+            thread.draft_parts.append(extra)
+        return
+    if action == "dsave":
+        parts, thread.draft_parts = thread.draft_parts, []
+        if chunk == str(len(parts)):
+            try:
+                draft_text = bytes.fromhex("".join(parts)).decode("utf-16-be") if parts else ""
+            except ValueError:
+                return
+            _save_draft(thread.branch, thread.actor.sim_id, thread.recipient.sim_id, draft_text)
+            thread.disk_draft = draft_text.strip()[:500]
         return
     if action == "send":
         parts, thread.parts = thread.parts, []

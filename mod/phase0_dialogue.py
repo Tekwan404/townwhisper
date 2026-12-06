@@ -473,9 +473,16 @@ def start_autonomous_chat(actor, recipient, opening):
 
 def report_action_receipt(actor, context, token, turn, outcome):
     from townwhisper_forms import service_request
+    from townwhisper_outcome import last_world_outcome
 
     actor_id, _, recipient, _, branch = context
-    detail = "{} operation={} sim_id={}".format(turn["action"], turn["operation_id"], recipient.sim_id)
+    world_detail = last_world_outcome()
+    action_name = (
+        world_detail["intent"]
+        if isinstance(world_detail, dict) and world_detail.get("intent")
+        else turn["action"]
+    )
+    detail = "{} operation={} sim_id={}".format(action_name, turn["operation_id"], recipient.sim_id)
     if outcome == "rejected":
         log("ACTION_REJECTED", "Игра отклонила действие из реплики [ACT-02]", detail)
     else:
@@ -484,7 +491,9 @@ def report_action_receipt(actor, context, token, turn, outcome):
         return
 
     payload = dict(branch_id=branch, actor_sim_id=actor_id, sim_id=str(recipient.sim_id),
-                   operation_id=turn["operation_id"], action=turn["action"], outcome=outcome)
+                   operation_id=turn["operation_id"], action=action_name, outcome=outcome)
+    if isinstance(world_detail, dict) and world_detail.get("reason"):
+        payload["reason"] = world_detail["reason"]
 
     def valid():
         return is_current_owner(context) and current_branch(services) == branch

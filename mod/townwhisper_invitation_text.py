@@ -45,6 +45,30 @@ _CLOCK_TIME = r"в ([0-9]{1,2})(?::([0-9]{2})| час(?:а|ов)?)?"
 _CALENDAR_TIME = re.compile(r"(?:(%s) )?(?:(утром|днем|вечером|ночью)|%s)" % (_DAY_NAMES, _CLOCK_TIME))
 _RELATIVE_TIME = re.compile(r"через ([а-я]+|[0-9]{1,4})(?: (час|часа|часов|мин|минут[уы]?))?")
 _EXTRA_REQUEST = re.compile(r"[ ,]+(?:с|захвати|возьми|принеси)[ ,]+")
+_COMPANION_INFLECTIONS = {
+    "дочкой": "дочка", "дочерью": "дочка", "дочью": "дочка", "дочку": "дочка", "дочь": "дочка", "дочка": "дочка",
+    "daughter": "daughter",
+    "сыном": "сын", "сынком": "сын", "сына": "сын", "сын": "сын", "сынок": "сын", "son": "son",
+    "женой": "жена", "жену": "жена", "жена": "жена", "wife": "wife",
+    "мужем": "муж", "мужа": "муж", "муж": "муж", "husband": "husband",
+    "супругой": "супруга", "супругом": "супруг", "spouse": "spouse", "partner": "partner",
+    "семьей": "семья", "семью": "семья", "семья": "семья", "родными": "родные", "родные": "родные",
+    "family": "family", "household": "household",
+    "детьми": "дети", "детей": "дети", "дети": "дети", "ребенком": "ребенок", "ребенка": "ребенок", "ребенок": "ребенок",
+    "kids": "kids", "child": "child",
+    "мамой": "мама", "матерью": "мама", "мама": "мама", "mother": "mother",
+    "папой": "папа", "отцом": "папа", "папа": "папа", "father": "father",
+    "сестрой": "сестра", "сестру": "сестра", "сестра": "сестра", "sister": "sister",
+    "братом": "брат", "брата": "брат", "брат": "брат", "brother": "brother",
+    "парнем": "парень", "девушкой": "девушка",
+}
+_NON_COMPANION_WORDS = frozenset((
+    "тобой", "собой", "нами", "вами", "ним", "ней", "ними",
+    "утра", "вечера", "ночи", "дня", "понедельника", "вторника", "среды", "четверга", "пятницы", "субботы", "воскресенья",
+    "тортиком", "тортом", "пирогом", "пиццей", "кофе", "чаем", "вином", "едой", "вкусняшками",
+    "подарком", "подарками", "книгой", "фильмом", "ночевкой", "разговором",
+))
+_COMPANION_PHRASE = re.compile(r"(?:^|[ ,]+)с\s+([а-яa-z0-9-]+)(?:\s+и\s+([а-яa-z0-9-]+))?(?=$|[ ,!])")
 _DAY_HINT = re.compile(r"\b(сегодня|завтра)\b")
 _ALTERNATE_DETAILS = re.compile(
     r"^(?:нет|но|а|если|или|лучше|вместо|в|на|у|к|не)(?=$|\W)"
@@ -113,7 +137,32 @@ def time_request(text):
             or re.fullmatch(_DAY_NAMES, text))
 
 
+def extract_companions(prompt):
+    """Extract companion specs from Russian/English visit phrases without touching unrelated items."""
+    text = normalize_invitation_text(prompt or "")
+    companions = []
+    for match in _COMPANION_PHRASE.finditer(text):
+        for token in match.groups():
+            if not token or token in _NON_COMPANION_WORDS:
+                continue
+            mapped = _COMPANION_INFLECTIONS.get(token)
+            if mapped and mapped not in companions:
+                companions.append(mapped)
+    return companions[:3]
+
+
+def _strip_companion_phrases(text):
+    def repl(match):
+        tokens = [t for t in match.groups() if t]
+        if any(t in _COMPANION_INFLECTIONS for t in tokens):
+            return ""
+        return match.group(0)
+
+    return " ".join(_COMPANION_PHRASE.sub(repl, text).split()).strip(" ,!")
+
+
 def separately_requested_items(text):
+    text = _strip_companion_phrases(text)
     extra = _EXTRA_REQUEST.search(text)
     if extra:
         before = text[:extra.start()].strip(" ,!")
@@ -139,6 +188,14 @@ def scheduled_delay(text, game_minute, default_day=None):
     return parse_delay(text, game_minute)
 
 def parse_invitation(prompt, default_kind=None, game_minute=None, default_day=None):
+    kind, delay, _ = parse_invitation_with_companions(
+        prompt, default_kind=default_kind, game_minute=game_minute, default_day=default_day
+    )
+    return kind, delay
+
+
+def parse_invitation_with_companions(prompt, default_kind=None, game_minute=None, default_day=None):
+    companions = extract_companions(prompt)
     text = _GREETING.sub("", normalize_invitation_text(prompt), count=1)
     if not (_VISIT.match(text) or _DATE.match(text) or _WAITING.match(text) or _HOME_MEETING.match(text)):
         text = text[_ADDRESS.match(text).end():]
@@ -148,7 +205,7 @@ def parse_invitation(prompt, default_kind=None, game_minute=None, default_day=No
         suffix, home = visit_details(text[candidate.end():].strip(" ,!"))
         if home or (waiting and time_request(suffix)):
             delay = scheduled_delay(suffix, game_minute, "сегодня") if suffix else (None if waiting else 0)
-            return "visit", delay
+            return "visit", delay, companions
     for kind, prefix in (("visit", _VISIT), ("date", _DATE)):
         match = prefix.match(text)
         if match and (match.end() == len(text) or text[match.end()] in " ,!"):
@@ -156,9 +213,11 @@ def parse_invitation(prompt, default_kind=None, game_minute=None, default_day=No
             if kind == "visit":
                 suffix, _ = visit_details(suffix)
             if not suffix and default_kind == kind:
-                return kind, None
-            return kind, parse_delay(suffix, game_minute) if suffix else 0
+                if kind == "visit" and companions:
+                    return kind, 0, companions
+                return kind, None, (companions if kind == "visit" else [])
+            return kind, parse_delay(suffix, game_minute) if suffix else 0, (companions if kind == "visit" else [])
     if default_kind:
         if time_request(text):
-            return default_kind, scheduled_delay(text, game_minute, default_day)
-    return None, None
+            return default_kind, scheduled_delay(text, game_minute, default_day), (companions if default_kind == "visit" else [])
+    return None, None, []

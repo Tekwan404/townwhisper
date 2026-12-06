@@ -19,7 +19,7 @@ _visit_observers = set()
 
 
 def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *, message=None, channel=None, on_result=None, on_error=None,
-                    selected_place=None):
+                    selected_place=None, companions=None):
     from phase0_dialogue import CHAT_TIMEOUT_SECONDS, read_local_token, show_native_notice, sim_name, valid_token
     from townwhisper_promise_ui import ensure_scheduler, game_minute, request_due_now
 
@@ -79,6 +79,8 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
             }
             if selected_place is not None:
                 payload["structured"] = True
+            if companions and kind == "visit":
+                payload["companions"] = list(companions)[:3]
             if message is not None:
                 payload["message"] = message
             if channel is not None:
@@ -141,8 +143,8 @@ def open_invitation(actor, recipient, kind, when=None, initiated_by="player", *,
     return True
 
 
-def observe_home_visit(actor, recipient, still_current, complete, on_stage=None):
-    """Use the game's default visiting situation for one directed guest."""
+def observe_home_visit(actor, recipient, still_current, complete, on_stage=None, companions=()):
+    """Use the game's default visiting situation for one directed guest or a group."""
     from situations.situation_guest_list import (
         SituationGuestInfo, SituationGuestList, SituationInvitationPurpose,
     )
@@ -157,7 +159,23 @@ def observe_home_visit(actor, recipient, still_current, complete, on_stage=None)
     if recipient.is_dead:
         complete("visit_unavailable", "guest_unavailable")
         return
+    extra_guests = []
+    if companions:
+        from townwhisper_world_actions import resolve_companions
+        for member in resolve_companions(recipient, companions, limit=3):
+            if (member.sim_id != actor.sim_id and not getattr(member, "is_dead", False)
+                    and not getattr(getattr(member, "career_tracker", None), "currently_at_work", False)):
+                extra_guests.append(member)
+    invited_group = [recipient] + extra_guests
+
     def arrived():
+        for member in invited_group:
+            sim = member.get_sim_instance()
+            if sim is None or not sim.is_on_active_lot():
+                return False
+        return True
+
+    def primary_arrived():
         sim = recipient.get_sim_instance()
         return sim is not None and sim.is_on_active_lot()
 
@@ -177,8 +195,12 @@ def observe_home_visit(actor, recipient, still_current, complete, on_stage=None)
         complete("visit_unavailable", "game_rejected")
         return
     guests = SituationGuestList(invite_only=True)
-    guests.add_guest_info(SituationGuestInfo.construct_from_purpose(
-        recipient.sim_id, visit.default_job(), SituationInvitationPurpose.INVITED))
+    for member in invited_group:
+        sim = member.get_sim_instance()
+        if sim is not None and sim.is_on_active_lot():
+            continue
+        guests.add_guest_info(SituationGuestInfo.construct_from_purpose(
+            member.sim_id, visit.default_job(), SituationInvitationPurpose.INVITED))
     situation_id = manager.create_situation(visit, guest_list=guests, user_facing=False)
     if not situation_id:
         complete("visit_unavailable", "game_rejected")
@@ -213,7 +235,7 @@ def observe_home_visit(actor, recipient, still_current, complete, on_stage=None)
         if on_lot or time.monotonic() >= deadline:
             alarms.cancel_alarm(alarm)
             _visit_observers.discard(alarm)
-            if on_lot:
+            if on_lot or (extra_guests and primary_arrived()):
                 complete("arrived")
             else:
                 cancel_visit()

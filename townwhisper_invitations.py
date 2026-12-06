@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import ConfigDict, Field, model_validator
 
-from mod.townwhisper_invitation_text import invitation_day_hint, parse_invitation
+from mod.townwhisper_invitation_text import invitation_day_hint, parse_invitation, parse_invitation_with_companions
 from mod.townwhisper_slice import adult_pair
 from townwhisper_memory import lock_pair
 from townwhisper_promises import PromiseScope
@@ -32,6 +32,7 @@ class InvitationRequest(PromiseScope):
     romance: float = Field(ge=-10000, le=10000, allow_inf_nan=False)
     mood: Literal["comfortable", "uncomfortable", "other"]
     initiated_by: Literal["player", "sim"] = "player"
+    companions: list[str] | None = Field(default=None, max_length=3)
 
     @model_validator(mode="after")
     def check_pair_and_place(self):
@@ -40,11 +41,23 @@ class InvitationRequest(PromiseScope):
         if self.delay_minutes is not None and (self.when == "unspecified" or
                                                 (self.delay_minutes > 0) != (self.when == "later")):
             raise ValueError("Invalid invitation delay")
+        if self.companions and self.kind != "visit":
+            raise ValueError("Companions are only supported for visits")
         return self
 
     @property
     def age_eligible(self):
         return self.adults and adult_pair(self.actor_age, self.recipient_age)
+
+    @property
+    def resolved_companions(self):
+        if self.companions:
+            return list(self.companions)[:3]
+        if self.kind == "visit" and self.message:
+            return parse_invitation_with_companions(
+                self.message, self.kind, self.game_minute, default_day="сегодня" if self.structured else None
+            )[2]
+        return []
 
     @property
     def delay(self):
@@ -140,9 +153,19 @@ async def store_invitation(conn, request, planner=None):
                 accepted, reply, offer = False, "У нас уже есть план. Давай сначала разберёмся с ним.", None
         due = request.game_minute + delay if accepted else None
         subject = "Свидание" if request.kind == "date" else "В гости"
+        companions = request.resolved_companions
+        if companions:
+            payload["companions"] = companions
         place = ("дома" if place_key == "home" else "место выберем в игре" if request.structured
                  else "на текущем участке")
         result = {"accepted": accepted, "reply": reply, "due_minute": due, "plan_source": source}
+        if companions:
+            result["companions"] = companions
+        if not accepted:
+            if request.kind == "date" and not request.age_eligible:
+                result["system_reason"] = "На свидание могут пойти только молодые взрослые и старше."
+            elif not request.eligible:
+                result["system_reason"] = "Этот сим сейчас недоступен для встречи."
         if request.structured:
             if accepted:
                 result["decision"] = "accepted"
@@ -158,17 +181,18 @@ async def store_invitation(conn, request, planner=None):
             today = request.game_minute // 1440
             day_label = "сегодня" if day == today else "завтра" if day == today + 1 else days[day % 7]
             label = "Договорились" if due is not None else "Предложено"
-            result["summary"] = f"{label}: {day_label}, {minutes // 60:02d}:{minutes % 60:02d} · {place}"
+            comp_note = f" (+{', '.join(companions)})" if companions else ""
+            result["summary"] = f"{label}: {day_label}, {minutes // 60:02d}:{minutes % 60:02d} · {place}{comp_note}"
             if offer is not None:
                 result["offered_minute"] = offer
         payload["prompt"] = request.message or subject
         if request.initiated_by == "sim":
             payload["autonomous"] = True
         history_reply = reply
-        if request.channel == "phone" and "summary" in result:
+        if request.channel == "phone" and "summary" in result and not result.get("system_reason"):
             history_reply += "\n" + result["summary"]
-            if request.kind == "date" and due is not None:
-                history_reply += "\nВ назначенный час открой переписку и нажми «Выбрать место»."
+        if request.kind == "date" and due is not None:
+            result["ui_hint"] = "В назначенный час откройте переписку и нажмите «Выбрать место»."
         response = {"reply": history_reply, "importance": 2 if accepted else 1,
                     "memory": subject + " " + place + (" · договорились" if accepted else " · отказ"),
                     "invitation": result}
@@ -219,6 +243,7 @@ async def latest_meeting(conn, branch, actor, recipient):
             "state": "cancelled" if "cancel" in events else status or decision["decision"],
             "queued": "game_queued" in events or status == "handed_off",
             "started": "started" in events or receipt == "arrived",
+            "companions": request.get("companions") or [],
             "result": message if status in ("fulfilled", "unfulfilled", "handed_off") else None}
 
 
