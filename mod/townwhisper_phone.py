@@ -158,7 +158,30 @@ def phone_home(page: str = "", _connection=None):
         confirm_erase(page[6:])
         return
     actor = services.active_sim_info()
-    if actor is None or page not in ("contacts", "settings", "inbox", "badge", "clock", "home"):
+    if actor is None:
+        return
+    if page in ("feed", "tree", "sim", "coop", "ui_config"):
+        _navigation += 1
+        close_appearance()
+        from townwhisper_profile import close_profile
+        from townwhisper_thread import close_thread
+        from townwhisper_ingame_ui import cmd_coop, cmd_feed, cmd_sim_profile, cmd_tree, cmd_ui_config
+        close_profile()
+        close_thread()
+        _phone = None
+        log("PHONE_OPEN", "Открыт нативный экран телефона", page)
+        if page == "feed":
+            cmd_feed("open")
+        elif page == "tree":
+            cmd_tree("all")
+        elif page == "sim":
+            cmd_sim_profile("open")
+        elif page == "coop":
+            cmd_coop("open")
+        elif page == "ui_config":
+            cmd_ui_config("open")
+        return
+    if page not in ("contacts", "settings", "inbox", "badge", "clock", "home"):
         return
     if page == "badge":
         open_inbox(actor, badge_only=True)
@@ -177,8 +200,10 @@ def phone_home(page: str = "", _connection=None):
     close_appearance()
     from townwhisper_profile import close_profile
     from townwhisper_thread import close_thread
+    from townwhisper_ingame_ui import close_active_panel
     close_profile()
     close_thread()
+    close_active_panel()
     if page == "home":
         _phone = None
         return

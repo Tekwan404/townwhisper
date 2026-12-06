@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Callable
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from townwhisper_memory_v2 import (
@@ -170,12 +170,21 @@ def build_studio_router(
     get_conn: Callable[[], Any],
     get_provider: Callable[[], ProviderConfig | None],
     runtime_flags: dict[str, Any],
+    authorize_client: Callable[[str, str], None] | None = None,
 ) -> APIRouter:
-    router = APIRouter(prefix="/v1/studio", tags=["studio"])
+    def require_auth(
+        x_townwhisper_token: str = Header(default=""),
+        authorization: str = Header(default=""),
+    ) -> None:
+        if authorize_client is not None:
+            authorize_client(x_townwhisper_token, authorization)
+        else:
+            authorize_ui(x_townwhisper_token)
+
+    router = APIRouter(prefix="/v1/studio", tags=["studio"], dependencies=[Depends(require_auth)])
 
     @router.get("/presets")
-    async def studio_presets(x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def studio_presets():
         return {
             "version": "1.3.1",
             "provider_presets": PROVIDER_PRESETS,
@@ -188,14 +197,12 @@ def build_studio_router(
         }
 
     @router.get("/ui-settings")
-    async def get_ui_settings(x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def get_ui_settings():
         async with get_conn() as conn:
             return await load_ui_settings(conn)
 
     @router.post("/ui-settings")
-    async def update_ui_settings(data: UISettingsUpdatePayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def update_ui_settings(data: UISettingsUpdatePayload):
         async with get_conn() as conn:
             saved = await save_ui_settings(conn, data.model_dump(exclude_none=True))
             await conn.commit()
@@ -208,9 +215,7 @@ def build_studio_router(
         actor_sim_id: str,
         friendship: float = 0.0,
         romance: float = 0.0,
-        x_townwhisper_token: str = Header(default=""),
     ):
-        authorize_ui(x_townwhisper_token)
         async with get_conn() as conn:
             status = await sync_milestones(conn, branch_id, actor_sim_id, sim_id, friendship, romance)
             await conn.commit()
@@ -218,15 +223,13 @@ def build_studio_router(
 
     # ==================== TOWNFEED SOCIAL NETWORK ====================
     @router.get("/feed")
-    async def get_social_feed(branch_id: UUID, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def get_social_feed(branch_id: UUID):
         async with get_conn() as conn:
             posts = await list_feed(conn, branch_id)
         return {"posts": posts}
 
     @router.post("/feed/post")
-    async def publish_player_post(data: PlayerPostPayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def publish_player_post(data: PlayerPostPayload):
         if not safe_text(data.body):
             raise HTTPException(422, "Invalid post text")
         async with get_conn() as conn:
@@ -263,8 +266,7 @@ def build_studio_router(
         return {"post_id": str(pid)}
 
     @router.post("/feed/generate")
-    async def generate_town_post(data: GenerateNpcPostPayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def generate_town_post(data: GenerateNpcPostPayload):
         generated = await generate_npc_post(
             get_provider(),
             sim_name=data.author_name,
@@ -307,8 +309,7 @@ def build_studio_router(
         return {"post_id": str(pid), **generated}
 
     @router.post("/feed/{post_id}/like")
-    async def like_social_post(post_id: UUID, branch_id: UUID, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def like_social_post(post_id: UUID, branch_id: UUID):
         async with get_conn() as conn:
             res = await toggle_like(conn, branch_id, post_id)
             await conn.commit()
@@ -317,8 +318,7 @@ def build_studio_router(
         return res
 
     @router.post("/feed/{post_id}/comment")
-    async def comment_social_post(post_id: UUID, data: CommentPayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def comment_social_post(post_id: UUID, data: CommentPayload):
         if not safe_text(data.body):
             raise HTTPException(422, "Invalid comment text")
         async with get_conn() as conn:
@@ -336,16 +336,14 @@ def build_studio_router(
 
     # ==================== SIM PROFILE, MEMORY & RUNTIME ====================
     @router.get("/sim/{sim_id}")
-    async def get_sim_studio(sim_id: str, branch_id: UUID, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def get_sim_studio(sim_id: str, branch_id: UUID):
         async with get_conn() as conn:
             story = await load_story(conn, branch_id, sim_id)
             profile = await load_sim_profile(conn, branch_id, sim_id)
         return {"sim_id": sim_id, "story": story.model_dump(), "profile": profile}
 
     @router.post("/sim/{sim_id}")
-    async def update_sim_studio(sim_id: str, data: SimProfileUpdatePayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def update_sim_studio(sim_id: str, data: SimProfileUpdatePayload):
         for text in (data.behavior_rules, data.habits, data.goals, data.secrets, data.dynamic_summary, data.impression_of_actor):
             if not safe_text(text):
                 raise HTTPException(422, "Invalid text characters")
@@ -373,16 +371,13 @@ def build_studio_router(
         branch_id: UUID,
         kind: str = "all",
         query: str = "",
-        x_townwhisper_token: str = Header(default=""),
     ):
-        authorize_ui(x_townwhisper_token)
         async with get_conn() as conn:
             entries = await list_memories_v2(conn, branch_id=branch_id, sim_id=sim_id, kind=kind, query=query)
         return {"memories": entries}
 
     @router.post("/memories/{sim_id}")
-    async def add_manual_memory(sim_id: str, data: ManualMemoryPayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def add_manual_memory(sim_id: str, data: ManualMemoryPayload):
         if not safe_text(data.summary):
             raise HTTPException(422, "Invalid memory text")
         async with get_conn() as conn:
@@ -402,8 +397,7 @@ def build_studio_router(
         return {"memory_id": str(mid)}
 
     @router.put("/memories/{memory_id}")
-    async def edit_memory(memory_id: UUID, data: EditMemoryPayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def edit_memory(memory_id: UUID, data: EditMemoryPayload):
         if not safe_text(data.summary):
             raise HTTPException(422, "Invalid memory text")
         async with get_conn() as conn:
@@ -414,8 +408,7 @@ def build_studio_router(
         return {"updated": True}
 
     @router.patch("/memories/{memory_id}/pin")
-    async def pin_memory(memory_id: UUID, data: PinPayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def pin_memory(memory_id: UUID, data: PinPayload):
         async with get_conn() as conn:
             ok = await toggle_pin_memory_v2(conn, data.branch_id, memory_id, data.pinned)
             await conn.commit()
@@ -424,8 +417,7 @@ def build_studio_router(
         return {"ok": True, "pinned": data.pinned}
 
     @router.delete("/memories/{memory_id}")
-    async def remove_memory(memory_id: UUID, branch_id: UUID, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def remove_memory(memory_id: UUID, branch_id: UUID):
         async with get_conn() as conn:
             ok = await delete_memory_v2(conn, branch_id, memory_id)
             await conn.commit()
@@ -434,8 +426,7 @@ def build_studio_router(
         return {"deleted": True}
 
     @router.post("/reflect/{sim_id}")
-    async def trigger_reflection(sim_id: str, data: ReflectionTriggerPayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def trigger_reflection(sim_id: str, data: ReflectionTriggerPayload):
         provider = get_provider()
         if provider is None:
             raise HTTPException(503, "Провайдер LLM не настроен")
@@ -479,22 +470,19 @@ def build_studio_router(
         return {"reflected": True, **result}
 
     @router.get("/gossip")
-    async def get_gossip_log(branch_id: UUID, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def get_gossip_log(branch_id: UUID):
         async with get_conn() as conn:
             items = await list_gossip(conn, branch_id)
         return {"gossip": items}
 
     @router.get("/lot")
-    async def get_lot_note(branch_id: UUID, lot_name: str, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def get_lot_note(branch_id: UUID, lot_name: str):
         async with get_conn() as conn:
             atmosphere = await load_lot_atmosphere(conn, branch_id, lot_name)
         return {"lot_name": lot_name, "atmosphere": atmosphere}
 
     @router.post("/lot")
-    async def set_lot_note(data: LotAtmospherePayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def set_lot_note(data: LotAtmospherePayload):
         if not safe_text(data.atmosphere):
             raise HTTPException(422, "Invalid text")
         async with get_conn() as conn:
@@ -503,8 +491,7 @@ def build_studio_router(
         return {"lot_name": data.lot_name, "atmosphere": saved}
 
     @router.get("/runtime")
-    async def get_runtime(x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def get_runtime():
         provider = get_provider()
         return {
             "version": "1.3.1",
@@ -523,8 +510,7 @@ def build_studio_router(
         }
 
     @router.post("/runtime")
-    async def update_runtime(data: RuntimeConfigUpdate, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def update_runtime(data: RuntimeConfigUpdate):
         provider = get_provider()
         if provider is not None:
             if data.base_url:
@@ -564,8 +550,7 @@ def build_studio_router(
         return {"saved": True}
 
     @router.post("/ping")
-    async def studio_ping(x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def studio_ping():
         provider = get_provider()
         if provider is None:
             return {"ok": False, "error": "Провайдер LLM не настроен в .env"}

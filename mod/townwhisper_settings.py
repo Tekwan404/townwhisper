@@ -62,6 +62,20 @@ DEFAULTS = {
 
 _session = None
 _appearance_session = None
+_ui_modified_locally = False
+_ui_rev = 0
+
+UI_SYNC_KEYS = (
+    "hud_position",
+    "phone_theme",
+    "dialogue_size",
+    "bubble_duration_mode",
+    "bubble_duration_sec",
+    "font_scale",
+    "bubble_opacity",
+    "effects_mode",
+    "show_thoughts",
+)
 
 
 def valid_value(key, value):
@@ -121,12 +135,16 @@ def write_settings(settings):
 
 
 def save_setting(key, value):
+    global _ui_modified_locally, _ui_rev
     if not valid_value(key, value):
         return False
     settings = load_settings()
     settings[key] = value
     if not write_settings(settings):
         return False
+    if key in UI_SYNC_KEYS or key in APPEARANCE_FIELDS:
+        _ui_modified_locally = True
+        _ui_rev += 1
     if key in ("promises", "invitations") and value:
         from townwhisper_promise_ui import install_promise_alarm
         install_promise_alarm(services.current_zone())
@@ -142,12 +160,65 @@ def get_appearance():
 
 
 def save_appearance(theme, size, bubble_style):
+    global _ui_modified_locally, _ui_rev
     changed = dict(zip(APPEARANCE_FIELDS, (theme, size, bubble_style)))
     if not all(valid_value(key, value) for key, value in changed.items()):
         return False
     settings = load_settings()
     settings.update(changed)
-    return write_settings(settings)
+    if not write_settings(settings):
+        return False
+    _ui_modified_locally = True
+    _ui_rev += 1
+    return True
+
+
+def ui_sync_payload(settings=None):
+    current_settings = settings if settings is not None else load_settings()
+    payload = {}
+    for key in UI_SYNC_KEYS:
+        target = "theme" if key == "phone_theme" else key
+        payload[target] = current_settings[key]
+    return payload
+
+
+def push_ui_state(actor, zone=None, settings=None):
+    from townwhisper_native_speech import send_widget_frame
+    from townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, encode_hud
+
+    target_zone = zone if zone is not None else services.current_zone()
+    if actor is None or target_zone is None:
+        return False
+    current_settings = settings if settings is not None else load_settings()
+    values = [
+        "1" if (key == "show_thoughts" and current_settings[key]) else (
+            "0" if key == "show_thoughts" else current_settings[key]
+        )
+        for key in UI_SYNC_KEYS
+    ]
+    frame = encode_hud(HUD_DIALOGUE_PREFIX, "studio_ui", *values)
+    return send_widget_frame(actor, frame, lambda: current(actor, target_zone), HUD_DIALOGUE_PREFIX)
+
+
+def sync_ui_to_server(actor, zone=None, settings=None):
+    from phase0_dialogue import read_local_token, valid_token
+    from townwhisper_forms import service_request
+
+    target_zone = zone if zone is not None else services.current_zone()
+    token = read_local_token()
+    if actor is None or target_zone is None or not valid_token(token):
+        return False
+    payload = ui_sync_payload(settings)
+    service_request(
+        actor,
+        "/v1/studio/ui-settings",
+        payload,
+        token,
+        lambda: current(actor, target_zone),
+        lambda _: None,
+        timeout=4,
+    )
+    return True
 
 
 def close_appearance():
@@ -210,6 +281,9 @@ def appearance(command: str = "", _connection=None):
         saved = save_appearance(*parts[2:])
         if saved:
             log("APPEARANCE_SAVED", "Оформление телефона сохранено", " ".join(parts[2:]))
+            settings = load_settings()
+            push_ui_state(actor, zone, settings)
+            sync_ui_to_server(actor, zone, settings)
         values = (key, "ok", *get_appearance()) if saved else (key, "error")
         frame = encode_hud(HUD_DIALOGUE_PREFIX, "appearance_result", *values)
         send_widget_frame(actor, frame, valid_session, HUD_DIALOGUE_PREFIX)
@@ -219,28 +293,27 @@ def appearance(command: str = "", _connection=None):
 def sync_ui(_connection=None):
     from phase0_dialogue import read_local_token, valid_token
     from townwhisper_forms import service_request
-    from townwhisper_native_speech import send_widget_frame
-    from townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, encode_hud
 
     actor, zone = services.active_sim_info(), services.current_zone()
     if actor is None or zone is None:
         return
-    keys = ("hud_position", "phone_theme", "dialogue_size", "bubble_duration_mode",
-            "bubble_duration_sec", "font_scale", "bubble_opacity", "effects_mode")
+    start_rev = _ui_rev
 
     def valid():
         return current(actor, zone)
 
     def render(remote):
         settings = load_settings()
-        if remote:
-            for key in keys:
+        if remote and _ui_rev == start_rev and not _ui_modified_locally:
+            changed = False
+            for key in UI_SYNC_KEYS:
                 value = remote.get("theme" if key == "phone_theme" else key)
-                if valid_value(key, value):
+                if valid_value(key, value) and settings.get(key) != value:
                     settings[key] = value
-            write_settings(settings)
-        frame = encode_hud(HUD_DIALOGUE_PREFIX, "studio_ui", *(settings[key] for key in keys))
-        send_widget_frame(actor, frame, valid, HUD_DIALOGUE_PREFIX)
+                    changed = True
+            if changed:
+                write_settings(settings)
+        push_ui_state(actor, zone, settings)
 
     token = read_local_token()
     if valid_token(token):
@@ -268,6 +341,10 @@ def set_game_option(session: str = "", key: str = "", value: str = "", _connecti
         parsed = {"0": False, "1": True}.get(value) if type(DEFAULTS.get(key)) is bool else None
     if save_setting(key, parsed):
         log("SETTING_OK", "Настройка сохранена", key)
+        if key in UI_SYNC_KEYS:
+            settings = load_settings()
+            push_ui_state(actor, zone, settings)
+            sync_ui_to_server(actor, zone, settings)
     else:
         from phase0_dialogue import show_native_notice
         log("SETTING_ERROR", "Настройка не сохранена")

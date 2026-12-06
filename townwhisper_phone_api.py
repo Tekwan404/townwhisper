@@ -89,6 +89,15 @@ def install_phone(
     def authorize_ui(actual: str):
         authorize(actual, ui_token)
 
+    def authorize_client(x_townwhisper_token: str = "", authorization: str = ""):
+        if x_townwhisper_token:
+            authorize(x_townwhisper_token, ui_token)
+            return
+        if authorization:
+            authorize(authorization, "Bearer " + game_token)
+            return
+        raise HTTPException(401, "Authentication required")
+
     def current(session_id: UUID | None = None):
         if session is None or monotonic() >= expires_at or (session_id and session.session_id != session_id):
             return None
@@ -101,6 +110,7 @@ def install_phone(
         app.include_router(
             build_studio_router(
                 authorize_ui=authorize_ui,
+                authorize_client=authorize_client,
                 get_conn=get_conn,
                 get_provider=get_provider,
                 runtime_flags=flags,
@@ -109,6 +119,7 @@ def install_phone(
         app.include_router(
             build_coop_router(
                 authorize_ui=authorize_ui,
+                authorize_client=authorize_client,
                 get_conn=get_conn,
             )
         )

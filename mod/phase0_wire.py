@@ -1,9 +1,19 @@
 import json
+import os
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
 MAX_PROMPT_LENGTH = 500
 HTTP_TIMEOUT_SECONDS = 95
+
+
+def api_port():
+    raw = os.environ.get("TOWNWHISPER_API_PORT", "8765").strip()
+    if raw.isascii() and raw.isdecimal():
+        val = int(raw)
+        if 1 <= val <= 65535:
+            return val
+    return 8765
 
 
 def normalize_prompt(value):
@@ -18,20 +28,32 @@ class RejectRedirects(HTTPRedirectHandler):
         return None
 
 
-def post_json(path, payload, token, port=8765, max_response=8192):
-    endpoint = "http://127.0.0.1:{}{}".format(port, path)
-    request = Request(
-        endpoint,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Authorization": "Bearer " + token},
-        method="POST",
-    )
-    with build_opener(ProxyHandler({}), RejectRedirects()).open(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
+def request_json(method, path, payload=None, token="", port=None, timeout=HTTP_TIMEOUT_SECONDS, max_response=24576, extra_headers=None):
+    target_port = api_port() if port is None else port
+    endpoint = "http://127.0.0.1:{}{}".format(target_port, path)
+    headers = {}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    if extra_headers:
+        headers.update(extra_headers)
+    data = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = Request(endpoint, data=data, headers=headers, method=method)
+    with build_opener(ProxyHandler({}), RejectRedirects()).open(request, timeout=timeout) as response:
         body = response.read(max_response + 1)
     if len(body) > max_response:
         raise ValueError("Response too large")
-
     return json.loads(body)
+
+
+def get_json(path, token, port=None, timeout=10, max_response=24576, extra_headers=None):
+    return request_json("GET", path, None, token, port=port, timeout=timeout, max_response=max_response, extra_headers=extra_headers)
+
+
+def post_json(path, payload, token, port=8765, max_response=8192):
+    return request_json("POST", path, payload, token, port=port, timeout=HTTP_TIMEOUT_SECONDS, max_response=max_response)
 
 
 def get_health():

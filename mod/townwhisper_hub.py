@@ -13,14 +13,17 @@ from townwhisper_diagnostics import log
 from townwhisper_settings import current
 
 
-STUDIO_SECTIONS = {
-    "studio": "home",
+NATIVE_PANEL_PAGES = {
     "feed": "feed",
     "tree": "tree",
     "sim_editor": "sim",
-    "memory_studio": "memory",
     "coop": "coop",
-    "ui_settings": "settings",
+    "ui_settings": "ui_config",
+}
+
+STUDIO_SECTIONS = {
+    "studio": "home",
+    "memory_studio": "memory",
 }
 
 
@@ -95,7 +98,7 @@ def open_studio_section(section="home", actor=None, zone=None):
     service_request(actor, "/v1/phone/session", payload, token, valid, opened, timeout=5)
 
 
-def pick_sim(actor, callback, nearby=False, adults_only=False):
+def pick_sim(actor, callback, nearby=False, adults_only=False, include_actor=False):
     from phase0_dialogue import show_native_notice
     zone = services.current_zone()
     manager = services.sim_info_manager()
@@ -104,10 +107,12 @@ def pick_sim(actor, callback, nearby=False, adults_only=False):
     else:
         sims = [item[0] for item in read_contacts(
             actor, manager.get, RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK)]
+        if include_actor:
+            sims = [actor] + list(sims)
     if adults_only:
         from townwhisper_outcome import are_adults
         sims = [sim for sim in sims if are_adults(sim)]
-    entries = {sim.sim_id: sim for sim in sims if sim.sim_id != actor.sim_id}
+    entries = {sim.sim_id: sim for sim in sims if include_actor or sim.sim_id != actor.sim_id}
     if not entries:
         show_native_notice(actor, actor, "Townwhisper", "Пока нет подходящих симов. Выберите знакомого на участке.")
         return
@@ -156,7 +161,10 @@ def hub_action(action: str = "", _connection=None):
     zone = services.current_zone()
     if actor is None or zone is None or not current(actor, zone):
         return
-    if action in STUDIO_SECTIONS:
+    if action in NATIVE_PANEL_PAGES:
+        from townwhisper_phone import phone_home
+        phone_home(NATIVE_PANEL_PAGES[action], _connection)
+    elif action in STUDIO_SECTIONS:
         open_studio_section(STUDIO_SECTIONS[action], actor, zone)
     elif action == "talk":
         pick_sim(actor, open_pie_chat, nearby=True)

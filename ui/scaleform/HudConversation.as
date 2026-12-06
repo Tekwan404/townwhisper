@@ -121,7 +121,8 @@ package
 
         private static function show(fields:Array):void
         {
-            if (fields[0] == "studio_ui" && fields.length == 9)
+            if (TownwhisperInGamePanels.instance.handleFrame(fields[0], fields.slice(1))) return;
+            if (fields[0] == "studio_ui" && (fields.length == 9 || fields.length == 10))
             {
                 HudTownwhisper.configure(fields[1], fields[2]);
                 applyAppearance(fields[2], TownwhisperTheme.phoneSize, TownwhisperTheme.bubbleStyle);
@@ -1216,6 +1217,28 @@ package
             }
         }
 
+        internal static function lockExternalInput(field:TextField):void
+        {
+            if (!viewport || !field) return;
+            field.addEventListener(FocusEvent.FOCUS_IN, onFocus);
+            field.addEventListener(FocusEvent.FOCUS_OUT, onBlur);
+            field.addEventListener(Event.REMOVED_FROM_STAGE, onBlur);
+            field.addEventListener(KeyboardEvent.KEY_DOWN, consumeKey);
+            field.addEventListener(KeyboardEvent.KEY_UP, consumeKey);
+        }
+
+        internal static function unlockExternalInput(field:TextField):void
+        {
+            if (!field) return;
+            if (capturedInput == field) onBlur();
+            if (viewport && viewport.focus == field) viewport.focus = null;
+            field.removeEventListener(FocusEvent.FOCUS_IN, onFocus);
+            field.removeEventListener(FocusEvent.FOCUS_OUT, onBlur);
+            field.removeEventListener(Event.REMOVED_FROM_STAGE, onBlur);
+            field.removeEventListener(KeyboardEvent.KEY_DOWN, consumeKey);
+            field.removeEventListener(KeyboardEvent.KEY_UP, consumeKey);
+        }
+
         public static function closeFromHub():void { cancel(); }
 
         internal static function phoneDetached(page:Sprite):void
@@ -1522,6 +1545,7 @@ package
         {
             pending.length = 0;
             HudTownwhisper.close();
+            TownwhisperInGamePanels.clear();
             closeComposer();
             dismissSpeech();
         }

@@ -104,7 +104,7 @@ package
             if (isOpen())
             {
                 mounted.showPage(content, messenger, motion);
-                shown();
+                if (shown != null) shown();
             }
             else
             {
@@ -215,6 +215,7 @@ package
             page = 0;
             HudConversation.phoneDetached(content);
             HudPhoneContacts.phoneDetached(content);
+            TownwhisperInGamePanels.phoneDetached(content);
             CommunicationManager.PostServerCommand("townwhisper.phone_home", "home");
             draw(true);
         }
@@ -261,7 +262,7 @@ package
                 pendingPage = null;
                 var shown:Function = pendingShown;
                 pendingShown = null;
-                shown();
+                if (shown != null) shown();
             }
             if (!surface.activePage)
             {
@@ -322,6 +323,7 @@ package
             activePage = null;
             HudConversation.phoneDetached(content);
             HudPhoneContacts.phoneDetached(content);
+            TownwhisperInGamePanels.phoneDetached(content);
             CommunicationManager.PostServerCommand("townwhisper.phone_home", "home");
             clearDisplay();
             if (layoutStage)
@@ -408,6 +410,7 @@ package
             pill(224, 127, 87, 30, "Сервис", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.status");
             });
+            nativeAppBar();
             var dock:Shape = new Shape();
             homeScreen.addChild(dock);
             MessengerVisuals.box(dock.graphics, 12, 432, 304, 98, 25, TownwhisperTheme.FIELD);
@@ -445,6 +448,30 @@ package
             field.textColor = 0x242323;
         }
 
+        private function nativeAppBar():void
+        {
+            var apps:Array = [
+                ["feed", "Лента", 56],
+                ["tree", "Связи", 56],
+                ["sim", "Перс.", 58],
+                ["coop", "Кооп", 56],
+                ["ui_config", "Таймеры", 68]
+            ];
+            var bx:Number = 12;
+            for (var i:int = 0; i < apps.length; i++)
+            {
+                var kind:String = apps[i][0];
+                var title:String = apps[i][1];
+                var w:Number = apps[i][2];
+                (function(targetKind:String, btnX:Number, btnW:Number, btnTitle:String):void {
+                    pill(btnX, 163, btnW, 27, btnTitle, function():void {
+                        CommunicationManager.PostServerCommand("townwhisper.phone_home", targetKind);
+                    });
+                })(kind, bx, w, title);
+                bx += w + 3;
+            }
+        }
+
         private function addApp(category:InteractionCategory, index:int):void
         {
             var slot:int = index % 6;
@@ -452,7 +479,7 @@ package
             var isMessenger:Boolean = category != null && (/^(общение|социальное|social|communication|chat)$/i.test(title) ||
                 String(Object(category).CategoryInfo.key) == "105919");
             var messageLabel:TextField;
-            var tile:Sprite = widget(20 + (slot % 3) * 98, 175 + int(slot / 3) * 110, 91, 98,
+            var tile:Sprite = widget(20 + (slot % 3) * 98, 198 + int(slot / 3) * 95, 91, 88,
                                      TILE_COLORS[index % TILE_COLORS.length],
                                      function():void {
                                          if (isMessenger)
@@ -465,21 +492,21 @@ package
             if (isMessenger)
             {
                 var art:Shape = PhoneBody.glyph("inbox");
-                art.scaleX = art.scaleY = 1.5;
-                art.x = 21; art.y = 13;
+                art.scaleX = art.scaleY = 1.45;
+                art.x = 22; art.y = 9;
                 tile.addChild(art);
-                messageLabel = centeredText(tile, "Сообщения", 5, 67, 81, 13);
+                messageLabel = centeredText(tile, "Сообщения", 5, 60, 81, 13);
                 if (unreadCount) unreadBadge(tile, 61, 4);
                 return;
             }
             var icon:Bitmap = PhoneIconAtlas.forCategory(title, category == null);
-            icon.width = icon.height = 52;
-            icon.x = 19.5;
-            icon.y = 10;
+            icon.width = icon.height = 46;
+            icon.x = 22.5;
+            icon.y = 8;
             tile.addChild(icon);
             var lines:Array = SpeechLettering.wrap(title, 13);
             for (var line:int = 0; line < Math.min(2, lines.length); line++)
-                centeredText(tile, lines[line], 5, 65 + line * 14, 81, 13);
+                centeredText(tile, lines[line], 5, 57 + line * 13, 81, 12);
             if (category && category.ShouldDisplayNotification())
             {
                 var dot:Shape = new Shape();

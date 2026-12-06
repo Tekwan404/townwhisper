@@ -258,6 +258,8 @@ def _clear_at_zone_end(original):
             _awaiting = None
         for prefix in _ready:
             Distributor.instance().add_op_with_no_owner(SendUIMessage(prefix + "Clear"))
+        if "townwhisper_ingame_ui" in sys.modules:
+            sys.modules["townwhisper_ingame_ui"].on_context_reset()
         if _ready:
             _trace("cleared")
         return original(zone, client)

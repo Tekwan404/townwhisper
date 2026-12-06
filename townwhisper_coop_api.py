@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Callable
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from townwhisper_coop import (
@@ -84,12 +84,21 @@ def build_coop_router(
     *,
     authorize_ui: Callable[[str], None],
     get_conn: Callable[[], Any],
+    authorize_client: Callable[[str, str], None] | None = None,
 ) -> APIRouter:
-    router = APIRouter(prefix="/v1/coop", tags=["coop"])
+    def require_auth(
+        x_townwhisper_token: str = Header(default=""),
+        authorization: str = Header(default=""),
+    ) -> None:
+        if authorize_client is not None:
+            authorize_client(x_townwhisper_token, authorization)
+        else:
+            authorize_ui(x_townwhisper_token)
+
+    router = APIRouter(prefix="/v1/coop", tags=["coop"], dependencies=[Depends(require_auth)])
 
     @router.post("/rooms")
-    async def api_create_room(data: CreateRoomPayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def api_create_room(data: CreateRoomPayload):
         if not safe_text(data.room_name) or not safe_text(data.display_name):
             raise HTTPException(422, "Invalid text")
         async with get_conn() as conn:
@@ -107,8 +116,7 @@ def build_coop_router(
         return room
 
     @router.post("/rooms/join")
-    async def api_join_room(data: JoinRoomPayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def api_join_room(data: JoinRoomPayload):
         async with get_conn() as conn:
             room = await join_room_by_code(
                 conn,
@@ -125,8 +133,7 @@ def build_coop_router(
         return room
 
     @router.post("/heartbeat")
-    async def api_heartbeat(data: HeartbeatPayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def api_heartbeat(data: HeartbeatPayload):
         async with get_conn() as conn:
             await upsert_player(
                 conn,
@@ -142,8 +149,7 @@ def build_coop_router(
         return {"ok": True}
 
     @router.get("/state")
-    async def api_room_state(room_id: UUID, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def api_room_state(room_id: UUID):
         async with get_conn() as conn:
             state = await get_room_state(conn, room_id)
         if not state:
@@ -151,8 +157,7 @@ def build_coop_router(
         return state
 
     @router.post("/message")
-    async def api_coop_message(data: CoopMessagePayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def api_coop_message(data: CoopMessagePayload):
         if not safe_text(data.body):
             raise HTTPException(422, "Invalid text")
         async with get_conn() as conn:
@@ -170,8 +175,7 @@ def build_coop_router(
         return {"message_id": str(mid)}
 
     @router.post("/invite")
-    async def api_coop_invite(data: CoopInvitePayload, x_townwhisper_token: str = Header(default="")):
-        authorize_ui(x_townwhisper_token)
+    async def api_coop_invite(data: CoopInvitePayload):
         async with get_conn() as conn:
             iid = await create_coop_invite(
                 conn,
@@ -188,9 +192,8 @@ def build_coop_router(
 
     @router.post("/invite/{invite_id}/respond")
     async def api_coop_invite_respond(
-        invite_id: UUID, data: CoopInviteRespondPayload, x_townwhisper_token: str = Header(default="")
+        invite_id: UUID, data: CoopInviteRespondPayload
     ):
-        authorize_ui(x_townwhisper_token)
         async with get_conn() as conn:
             res = await respond_coop_invite(conn, data.room_id, invite_id, data.accept)
             await conn.commit()

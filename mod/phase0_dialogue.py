@@ -161,7 +161,16 @@ def request_reply(exchange_request, payload, token, result):
         result.put(exchange_request(payload, token))
     except HTTPError as error:
         with error:
-            result.put({424: "model_unavailable", 502: "model_error", 504: "model_error"}.get(error.code, "service_unavailable"))
+            result.put({
+                401: "auth_error",
+                403: "forbidden",
+                404: "not_found",
+                409: "conflict",
+                422: "validation_error",
+                424: "model_unavailable",
+                502: "model_error",
+                504: "model_error",
+            }.get(error.code, "service_unavailable"))
     except (TimeoutError, URLError) as error:
         timeout = isinstance(getattr(error, "reason", error), TimeoutError)
         result.put("request_timeout" if timeout else "service_unavailable")
