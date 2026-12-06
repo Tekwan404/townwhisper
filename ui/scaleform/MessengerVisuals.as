@@ -20,13 +20,13 @@ package
         public static const HEIGHT:int = 568;
         public static function get PANEL():uint { return TownwhisperTheme.PANEL; }
         public static function get SURFACE():uint { return TownwhisperTheme.SURFACE; }
-        public static const INK:uint = 0xF5F5EA;
-        public static const MUTED:uint = 0xB0C7CA;
-        public static function get ACCENT():uint { return TownwhisperTheme.palette.accent; }
-        public static const MINT:uint = 0x9FE5D5;
+        public static function get INK():uint { return TownwhisperTheme.INK_COLOR; }
+        public static function get MUTED():uint { return TownwhisperTheme.MUTED_COLOR; }
+        public static function get ACCENT():uint { return TownwhisperTheme.ACCENT_COLOR; }
+        public static const MINT:uint = 0x8FE0AE;
         public static const ERROR:uint = 0x542F38;
-        public static function get LINE():uint { return TownwhisperTheme.EDGE; }
-        public static const AMBER:uint = 0xF5CD96;
+        public static function get LINE():uint { return TownwhisperTheme.DIVIDER_COLOR; }
+        public static function get AMBER():uint { return TownwhisperTheme.GOLD_COLOR; }
 
         public static function screen(owner:Sprite):void
         {
@@ -34,38 +34,38 @@ package
             var light:Matrix = new Matrix();
             light.createGradientBox(WIDTH, HEIGHT, Math.PI * .44);
             g.beginGradientFill(GradientType.LINEAR, TownwhisperTheme.palette.gradient,
-                                [1, 1, 1], [0, 105, 255], light);
-            g.drawRoundRect(0, 0, WIDTH, HEIGHT, 36);
+                                [1, 1, 1], [0, 115, 255], light);
+            g.drawRoundRect(0, 0, WIDTH, HEIGHT, 28);
             g.endFill();
-
         }
 
-        public static function divider(owner:Sprite, y:Number, left:Number = 16, right:Number = 344):void
+        public static function divider(owner:Sprite, y:Number, left:Number = 14, right:Number = 346):void
         {
             var line:Shape = new Shape();
             var g:Graphics = line.graphics;
-            g.lineStyle(1, LINE, .62);
+            g.lineStyle(1, LINE, .42);
             g.moveTo(left, y);
             g.lineTo(right, y);
             owner.addChild(line);
         }
 
-        public static function box(g:Graphics, x:Number, y:Number, w:Number, h:Number, r:Number, color:uint):void
+        public static function box(g:Graphics, x:Number, y:Number, w:Number, h:Number, r:Number, color:uint, alpha:Number = 1):void
         {
-            g.beginFill(color);
+            g.beginFill(color, alpha);
             g.drawRoundRect(x, y, w, h, r);
             g.endFill();
         }
 
         public static function label(owner:Sprite, value:String, x:Number, y:Number, w:Number, size:int,
-                                     color:uint = INK, wrap:Boolean = false):TextField
+                                     color:uint = 0xFFFFFFFF, wrap:Boolean = false, bold:Boolean = false):TextField
         {
+            var resolved:uint = color == 0xFFFFFFFF ? INK : color;
             var field:TextField = new TextField();
             field.x = x; field.y = y; field.width = w;
             field.multiline = field.wordWrap = wrap;
             if (wrap) field.autoSize = TextFieldAutoSize.LEFT;
             else field.height = size + 8;
-            TownwhisperTheme.formatText(field, size, color);
+            TownwhisperTheme.formatText(field, size, resolved, bold);
             field.text = value;
             field.selectable = field.mouseEnabled = false;
             owner.addChild(field);
@@ -74,8 +74,8 @@ package
 
         public static function chip(owner:Sprite, x:Number, y:Number, w:Number, value:String, action:Function):Sprite
         {
-            var chip:Sprite = TownwhisperTheme.button(owner, x, y, w, 31, action, false, SURFACE);
-            label(chip, value, 9, 5, w - 12, 14);
+            var chip:Sprite = TownwhisperTheme.button(owner, x, y, w, 30, action, false, SURFACE, 12);
+            label(chip, value, 8, 5, w - 16, 13);
             return chip;
         }
 
@@ -95,10 +95,10 @@ package
             holder.x = x; holder.y = y;
             holder.mouseEnabled = holder.mouseChildren = false;
             owner.addChild(holder);
-            holder.graphics.beginFill(SURFACE);
+            holder.graphics.beginFill(TownwhisperTheme.FIELD);
             holder.graphics.drawCircle(size / 2, size / 2, size / 2);
             holder.graphics.endFill();
-            holder.graphics.beginFill(MUTED, .65);
+            holder.graphics.beginFill(MUTED, .55);
             holder.graphics.drawCircle(size / 2, size * .37, size * .14);
             holder.graphics.drawRoundRect(size * .25, size * .57, size * .50, size * .27, size * .20);
             holder.graphics.endFill();
@@ -166,14 +166,15 @@ package
 
         public static function gearIcon(g:Graphics):void
         {
-            g.lineStyle(2, MINT, 1, true);
-            g.drawCircle(19, 16, 7);
-            g.drawCircle(19, 16, 2.8);
+            var c:uint = TownwhisperTheme.MUTED_COLOR;
+            g.lineStyle(1.8, c, 1, true);
+            g.drawCircle(16, 16, 5.5);
+            g.drawCircle(16, 16, 2.2);
             for (var i:int = 0; i < 8; i++)
             {
                 var angle:Number = i * Math.PI / 4;
-                g.moveTo(19 + Math.cos(angle) * 7, 16 + Math.sin(angle) * 7);
-                g.lineTo(19 + Math.cos(angle) * 10, 16 + Math.sin(angle) * 10);
+                g.moveTo(16 + Math.cos(angle) * 5.5, 16 + Math.sin(angle) * 5.5);
+                g.lineTo(16 + Math.cos(angle) * 8.2, 16 + Math.sin(angle) * 8.2);
             }
             g.lineStyle();
         }

@@ -75,12 +75,20 @@ class TestScaleformAndBuildArtifacts(unittest.TestCase):
         panels_as = (as_dir / "TownwhisperInGamePanels.as").read_text(encoding="utf-8")
         hud_as = (as_dir / "HudConversation.as").read_text(encoding="utf-8")
         theme_as = (as_dir / "TownwhisperTheme.as").read_text(encoding="utf-8")
+        comp_as = (as_dir / "TownwhisperComponents.as").read_text(encoding="utf-8")
+        hub_as = (as_dir / "HudTownwhisper.as").read_text(encoding="utf-8")
+        hub_py = (ROOT / "mod" / "townwhisper_hub.py").read_text(encoding="utf-8")
         phone_css = (ROOT / "ui" / "phone" / "phone.css").read_text(encoding="utf-8")
 
         self.assertIn("nativeAppBar", phone_as)
         self.assertIn("PhoneIsland", phone_as)
         self.assertIn("TownwhisperInGamePanels", phone_as)
         self.assertIn("TownwhisperTheme.palette", panels_as)
+        for comp_sym in ("screenHeader", "segmentedBar", "toggleSwitch", "rangeSlider", "swatchCard", "moodRu", "memoryKindRu"):
+            self.assertIn(comp_sym, comp_as)
+        self.assertNotIn("webbrowser", hub_py)
+        self.assertNotIn("Веб-студия", hub_as)
+        self.assertNotIn("Открыть в браузере", hub_as)
         for frame_kind in ("feed_v1", "tree_v1", "sim_studio_v1", "coop_v1", "ui_config_v1", "memory_v1", "island_v1"):
             self.assertIn(frame_kind, panels_as)
         self.assertIn("dsave", hud_as)
@@ -114,6 +122,11 @@ class TestScaleformAndBuildArtifacts(unittest.TestCase):
             b"ConversationSteerBar",
             b"InviteSheet",
             b"TownwhisperFrameAssembler",
+            b"screenHeader",
+            b"segmentedBar",
+            b"toggleSwitch",
+            b"rangeSlider",
+            b"swatchCard",
             b"feed_v1",
             b"tree_v1",
             b"sim_studio_v1",

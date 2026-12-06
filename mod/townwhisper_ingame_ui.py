@@ -1138,6 +1138,31 @@ def cmd_memory(action: str = "open", sim_id_arg: str = "", extra: str = "", _con
             on_error=lambda reason: _send_memory_frame(actor, zone, sid_str, sim_label, filter_kind, [], state="error", status_msg=_error_text(reason)),
         )
 
+    if action == "add" and extra:
+        text = _decode_hex_utf16(extra)
+        if not text:
+            fetch_list("Введите текст заметки")
+            return
+        path = "/v1/studio/memories/{}".format(sid_str)
+        payload = {
+            "branch_id": _effective_branch(branch),
+            "actor_sim_id": str(actor.sim_id),
+            "summary": text[:280],
+            "importance": 5,
+            "pinned": True,
+        }
+        service_request(
+            actor,
+            path,
+            payload,
+            token,
+            lambda: _is_panel_valid(ctx, expected_sim_id=sid_str),
+            lambda _res: fetch_list("Заметка запомнена"),
+            timeout=8,
+            on_error=lambda reason: _send_memory_frame(actor, zone, sid_str, sim_label, filter_kind, [], state="error", status_msg=_error_text(reason)),
+        )
+        return
+
     if action == "pin" and ":" in extra:
         mid, flag = extra.split(":", 1)
         path = "/v1/studio/memories/{}/pin".format(mid)

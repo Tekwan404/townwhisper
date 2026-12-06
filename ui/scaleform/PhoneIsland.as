@@ -30,7 +30,7 @@ package
             super();
             buttonMode = true;
             mouseChildren = false;
-            labelField = MessengerVisuals.label(this, "", 10, 1, 176, 11, TownwhisperTheme.INK_COLOR);
+            labelField = MessengerVisuals.label(this, "", 18, 1, 158, 11, TownwhisperTheme.INK);
             var fmt:TextFormat = labelField.defaultTextFormat;
             fmt.align = "center";
             labelField.defaultTextFormat = fmt;
@@ -58,14 +58,21 @@ package
         {
             var pal:Object = TownwhisperTheme.palette;
             var border:uint = kind == "error" ? TownwhisperTheme.ERROR_COLOR :
-                (kind == "invite" || kind == "message") ? TownwhisperTheme.GOLD_COLOR : uint(pal.edge);
+                (kind == "invite" || kind == "message") ? TownwhisperTheme.GOLD_COLOR : uint(pal.divider);
+            var dotColor:uint = kind == "error" ? 0xFF7B7B :
+                kind == "invite" ? 0xF3CE92 :
+                kind == "message" ? 0x8FE0AE : 0x6AA898;
             graphics.clear();
-            graphics.lineStyle(1, border, .75);
-            graphics.beginFill(uint(pal.shell), .96);
-            graphics.drawRoundRect(0, 0, 196, 19, 10);
+            graphics.lineStyle(1, border, kind == "status" ? .45 : .82);
+            graphics.beginFill(0x0B1113, .96);
+            graphics.drawRoundRect(0, 0, 186, 19, 10);
             graphics.endFill();
-            labelField.textColor = kind == "error" ? TownwhisperTheme.ERROR_COLOR :
-                (kind == "invite" ? TownwhisperTheme.GOLD_COLOR : TownwhisperTheme.INK_COLOR);
+            graphics.lineStyle();
+            graphics.beginFill(dotColor, 1);
+            graphics.drawCircle(10, 9.5, 3);
+            graphics.endFill();
+            labelField.textColor = kind == "error" ? 0xFFA398 :
+                (kind == "invite" ? 0xF3CE92 : 0xFBF4E9);
             MessengerVisuals.fit(labelField, text || "TownWhisper");
         }
 

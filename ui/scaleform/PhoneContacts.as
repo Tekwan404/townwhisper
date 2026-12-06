@@ -5,6 +5,7 @@ package
     import flash.events.Event;
     import flash.events.FocusEvent;
     import flash.events.KeyboardEvent;
+    import flash.events.MouseEvent;
     import flash.events.TimerEvent;
     import flash.text.TextField;
     import flash.text.TextFieldType;
@@ -23,28 +24,40 @@ package
         {
             data = directory;
             MessengerVisuals.screen(this);
-            MessengerVisuals.chip(this, 16, 20, 34, "<", function():void {
-                if (data.inbox) close(); else go("inbox");
-            });
-            var settings:Sprite = MessengerVisuals.chip(this, 306, 20, 38, "", function():void { go("settings"); });
-            var gear:Sprite = new Sprite();
-            MessengerVisuals.gearIcon(gear.graphics);
-            settings.addChild(gear);
-            MessengerVisuals.label(this, data.inbox ? "Сообщения" : "Новое сообщение", 60, 20, 236, 22);
-            MessengerVisuals.box(graphics, 16, 62, 328, 35, 18, MessengerVisuals.SURFACE);
+
+            // Unified 52px header
+            TownwhisperComponents.screenHeader(
+                this,
+                data.inbox ? "Сообщения" : "Контакты",
+                function():void {
+                    if (data.inbox) close(); else go("inbox");
+                },
+                data.inbox ? "Переписки сима" : "Выберите собеседника",
+                data.inbox ? "+" : "",
+                data.inbox ? function():void { go("contacts"); } : null,
+                "⚙",
+                function():void { go("settings"); }
+            );
+
+            // Rounded search pill
+            graphics.lineStyle(1, TownwhisperTheme.DIVIDER_COLOR, .42);
+            MessengerVisuals.box(graphics, 12, 60, 336, 34, 17, TownwhisperTheme.FIELD);
+            graphics.lineStyle();
             var lens:Shape = new Shape();
-            lens.graphics.lineStyle(1.6, MessengerVisuals.MUTED);
-            lens.graphics.drawCircle(32, 78, 4.5);
-            lens.graphics.moveTo(35, 81);
-            lens.graphics.lineTo(39, 85);
+            lens.graphics.lineStyle(1.6, TownwhisperTheme.MUTED_COLOR);
+            lens.graphics.drawCircle(29, 76, 4.5);
+            lens.graphics.moveTo(32.5, 79.5);
+            lens.graphics.lineTo(36.5, 83.5);
             addChild(lens);
-            search = MessengerVisuals.label(this, data.query, 48, 68, 285, 16);
-            search.autoSize = "none"; search.height = 24;
+
+            search = MessengerVisuals.label(this, data.query, 44, 66, 294, 14, TownwhisperTheme.INK_COLOR);
+            search.autoSize = "none"; search.height = 23;
             search.type = TextFieldType.INPUT;
             search.selectable = search.mouseEnabled = true;
             search.maxChars = 40;
-            var hint:TextField = MessengerVisuals.label(this, "Поиск по имени", 48, 68, 285, 16, MessengerVisuals.MUTED);
+            var hint:TextField = MessengerVisuals.label(this, "Поиск по имени…", 44, 66, 294, 14, TownwhisperTheme.MUTED_COLOR);
             hint.visible = !search.text;
+
             debounce = new Timer(240, 1);
             debounce.addEventListener(TimerEvent.TIMER, searchNow);
             search.addEventListener(Event.CHANGE, function(e:Event):void {
@@ -62,31 +75,46 @@ package
             search.addEventListener(Event.REMOVED_FROM_STAGE, releaseSearch);
             search.addEventListener(KeyboardEvent.KEY_DOWN, consumeKey);
             search.addEventListener(KeyboardEvent.KEY_UP, consumeKey);
-            if (data.inbox)
-            {
-                MessengerVisuals.chip(this, 16, 106, 166, "+ Новое сообщение", function():void { go("contacts"); });
-                MessengerVisuals.divider(this, 142);
-            }
+
+            var listTop:int = 104;
             if (data.error)
             {
                 if (data.contacts.length)
-                    MessengerVisuals.chip(this, 190, 106, 156, "Обновить список", function():void { go("inbox"); });
+                {
+                    TownwhisperComponents.drawCard(this, 12, listTop, 336, 38, 12, TownwhisperTheme.ERROR_COLOR);
+                    MessengerVisuals.fit(MessengerVisuals.label(this, "", 22, listTop + 10, 210, 12, TownwhisperTheme.ERROR_COLOR), data.error);
+                    TownwhisperComponents.ghostButton(this, 240, listTop + 6, 98, 26, "Обновить", function():void { go("inbox"); });
+                    listTop += 46;
+                }
                 else
                 {
-                    MessengerVisuals.label(this, data.error, 18, 164, 322, 16, MessengerVisuals.MUTED, true);
-                    MessengerVisuals.chip(this, 18, 205, 106, "Повторить", function():void { go("inbox"); });
+                    TownwhisperComponents.drawCard(this, 12, listTop + 12, 336, 96, 14, TownwhisperTheme.ERROR_COLOR);
+                    MessengerVisuals.label(this, data.error, 24, listTop + 24, 312, 13, TownwhisperTheme.ERROR_COLOR, true);
+                    TownwhisperComponents.primaryButton(this, 24, listTop + 68, 120, 28, "Повторить", function():void { go("inbox"); });
                 }
             }
             else if (!data.contacts.length)
+            {
+                TownwhisperComponents.drawCard(this, 12, listTop + 12, 336, 86, 14);
                 MessengerVisuals.label(this, data.query ? "По этому имени никого нет" :
-                    data.inbox ? "Начните новую переписку" : "Контактов пока нет", 20, 164, 320, 16, MessengerVisuals.MUTED);
+                    data.inbox ? "Переписок пока нет" : "Контактов пока нет", 24, listTop + 24, 312, 14, TownwhisperTheme.INK_COLOR, false, true);
+                MessengerVisuals.label(this, data.query ? "Попробуйте другое имя или очистите поиск." :
+                    data.inbox ? "Нажмите «+» в шапке, чтобы написать первому симу." : "Познакомьтесь с симами в городе.",
+                    24, listTop + 48, 312, 12, TownwhisperTheme.MUTED_COLOR, true);
+            }
+
+            // Readable vertical list for BOTH inbox and contacts
             for (var i:int = 0; i < data.contacts.length; i++)
-                if (data.inbox) row(data.contacts[i], 145 + i * 64);
-                else cell(data.contacts[i], i);
-            if (data.page > 0) pager(16, "<", "back");
-            if (data.page + 1 < data.pages) pager(310, ">", "next");
+                contactRow(data.contacts[i], listTop + i * 66, i + 1 < data.contacts.length);
+
             if (data.pages > 1)
-                MessengerVisuals.label(this, (data.page + 1) + " / " + data.pages, 159, 533, 75, 14, MessengerVisuals.MUTED);
+            {
+                if (data.page > 0) pager(12, "‹ Назад", "back");
+                if (data.page + 1 < data.pages) pager(270, "Дальше ›", "next");
+                var pg:TextField = MessengerVisuals.label(this, (data.page + 1) + " / " + data.pages, 124, 532, 112, 12, TownwhisperTheme.MUTED_COLOR);
+                pg.defaultTextFormat.align = "center";
+                pg.setTextFormat(pg.defaultTextFormat);
+            }
         }
 
         public function get session():String { return data.session; }
@@ -123,56 +151,74 @@ package
             {
                 loading = new Sprite();
                 loading.mouseEnabled = loading.mouseChildren = false;
-                MessengerVisuals.box(loading.graphics, 16, 100, 328, 39, 18, MessengerVisuals.PANEL);
-                MessengerVisuals.label(loading, "Открываем переписку…", 24, 107, 300, 16, MessengerVisuals.MINT);
+                TownwhisperComponents.drawCard(loading, 12, 60, 336, 36, 14, TownwhisperTheme.GOLD_COLOR, .97);
+                MessengerVisuals.label(loading, "Открываем переписку…", 24, 69, 300, 13, TownwhisperTheme.GOLD_COLOR, false, true);
                 addChild(loading);
                 setTimeout(function():void {
-                    if (loading.parent) loading.parent.removeChild(loading);
+                    if (loading && loading.parent) loading.parent.removeChild(loading);
                     loading = null;
                 }, 3000);
             }
             CommunicationManager.PostServerCommand("townwhisper.phone_select", data.session + "xmessagex" + contact.key);
         }
 
-        private function row(contact:Object, top:Number):void
+        private function contactRow(contact:Object, top:Number, drawLine:Boolean):void
         {
-            var item:Sprite = TownwhisperTheme.button(this, 14, top, 332, 58, function():void { open(contact); },
-                                                        false, MessengerVisuals.SURFACE);
-            MessengerVisuals.portrait(item, contact.sim, 8, 7, 44);
-            MessengerVisuals.fit(MessengerVisuals.label(item, "", 64, 6, 188, 17,
-                                 contact.unread ? MessengerVisuals.INK : MessengerVisuals.MUTED), contact.name);
-            MessengerVisuals.fit(MessengerVisuals.label(item, "", 64, 30, 240, 13), contact.preview);
-            MessengerVisuals.fit(MessengerVisuals.label(item, "", 255, 7, 70, 12, MessengerVisuals.MUTED), contact.stamp);
+            var item:Sprite = new Sprite();
+            item.x = 12; item.y = top;
+            item.buttonMode = true;
+            item.mouseChildren = false;
+            var paintRow:Function = function(hovered:Boolean):void {
+                item.graphics.clear();
+                MessengerVisuals.box(item.graphics, 0, 0, 336, 62, 14,
+                    hovered ? TownwhisperTheme.CARD_HOVER : TownwhisperTheme.SURFACE, hovered ? .96 : .52);
+            };
+            paintRow(false);
+            item.addEventListener(MouseEvent.ROLL_OVER, function(e:MouseEvent):void { paintRow(true); });
+            item.addEventListener(MouseEvent.ROLL_OUT, function(e:MouseEvent):void { paintRow(false); });
+            item.addEventListener(MouseEvent.CLICK, function(e:MouseEvent):void { open(contact); });
+            addChild(item);
+
             if (contact.unread)
             {
-                var mark:Shape = new Shape();
-                mark.graphics.beginFill(MessengerVisuals.MINT);
-                mark.graphics.drawCircle(316, 40, 4);
-                mark.graphics.endFill();
-                item.addChild(mark);
+                var ring:Shape = new Shape();
+                ring.graphics.lineStyle(2, TownwhisperTheme.GOLD_COLOR, .9);
+                ring.graphics.drawCircle(31, 31, 23);
+                item.addChild(ring);
             }
-        }
+            MessengerVisuals.portrait(item, contact.sim, 9, 9, 44);
+            MessengerVisuals.fit(MessengerVisuals.label(item, "", 62, 10, data.inbox ? 196 : 244, 15,
+                TownwhisperTheme.INK_COLOR, false, Boolean(contact.unread || !data.inbox)), contact.name);
 
-        private function cell(contact:Object, i:int):void
-        {
-            var x:int = 16 + (i % 3) * 112;
-            var y:int = 114 + int(i / 3) * 151;
-            var item:Sprite = TownwhisperTheme.button(this, x, y, 104, 138, function():void { open(contact); },
-                                                        false, MessengerVisuals.SURFACE);
-            MessengerVisuals.portrait(item, contact.sim, 16, 10, 72);
-            MessengerVisuals.label(item, elide(contact.name, 24), 7, 89, 90, 14, MessengerVisuals.INK, true);
+            var sub:String = data.inbox ? (contact.preview || "Открыть переписку") : "Написать сообщение";
+            MessengerVisuals.fit(MessengerVisuals.label(item, "", 62, 33, 244, 12, TownwhisperTheme.MUTED_COLOR), sub);
+
+            if (data.inbox)
+            {
+                if (contact.stamp)
+                    MessengerVisuals.fit(MessengerVisuals.label(item, "", 262, 11, 64, 11, TownwhisperTheme.MUTED_COLOR), contact.stamp);
+                if (contact.unread)
+                {
+                    var mark:Shape = new Shape();
+                    mark.graphics.beginFill(TownwhisperTheme.GOLD_COLOR);
+                    mark.graphics.drawCircle(318, 40, 4.5);
+                    mark.graphics.endFill();
+                    item.addChild(mark);
+                }
+            }
+            else
+            {
+                MessengerVisuals.label(item, "›", 314, 19, 18, 19, TownwhisperTheme.GOLD_COLOR);
+            }
+
+            if (drawLine) MessengerVisuals.divider(this, top + 64, 72, 342);
         }
 
         private function pager(x:int, label:String, direction:String):void
         {
-            MessengerVisuals.chip(this, x, 528, 33, label, function():void {
+            TownwhisperComponents.ghostButton(this, x, 526, 78, 30, label, function():void {
                 CommunicationManager.PostServerCommand("townwhisper.phone_page", data.session + "x" + direction);
             });
-        }
-
-        private function elide(value:String, limit:int):String
-        {
-            return value.length > limit ? value.substr(0, limit - 1) + "…" : value;
         }
     }
 }

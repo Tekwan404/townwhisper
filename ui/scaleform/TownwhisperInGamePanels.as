@@ -3,6 +3,7 @@ package
     import flash.display.Shape;
     import flash.display.Sprite;
     import flash.events.Event;
+    import flash.events.MouseEvent;
     import flash.text.TextField;
     import flash.text.TextFieldType;
     import flash.text.TextFormat;
@@ -10,7 +11,7 @@ package
 
     /**
      * Native In-Game Phone Screens (360x568 viewport matching MessengerVisuals):
-     * feed_v1, tree_v1, sim_studio_v1, coop_v1, ui_config_v1.
+     * feed_v1, tree_v1, sim_studio_v1, memory_v1, coop_v1, ui_config_v1, island_v1.
      */
     public final class TownwhisperInGamePanels extends Sprite
     {
@@ -26,7 +27,8 @@ package
         // View sub-state preserved across intra-panel redraws
         private var simTab:String = "sliders";
         private var simTextFieldKey:String = "background";
-        private var uiTab:int = 0;
+        private var simFieldDirty:Boolean = false;
+        private var uiTabKey:String = "bubbles";
         private var coopChatMode:String = "ic";
         private var memoryConfirmId:String = "";
         private var activeInput:TextField = null;
@@ -55,11 +57,6 @@ package
             addChild(content);
         }
 
-        private function clearContainer(container:Sprite):void
-        {
-            while (container.numChildren > 0) container.removeChildAt(container.numChildren - 1);
-        }
-
         private function releaseInputs():void
         {
             for (var i:int = 0; i < boundInputs.length; i++)
@@ -74,6 +71,7 @@ package
             releaseInputs();
             activeKind = "";
             memoryConfirmId = "";
+            simFieldDirty = false;
             lastRetry = null;
             TownwhisperComponents.clearContainer(content);
             if (discardScreen)
@@ -125,6 +123,7 @@ package
             if (kind == "sim_studio_v1")
             {
                 activeKind = kind;
+                simFieldDirty = false;
                 TownwhisperNavigation.push(kind, fields.length > 0 ? String(fields[0]) : "", simTab, 0);
                 renderSimStudio(fields);
                 mountInsidePhone();
@@ -149,7 +148,7 @@ package
             if (kind == "ui_config_v1")
             {
                 activeKind = kind;
-                TownwhisperNavigation.push(kind, "", String(uiTab), 0);
+                TownwhisperNavigation.push(kind, "", uiTabKey, 0);
                 renderUiConfig(fields);
                 mountInsidePhone();
                 return true;
@@ -163,40 +162,41 @@ package
             TownwhisperPhoneScreen.present(this, function():void {}, true, true);
         }
 
-        private function beginScreen(titleText:String, backAction:Function = null):Object
+        private function defaultBack():void
+        {
+            var prev:Object = TownwhisperNavigation.pop();
+            if (prev && prev.screenId == "tree_v1")
+            {
+                CommunicationManager.PostServerCommand("townwhisper.tree", prev.filter || "all");
+                return;
+            }
+            if (prev && prev.screenId == "sim_studio_v1" && prev.simId)
+            {
+                CommunicationManager.PostServerCommand("townwhisper.sim_profile", "open", prev.simId);
+                return;
+            }
+            if (prev && prev.screenId == "feed_v1")
+            {
+                CommunicationManager.PostServerCommand("townwhisper.feed", "open", String(prev.page || 0));
+                return;
+            }
+            resetPanel(true);
+            CommunicationManager.PostServerCommand("townwhisper.phone_home", "home");
+        }
+
+        private function beginScreen(titleText:String, subtitle:String = "", backAction:Function = null,
+                                     rightLabel:String = "", onRight:Function = null,
+                                     secondRightLabel:String = "", onSecondRight:Function = null):Object
         {
             releaseInputs();
             TownwhisperComponents.clearContainer(content);
             graphics.clear();
             MessengerVisuals.screen(this);
             var pal:Object = TownwhisperTheme.palette;
-
-            addBtn(12, 10, 74, 28, "‹ Назад", function():void {
-                if (backAction != null) backAction();
-                else
-                {
-                    var prev:Object = TownwhisperNavigation.pop();
-                    if (prev && prev.screenId == "tree_v1")
-                    {
-                        CommunicationManager.PostServerCommand("townwhisper.tree", prev.filter || "all");
-                        return;
-                    }
-                    if (prev && prev.screenId == "sim_studio_v1" && prev.simId)
-                    {
-                        CommunicationManager.PostServerCommand("townwhisper.sim_profile", "open", prev.simId);
-                        return;
-                    }
-                    if (prev && prev.screenId == "feed_v1")
-                    {
-                        CommunicationManager.PostServerCommand("townwhisper.feed", "open", String(prev.page || 0));
-                        return;
-                    }
-                    resetPanel(true);
-                    CommunicationManager.PostServerCommand("townwhisper.phone_home", "home");
-                }
-            });
-            addLabel(94, 14, PHONE_W - 106, 16, true, TownwhisperTheme.INK_COLOR, titleText);
-            MessengerVisuals.divider(content, 44, 12, PHONE_W - 12);
+            TownwhisperComponents.screenHeader(
+                content, titleText, backAction != null ? backAction : defaultBack,
+                subtitle, rightLabel, onRight, secondRightLabel, onSecondRight
+            );
             return pal;
         }
 
@@ -204,23 +204,24 @@ package
         {
             if (state == "loading")
             {
-                drawCard(12, y, PHONE_W - 24, 42, pal);
-                addLabel(24, y + 11, PHONE_W - 48, 13, false, TownwhisperTheme.GOLD_COLOR, msg || "Загрузка данных…");
-                return y + 50;
+                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 40, 12, TownwhisperTheme.GOLD_COLOR);
+                MessengerVisuals.fit(MessengerVisuals.label(content, "", 24, y + 11, PHONE_W - 48, 12, TownwhisperTheme.GOLD_COLOR),
+                                     msg || "Загрузка данных…");
+                return y + 48;
             }
             if (state == "error")
             {
-                drawCard(12, y, PHONE_W - 24, 74, pal, TownwhisperTheme.ERROR_COLOR);
-                addLabel(24, y + 8, PHONE_W - 48, 12, false, TownwhisperTheme.ERROR_COLOR, msg || "Ошибка связи с сервером.");
+                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 78, 14, TownwhisperTheme.ERROR_COLOR);
+                MessengerVisuals.label(content, msg || "Ошибка связи с сервером.", 24, y + 10, PHONE_W - 48, 12, TownwhisperTheme.ERROR_COLOR, true);
                 if (lastRetry != null)
-                    addBtn(24, y + 38, 118, 28, "Повторить", lastRetry, true);
-                return y + 82;
+                    TownwhisperComponents.primaryButton(content, 24, y + 42, 118, 28, "Повторить", lastRetry);
+                return y + 86;
             }
             if (msg)
             {
-                drawCard(12, y, PHONE_W - 24, 34, pal);
-                addLabel(24, y + 7, PHONE_W - 48, 12, false, TownwhisperTheme.GOLD_COLOR, msg);
-                return y + 40;
+                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 32, 11, TownwhisperTheme.GOLD_COLOR, .88);
+                MessengerVisuals.fit(MessengerVisuals.label(content, "", 24, y + 7, PHONE_W - 48, 11, TownwhisperTheme.GOLD_COLOR), msg);
+                return y + 38;
             }
             return y;
         }
@@ -240,32 +241,31 @@ package
                 CommunicationManager.PostServerCommand("townwhisper.feed", "refresh", String(page));
             };
 
-            var pal:Object = beginScreen("TownFeed · Лента", commentsPostId ? function():void {
-                CommunicationManager.PostServerCommand("townwhisper.feed", "open", String(page));
-            } : null);
-
             if (commentsPostId)
             {
-                renderFeedComments(page, commentsPostId, rawComments, state, statusMsg, pal);
+                var cPal:Object = beginScreen("Комментарии", "TownFeed", function():void {
+                    CommunicationManager.PostServerCommand("townwhisper.feed", "open", String(page));
+                });
+                renderFeedComments(page, commentsPostId, rawComments, state, statusMsg, cPal);
                 return;
             }
 
-            var y:int = 52;
-            var postInput:TextField = addInputBox(12, y, PHONE_W - 116, 30, "Что нового у сима?…", 280);
-            addBtn(PHONE_W - 98, y, 86, 30, "Написать", function():void {
+            var pal:Object = beginScreen(
+                "TownFeed", "Лента города", null,
+                "↻", function():void { CommunicationManager.PostServerCommand("townwhisper.feed", "refresh", String(page)); },
+                "✦", function():void { CommunicationManager.PostServerCommand("townwhisper.feed", "generate"); }
+            );
+
+            var y:int = 60;
+            // Inline composer card
+            TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 44, 14);
+            var postInput:TextField = addInputBox(18, y + 7, PHONE_W - 116, 30, "Что нового у сима?…", 280);
+            TownwhisperComponents.primaryButton(content, PHONE_W - 92, y + 7, 74, 30, "Пост", function():void {
                 var txt:String = postInput.text.replace(/^\s+|\s+$/g, "");
                 if (txt.length < 2) return;
                 CommunicationManager.PostServerCommand("townwhisper.feed", "post", MessengerVisuals.hex(txt));
-            }, true);
-            y += 38;
-
-            addBtn(12, y, 108, 26, "Обновить", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.feed", "refresh", String(page));
             });
-            addBtn(126, y, 134, 26, "Пост от города", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.feed", "generate");
-            });
-            y += 34;
+            y += 52;
 
             y = renderStatusBanner(y, state, statusMsg, pal);
             if (state == "loading" || state == "error") return;
@@ -273,9 +273,10 @@ package
             var rows:Array = rawPosts ? rawPosts.split(";") : [];
             if (state == "empty" || rows.length == 0)
             {
-                drawCard(12, y, PHONE_W - 24, 68, pal);
-                addLabel(24, y + 14, PHONE_W - 48, 13, false, TownwhisperTheme.MUTED,
-                         "Лента пока пуста. Напишите первую публикацию или сгенерируйте событие.");
+                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 78, 14);
+                MessengerVisuals.label(content, "Лента пока пуста", 24, y + 12, PHONE_W - 48, 14, TownwhisperTheme.INK_COLOR, false, true);
+                MessengerVisuals.label(content, "Напишите публикацию выше или нажмите ✦ в шапке для поста от города.",
+                                       24, y + 34, PHONE_W - 48, 12, TownwhisperTheme.MUTED_COLOR, true);
                 return;
             }
 
@@ -284,60 +285,94 @@ package
                 var p:Array = String(rows[i]).split("~");
                 if (p.length < 6) continue;
                 var pid:String = p[0];
-                drawCard(12, y, PHONE_W - 24, 114, pal);
-                addLabel(22, y + 7, 178, 12, true, TownwhisperTheme.GOLD, p[1] + " · " + p[2]);
-                (function(targetPid:String, likes:String, commCount:String, cardY:int):void {
-                    addBtn(PHONE_W - 144, cardY + 5, 58, 24, "♥ " + likes, function():void {
+                var author:String = p[1];
+                var moodLabel:String = TownwhisperComponents.moodRu(p[2]);
+                var likes:String = p[3];
+                var commCount:String = p[4];
+                var bodyTxt:String = p[5];
+
+                var card:Sprite = new Sprite();
+                card.x = 12; card.y = y;
+                content.addChild(card);
+
+                // Author avatar initial + name + mood pill
+                var initial:String = author ? author.substr(0, 1).toUpperCase() : "S";
+                MessengerVisuals.box(card.graphics, 12, 10, 28, 28, 14, TownwhisperTheme.ACCENT_COLOR);
+                var initTf:TextField = MessengerVisuals.label(card, initial, 12, 14, 28, 13, TownwhisperTheme.INK_ON_ACCENT, false, true);
+                initTf.defaultTextFormat.align = "center";
+                initTf.setTextFormat(initTf.defaultTextFormat);
+
+                MessengerVisuals.fit(MessengerVisuals.label(card, "", 48, 9, 174, 13, TownwhisperTheme.INK_COLOR, false, true), author);
+                TownwhisperComponents.statusPill(card, 232, 10, 92, 20, moodLabel, uint(pal.field), TownwhisperTheme.GOLD_COLOR);
+
+                var bodyField:TextField = MessengerVisuals.label(card, bodyTxt, 12, 44, PHONE_W - 48, 12, TownwhisperTheme.INK_COLOR, true);
+                var bodyH:Number = Math.min(64, Math.max(22, bodyField.height));
+                bodyField.autoSize = "none";
+                bodyField.height = bodyH;
+
+                var footerY:Number = 48 + bodyH;
+                MessengerVisuals.divider(card, footerY, 12, PHONE_W - 36);
+                var cardH:Number = footerY + 36;
+                TownwhisperComponents.drawCard(card, 0, 0, PHONE_W - 24, cardH, 14);
+                // Re-paint avatar dot on top of card background
+                MessengerVisuals.box(card.graphics, 12, 10, 28, 28, 14, TownwhisperTheme.ACCENT_COLOR);
+
+                (function(targetPid:String, lk:String, cc:String, fy:Number, ownerCard:Sprite):void {
+                    TownwhisperComponents.ghostButton(ownerCard, 12, fy + 5, 76, 26, "♥  " + lk, function():void {
                         CommunicationManager.PostServerCommand("townwhisper.feed", "like", targetPid);
                     });
-                    addBtn(PHONE_W - 82, cardY + 5, 62, 24, "Комм " + commCount, function():void {
+                    TownwhisperComponents.ghostButton(ownerCard, 94, fy + 5, 118, 26, "Комм · " + cc, function():void {
                         CommunicationManager.PostServerCommand("townwhisper.feed", "comments", targetPid);
                     });
-                })(pid, p[3], p[4], y);
-                addLabel(22, y + 34, PHONE_W - 44, 12, false, TownwhisperTheme.INK, p[5]);
-                y += 120;
+                })(pid, likes, commCount, footerY, card);
+
+                y += cardH + 8;
+                if (y > 490) break;
             }
 
             if (page > 0)
-                addBtn(12, PHONE_H - 38, 100, 28, "‹ Назад", function():void {
+                TownwhisperComponents.ghostButton(content, 12, PHONE_H - 38, 90, 28, "‹ Назад", function():void {
                     CommunicationManager.PostServerCommand("townwhisper.feed", "page", String(page - 1));
                 });
             if (hasNext)
-                addBtn(PHONE_W - 112, PHONE_H - 38, 100, 28, "Дальше ›", function():void {
+                TownwhisperComponents.ghostButton(content, PHONE_W - 102, PHONE_H - 38, 90, 28, "Дальше ›", function():void {
                     CommunicationManager.PostServerCommand("townwhisper.feed", "page", String(page + 1));
                 });
         }
 
         private function renderFeedComments(page:int, postId:String, rawComments:String, state:String, statusMsg:String, pal:Object):void
         {
-            var y:int = 52;
+            var y:int = 60;
             y = renderStatusBanner(y, state, statusMsg, pal);
             if (state == "loading" || state == "error") return;
-
-            var cInput:TextField = addInputBox(12, y, PHONE_W - 116, 30, "Комментарий…", 240);
-            addBtn(PHONE_W - 98, y, 86, 30, "Отправить", function():void {
-                var txt:String = cInput.text.replace(/^\s+|\s+$/g, "");
-                if (!txt) return;
-                CommunicationManager.PostServerCommand("townwhisper.feed", "comment", postId, MessengerVisuals.hex(txt));
-            }, true);
-            y += 40;
 
             var items:Array = rawComments ? rawComments.split(";") : [];
             if (items.length == 0)
             {
-                drawCard(12, y, PHONE_W - 24, 54, pal);
-                addLabel(24, y + 16, PHONE_W - 48, 13, false, TownwhisperTheme.MUTED, "Комментариев пока нет.");
-                return;
+                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 58, 14);
+                MessengerVisuals.label(content, "Комментариев пока нет. Напишите первым.", 24, y + 18, PHONE_W - 48, 12, TownwhisperTheme.MUTED_COLOR);
             }
-            for (var i:int = 0; i < Math.min(4, items.length); i++)
+            else
             {
-                var c:Array = String(items[i]).split("~");
-                if (c.length < 2) continue;
-                drawCard(12, y, PHONE_W - 24, 72, pal);
-                addLabel(22, y + 6, PHONE_W - 44, 12, true, TownwhisperTheme.GOLD, c[0]);
-                addLabel(22, y + 25, PHONE_W - 44, 12, false, TownwhisperTheme.INK, c[1]);
-                y += 78;
+                for (var i:int = 0; i < Math.min(5, items.length); i++)
+                {
+                    var c:Array = String(items[i]).split("~");
+                    if (c.length < 2) continue;
+                    TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 68, 13);
+                    MessengerVisuals.fit(MessengerVisuals.label(content, "", 24, y + 8, PHONE_W - 48, 12, TownwhisperTheme.GOLD_COLOR, false, true), c[0]);
+                    MessengerVisuals.label(content, c[1], 24, y + 26, PHONE_W - 48, 12, TownwhisperTheme.INK_COLOR, true);
+                    y += 74;
+                }
             }
+
+            // Bottom pinned comment composer
+            MessengerVisuals.divider(content, PHONE_H - 54, 12, PHONE_W - 12);
+            var cInput:TextField = addInputBox(12, PHONE_H - 44, PHONE_W - 114, 34, "Комментарий…", 240);
+            TownwhisperComponents.primaryButton(content, PHONE_W - 96, PHONE_H - 44, 84, 34, "Отпр.", function():void {
+                var txt:String = cInput.text.replace(/^\s+|\s+$/g, "");
+                if (!txt) return;
+                CommunicationManager.PostServerCommand("townwhisper.feed", "comment", postId, MessengerVisuals.hex(txt));
+            });
         }
 
         // ==================== 2. TREE / CONNECTIONS (tree_v1) ====================
@@ -353,29 +388,19 @@ package
             lastRetry = function():void {
                 CommunicationManager.PostServerCommand("townwhisper.tree", filterMode);
             };
-            var pal:Object = beginScreen("Связи · " + actorName);
+            var pal:Object = beginScreen("Связи", actorName);
 
-            var filters:Array = [
+            TownwhisperComponents.segmentedBar(content, 12, 60, PHONE_W - 24, 32, [
                 ["all", "Все"],
                 ["friendship", "Дружба"],
                 ["romance", "Роман"],
                 ["rivalry", "Вражда"],
                 ["gossip", "Слухи"]
-            ];
-            var fx:int = 12;
-            for (var f:int = 0; f < filters.length; f++)
-            {
-                var fKey:String = filters[f][0];
-                var fw:int = f == 0 ? 48 : 69;
-                (function(k:String, bx:int, bw:int, lbl:String):void {
-                    addBtn(bx, 52, bw, 28, lbl, function():void {
-                        CommunicationManager.PostServerCommand("townwhisper.tree", k);
-                    }, k == filterMode);
-                })(fKey, fx, fw, filters[f][1]);
-                fx += fw + 4;
-            }
+            ], filterMode, function(k:String):void {
+                CommunicationManager.PostServerCommand("townwhisper.tree", k);
+            });
 
-            var y:int = 90;
+            var y:int = 100;
             y = renderStatusBanner(y, state, statusMsg, pal);
             if (state == "loading" || state == "error") return;
 
@@ -384,18 +409,23 @@ package
                 var gRows:Array = rawGossip ? rawGossip.split(";") : [];
                 if (state == "empty" || gRows.length == 0)
                 {
-                    drawCard(12, y, PHONE_W - 24, 62, pal);
-                    addLabel(24, y + 18, PHONE_W - 48, 13, false, TownwhisperTheme.MUTED, "Активных слухов пока нет.");
+                    TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 68, 14);
+                    MessengerVisuals.label(content, "Активных слухов пока нет.", 24, y + 22, PHONE_W - 48, 13, TownwhisperTheme.MUTED_COLOR);
                     return;
                 }
                 for (var g:int = 0; g < Math.min(5, gRows.length); g++)
                 {
                     var parts:Array = String(gRows[g]).split("~");
                     if (parts.length < 2) continue;
-                    drawCard(12, y, PHONE_W - 24, 78, pal);
-                    addLabel(22, y + 8, PHONE_W - 44, 11, true, TownwhisperTheme.GOLD,
-                             parts[0] == "1" ? "Разнеслось по городу" : "В пути");
-                    addLabel(22, y + 26, PHONE_W - 44, 12, false, TownwhisperTheme.INK, parts[1]);
+                    var delivered:Boolean = parts[0] == "1";
+                    var gc:Sprite = new Sprite();
+                    gc.x = 12; gc.y = y;
+                    content.addChild(gc);
+                    TownwhisperComponents.drawCard(gc, 0, 0, PHONE_W - 24, 78, 14, delivered ? TownwhisperTheme.ACCENT_COLOR : TownwhisperTheme.GOLD_COLOR);
+                    MessengerVisuals.box(gc.graphics, 0, 10, 4, 58, 2, delivered ? 0x8FE0AE : TownwhisperTheme.GOLD_COLOR);
+                    TownwhisperComponents.statusPill(gc, 14, 8, 124, 20,
+                        delivered ? "Разнеслось" : "В пути", uint(pal.field), delivered ? 0x8FE0AE : TownwhisperTheme.GOLD_COLOR);
+                    MessengerVisuals.label(gc, parts[1], 14, 32, PHONE_W - 52, 12, TownwhisperTheme.INK_COLOR, true);
                     y += 84;
                 }
                 return;
@@ -404,9 +434,8 @@ package
             var nodes:Array = rawNodes ? rawNodes.split(";") : [];
             if (state == "empty" || nodes.length == 0)
             {
-                drawCard(12, y, PHONE_W - 24, 64, pal);
-                addLabel(24, y + 18, PHONE_W - 48, 13, false, TownwhisperTheme.MUTED,
-                         "В этой категории пока нет знакомых симов.");
+                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 68, 14);
+                MessengerVisuals.label(content, "В этой категории пока нет знакомых симов.", 24, y + 22, PHONE_W - 48, 13, TownwhisperTheme.MUTED_COLOR);
                 return;
             }
 
@@ -415,17 +444,35 @@ package
                 var p:Array = String(nodes[i]).split("~");
                 if (p.length < 5) continue;
                 var sid:String = p[0];
-                drawCard(12, y, PHONE_W - 24, 54, pal);
-                addLabel(22, y + 7, 200, 13, true, TownwhisperTheme.INK, p[1]);
-                addLabel(22, y + 28, 200, 11, false, TownwhisperTheme.MUTED,
-                         "Дружба " + p[2] + " · Роман " + p[3] + " · " + p[4]);
-                (function(targetSid:String, rowY:int):void {
-                    addBtn(PHONE_W - 108, rowY + 12, 86, 28, "Профиль ›", function():void {
+                var sname:String = p[1];
+                var fr:Number = Number(p[2]);
+                var ro:Number = Number(p[3]);
+                var moodRuTxt:String = TownwhisperComponents.moodRu(p[4]);
+                (function(targetSid:String, nm:String, frVal:Number, roVal:Number, mTxt:String, rowY:int):void {
+                    var row:Sprite = TownwhisperTheme.button(content, 12, rowY, PHONE_W - 24, 58, function():void {
                         CommunicationManager.PostServerCommand("townwhisper.tree", "open_sim", targetSid);
-                    });
-                })(sid, y);
-                y += 60;
+                    }, false, TownwhisperTheme.SURFACE, 14);
+                    MessengerVisuals.portrait(row, targetSid, 9, 9, 40);
+                    MessengerVisuals.fit(MessengerVisuals.label(row, "", 58, 7, 178, 14, TownwhisperTheme.INK_COLOR, false, true), nm);
+                    TownwhisperComponents.statusPill(row, 236, 7, 74, 18, mTxt, uint(pal.field), TownwhisperTheme.MUTED_COLOR);
+                    MessengerVisuals.label(row, "›", 314, 18, 16, 18, TownwhisperTheme.GOLD_COLOR);
+                    drawMiniMeter(row, 58, 34, "Др", frVal, 0x7FC8AA);
+                    drawMiniMeter(row, 186, 34, "Рм", roVal, 0xE296AA);
+                })(sid, sname, fr, ro, moodRuTxt, y);
+                y += 64;
             }
+        }
+
+        private function drawMiniMeter(owner:Sprite, x:Number, y:Number, tag:String, value:Number, tint:uint):void
+        {
+            MessengerVisuals.label(owner, tag, x, y - 3, 24, 10, TownwhisperTheme.MUTED_COLOR);
+            var track:Shape = new Shape();
+            MessengerVisuals.box(track.graphics, x + 22, y + 2, 64, 5, 3, TownwhisperTheme.FIELD);
+            var pct:Number = Math.min(1, Math.abs(value) / 100);
+            if (pct > 0)
+                MessengerVisuals.box(track.graphics, x + 22, y + 2, Math.max(4, pct * 64), 5, 3, value < 0 ? TownwhisperTheme.ERROR_COLOR : tint);
+            owner.addChild(track);
+            MessengerVisuals.label(owner, (value > 0 ? "+" : "") + String(Math.round(value)), x + 90, y - 3, 30, 10, TownwhisperTheme.INK_COLOR);
         }
 
         // ==================== 3. CHARACTER STUDIO (sim_studio_v1) ====================
@@ -455,109 +502,111 @@ package
             lastRetry = function():void {
                 CommunicationManager.PostServerCommand("townwhisper.sim_profile", "open", simId);
             };
-            var pal:Object = beginScreen(simName, backTo == "tree" ? function():void {
-                CommunicationManager.PostServerCommand("townwhisper.tree", "all");
-            } : null);
+            var pal:Object = beginScreen(
+                simName, "Профиль сима",
+                backTo == "tree" ? function():void { CommunicationManager.PostServerCommand("townwhisper.tree", "all"); } : null,
+                "Сменить", function():void { CommunicationManager.PostServerCommand("townwhisper.sim_profile", "pick"); }
+            );
 
-            addBtn(12, 52, 82, 28, "Сменить", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.sim_profile", "pick");
-            });
-            addBtn(98, 52, 82, 28, "Ползунки", function():void {
-                simTab = "sliders";
-                renderSimStudio(fields);
-            }, simTab == "sliders");
-            addBtn(184, 52, 84, 28, "Анкета", function():void {
-                simTab = "text";
-                renderSimStudio(fields);
-            }, simTab == "text");
-            addBtn(272, 52, 76, 28, "Память", function():void {
+            // Compact Dossier Hero Strip
+            TownwhisperComponents.drawCard(content, 12, 58, PHONE_W - 24, 50, 14);
+            MessengerVisuals.portrait(content, simId, 20, 64, 38);
+            var presetNames:Object = {balanced:"Быт", drama:"Драма", romance:"Роман", cynic:"Циник", introvert:"Тихий"};
+            var pLabel:String = presetNames.hasOwnProperty(preset) ? String(presetNames[preset]) : preset;
+            MessengerVisuals.fit(MessengerVisuals.label(content, "", 66, 65, 170, 13, TownwhisperTheme.INK_COLOR, false, true), simName);
+            MessengerVisuals.label(content, "Стиль: " + pLabel, 66, 84, 170, 11, TownwhisperTheme.GOLD_COLOR);
+            TownwhisperComponents.ghostButton(content, PHONE_W - 106, 69, 86, 28, "Память ›", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.memory", "open", simId);
             });
 
-            var y:int = 88;
+            TownwhisperComponents.segmentedBar(content, 12, 114, PHONE_W - 24, 30, [
+                ["sliders", "Характер"],
+                ["text", "Анкета"]
+            ], simTab, function(k:String):void {
+                simTab = k;
+                renderSimStudio(fields);
+            });
+
+            var y:int = 152;
             y = renderStatusBanner(y, state, statusMsg, pal);
             if (state == "loading" || state == "error") return;
 
             if (simTab == "sliders")
             {
-                addLabel(14, y, 300, 12, true, TownwhisperTheme.GOLD, "Пресет характера:");
-                y += 20;
-                var presets:Array = [
+                TownwhisperComponents.segmentedBar(content, 12, y, PHONE_W - 24, 30, [
                     ["balanced", "Быт"],
                     ["drama", "Драма"],
                     ["romance", "Роман"],
                     ["cynic", "Циник"],
                     ["introvert", "Тихий"]
-                ];
-                var px:int = 12;
-                for (var pr:int = 0; pr < presets.length; pr++)
-                {
-                    (function(pk:String, bx:int, lbl:String):void {
-                        addBtn(bx, y, 64, 28, lbl, function():void {
-                            CommunicationManager.PostServerCommand("townwhisper.sim_profile", "preset", simId, pk);
-                        }, pk == preset);
-                    })(presets[pr][0], px, presets[pr][1]);
-                    px += 68;
-                }
-                y += 38;
+                ], preset, function(pk:String):void {
+                    CommunicationManager.PostServerCommand("townwhisper.sim_profile", "preset", simId, pk);
+                });
+                y += 40;
 
                 var sliderDefs:Array = [
                     ["warmth", "Теплота"],
-                    ["drama", "Драматичность"],
-                    ["verbosity", "Разговорчивость"],
+                    ["drama", "Драматизм"],
+                    ["verbosity", "Многословность"],
                     ["flirt_openness", "Открытость флирту"],
                     ["autonomy_drive", "Инициативность"]
                 ];
+                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, sliderDefs.length * 52 + 12, 14);
+                var sy:int = y + 8;
                 for (var s:int = 0; s < sliderDefs.length; s++)
                 {
                     var sKey:String = sliderDefs[s][0];
                     var sVal:int = int(sliders[sKey]);
-                    drawCard(12, y, PHONE_W - 24, 44, pal);
-                    addLabel(22, y + 12, 184, 13, false, TownwhisperTheme.INK, sliderDefs[s][1] + ": " + sVal);
-                    (function(k:String, cur:int, rowY:int):void {
-                        addBtn(PHONE_W - 118, rowY + 8, 44, 28, "−10", function():void {
-                            var nxt:int = Math.max(0, cur - 10);
+                    (function(k:String, lbl:String, cur:int, rowY:int):void {
+                        TownwhisperComponents.rangeSlider(content, 24, rowY, PHONE_W - 48, lbl, cur, 0, 100, 5, "", function(nxt:int):void {
                             CommunicationManager.PostServerCommand("townwhisper.sim_profile", "set", simId, k, String(nxt));
                         });
-                        addBtn(PHONE_W - 68, rowY + 8, 44, 28, "+10", function():void {
-                            var nxt:int = Math.min(100, cur + 10);
-                            CommunicationManager.PostServerCommand("townwhisper.sim_profile", "set", simId, k, String(nxt));
-                        });
-                    })(sKey, sVal, y);
-                    y += 50;
+                    })(sKey, sliderDefs[s][1], sVal, sy);
+                    sy += 52;
                 }
                 return;
             }
 
-            var textFields:Array = [
+            // Text Dossier tab
+            TownwhisperComponents.segmentedBar(content, 12, y, PHONE_W - 24, 30, [
                 ["background", "История"],
                 ["habits", "Привычки"],
                 ["goals", "Цели"],
                 ["behavior_rules", "Правила"],
                 ["clothing", "Одежда"]
-            ];
-            var tx:int = 12;
-            for (var tfIdx:int = 0; tfIdx < textFields.length; tfIdx++)
-            {
-                (function(fk:String, bx:int, lbl:String):void {
-                    addBtn(bx, y, 65, 26, lbl, function():void {
-                        simTextFieldKey = fk;
-                        renderSimStudio(fields);
-                    }, fk == simTextFieldKey);
-                })(textFields[tfIdx][0], tx, textFields[tfIdx][1]);
-                tx += 68;
-            }
-            y += 34;
+            ], simTextFieldKey, function(fk:String):void {
+                simTextFieldKey = fk;
+                simFieldDirty = false;
+                renderSimStudio(fields);
+            });
+            y += 38;
 
             var curText:String = textValues[simTextFieldKey] || "";
-            var editorInput:TextField = addInputBox(12, y, PHONE_W - 24, 150, "Введите текст…", 360, true);
+            var dirtyLabel:TextField = MessengerVisuals.label(content, simFieldDirty ? "Есть несохранённые изменения" : "Поле сохранено",
+                14, y, PHONE_W - 28, 11, simFieldDirty ? TownwhisperTheme.GOLD_COLOR : TownwhisperTheme.MUTED_COLOR);
+            y += 18;
+
+            var editorInput:TextField = addInputBox(12, y, PHONE_W - 24, 176, "Введите описание…", 360, true);
             editorInput.text = curText;
-            y += 160;
-            addBtn(12, y, PHONE_W - 24, 34, "Сохранить поле", function():void {
+            editorInput.addEventListener(Event.CHANGE, function(e:Event):void {
+                simFieldDirty = (editorInput.text != curText);
+                dirtyLabel.text = simFieldDirty ? "Есть несохранённые изменения" : "Поле сохранено";
+                dirtyLabel.textColor = simFieldDirty ? TownwhisperTheme.GOLD_COLOR : TownwhisperTheme.MUTED_COLOR;
+            });
+            y += 186;
+
+            TownwhisperComponents.primaryButton(content, 12, y, 226, 34, "Сохранить поле", function():void {
                 var val:String = editorInput.text.replace(/^\s+|\s+$/g, "");
+                simFieldDirty = false;
                 CommunicationManager.PostServerCommand("townwhisper.sim_profile", "set_hex", simId, simTextFieldKey,
                                                        "h:" + MessengerVisuals.hex(val));
-            }, true);
+            });
+            TownwhisperComponents.ghostButton(content, 246, y, 102, 34, "Сбросить", function():void {
+                editorInput.text = curText;
+                simFieldDirty = false;
+                dirtyLabel.text = "Поле сохранено";
+                dirtyLabel.textColor = TownwhisperTheme.MUTED_COLOR;
+            });
         }
 
         // ==================== 4. TIMERS & UI CONFIG (ui_config_v1) ====================
@@ -578,144 +627,153 @@ package
             lastRetry = function():void {
                 CommunicationManager.PostServerCommand("townwhisper.ui_config", "open");
             };
-            var pal:Object = beginScreen("Таймеры и вид");
+            var pal:Object = beginScreen("Таймеры и вид", statusMsg || "Применяется сразу");
 
-            addBtn(12, 52, 164, 28, "Таймеры и размеры", function():void {
-                uiTab = 0;
+            TownwhisperComponents.segmentedBar(content, 12, 60, PHONE_W - 24, 30, [
+                ["bubbles", "Облачка"],
+                ["theme", "Тема"],
+                ["hud", "HUD"]
+            ], uiTabKey, function(k:String):void {
+                uiTabKey = k;
                 renderUiConfig(fields);
-            }, uiTab == 0);
-            addBtn(184, 52, 164, 28, "Шрифт, фон и HUD", function():void {
-                uiTab = 1;
-                renderUiConfig(fields);
-            }, uiTab == 1);
+            });
 
-            var y:int = 88;
-            y = renderStatusBanner(y, state, statusMsg, pal);
+            var y:int = 98;
+            if (state == "loading" || state == "error")
+                y = renderStatusBanner(y, state, statusMsg, pal);
 
-            if (uiTab == 0)
+            if (uiTabKey == "bubbles")
             {
-                addLabel(14, y, 320, 12, true, TownwhisperTheme.GOLD, "Размер диалогов и облачков:");
-                y += 20;
-                var sizes:Array = [["compact", "Компакт"], ["standard", "Стандарт"], ["wide", "Широкий"], ["large", "Крупный"]];
-                for (var s:int = 0; s < sizes.length; s++)
-                {
-                    (function(sk:String, idx:int, lbl:String):void {
-                        addBtn(12 + (idx % 2) * 170, y + Math.floor(idx / 2) * 34, 164, 28, lbl, function():void {
-                            CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "dialogue_size", sk);
-                        }, sk == size);
-                    })(sizes[s][0], s, sizes[s][1]);
-                }
-                y += 76;
-
-                addLabel(14, y, 320, 12, true, TownwhisperTheme.GOLD, "Режим длительности облачков:");
-                y += 20;
-                var modes:Array = [["auto", "Авто"], ["fixed", "Фикс " + durSec + "с"], ["manual", "Вручную"]];
-                for (var m:int = 0; m < modes.length; m++)
-                {
-                    (function(mk:String, idx:int, lbl:String):void {
-                        addBtn(12 + idx * 114, y, 108, 28, lbl, function():void {
-                            CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "bubble_duration_mode", mk);
-                        }, mk == durMode);
-                    })(modes[m][0], m, modes[m][1]);
-                }
-                y += 38;
-
-                drawCard(12, y, PHONE_W - 24, 46, pal);
-                addLabel(22, y + 13, 180, 13, false, TownwhisperTheme.INK, "Фикс. время: " + durSec + " сек.");
-                addBtn(PHONE_W - 118, y + 9, 44, 28, "−2с", function():void {
-                    CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "bubble_duration_sec", String(Math.max(3, durSec - 2)));
+                MessengerVisuals.label(content, "Размер диалогов", 14, y, 200, 11, TownwhisperTheme.MUTED_COLOR);
+                y += 18;
+                TownwhisperComponents.segmentedBar(content, 12, y, PHONE_W - 24, 30, [
+                    ["compact", "Комп."],
+                    ["standard", "Станд."],
+                    ["wide", "Широк."],
+                    ["large", "Крупн."]
+                ], size, function(sk:String):void {
+                    CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "dialogue_size", sk);
                 });
-                addBtn(PHONE_W - 68, y + 9, 44, 28, "+2с", function():void {
-                    CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "bubble_duration_sec", String(Math.min(30, durSec + 2)));
-                });
-                y += 56;
+                y += 40;
 
-                drawCard(12, y, PHONE_W - 24, 46, pal);
-                addLabel(22, y + 13, 210, 13, false, TownwhisperTheme.INK, "Мысли симов: " + (showThoughts ? "Вкл" : "Выкл"));
-                addBtn(PHONE_W - 108, y + 9, 86, 28, showThoughts ? "Выкл" : "Вкл", function():void {
-                    CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "show_thoughts", showThoughts ? "0" : "1");
-                }, showThoughts);
+                MessengerVisuals.label(content, "Таймер облачков", 14, y, 200, 11, TownwhisperTheme.MUTED_COLOR);
+                y += 18;
+                TownwhisperComponents.segmentedBar(content, 12, y, PHONE_W - 24, 30, [
+                    ["auto", "Авто"],
+                    ["fixed", "Фикс · " + durSec + "с"],
+                    ["manual", "Вручную"]
+                ], durMode, function(mk:String):void {
+                    CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "bubble_duration_mode", mk);
+                });
+                y += 42;
+
+                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 168, 14);
+                TownwhisperComponents.rangeSlider(content, 24, y + 10, PHONE_W - 48, "Длительность (фикс)", durSec, 3, 30, 1, "с", function(v:int):void {
+                    CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "bubble_duration_sec", String(v));
+                });
+                TownwhisperComponents.rangeSlider(content, 24, y + 62, PHONE_W - 48, "Масштаб шрифта", fontScale, 85, 130, 5, "%", function(v:int):void {
+                    CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "font_scale", String(v));
+                });
+                TownwhisperComponents.rangeSlider(content, 24, y + 114, PHONE_W - 48, "Непрозрачность", opacity, 70, 100, 2, "%", function(v:int):void {
+                    CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "bubble_opacity", String(v));
+                });
+                y += 178;
+
+                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 48, 14);
+                MessengerVisuals.label(content, "Внутренние мысли симов", 24, y + 14, 240, 13, TownwhisperTheme.INK_COLOR);
+                TownwhisperComponents.toggleSwitch(content, PHONE_W - 68, y + 12, showThoughts, function(on:Boolean):void {
+                    CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "show_thoughts", on ? "1" : "0");
+                });
                 return;
             }
 
-            drawCard(12, y, PHONE_W - 24, 44, pal);
-            addLabel(22, y + 12, 180, 13, false, TownwhisperTheme.INK, "Шрифт: " + fontScale + "%");
-            addBtn(PHONE_W - 118, y + 8, 44, 28, "−5", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "font_scale", String(Math.max(85, fontScale - 5)));
-            });
-            addBtn(PHONE_W - 68, y + 8, 44, 28, "+5", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "font_scale", String(Math.min(130, fontScale + 5)));
-            });
-            y += 50;
-
-            drawCard(12, y, PHONE_W - 24, 44, pal);
-            addLabel(22, y + 12, 180, 13, false, TownwhisperTheme.INK, "Прозрачность: " + opacity + "%");
-            addBtn(PHONE_W - 118, y + 8, 44, 28, "−5", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "bubble_opacity", String(Math.max(70, opacity - 5)));
-            });
-            addBtn(PHONE_W - 68, y + 8, 44, 28, "+5", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "bubble_opacity", String(Math.min(100, opacity + 5)));
-            });
-            y += 52;
-
-            addLabel(14, y, 320, 12, true, TownwhisperTheme.GOLD, "Эффекты:");
-            y += 18;
-            var fxList:Array = [["full", "Полные"], ["subtle", "Мягкие"], ["off", "Без эффектов"]];
-            for (var fxi:int = 0; fxi < fxList.length; fxi++)
+            if (uiTabKey == "theme")
             {
-                (function(fk:String, idx:int, lbl:String):void {
-                    addBtn(12 + idx * 114, y, 108, 28, lbl, function():void {
-                        CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "effects_mode", fk);
-                    }, fk == fxMode);
-                })(fxList[fxi][0], fxi, fxList[fxi][1]);
-            }
-            y += 36;
+                MessengerVisuals.label(content, "Оформление телефона (5 тем)", 14, y, 280, 12, TownwhisperTheme.MUTED_COLOR);
+                y += 22;
+                var themes:Array = [
+                    ["dusk", "Сумерки"],
+                    ["sunrise", "Рассвет"],
+                    ["rain", "Дождь"],
+                    ["paper", "Бумага"],
+                    ["contrast", "Контраст"]
+                ];
+                for (var ti:int = 0; ti < themes.length; ti++)
+                {
+                    var rowIdx:int = int(ti / 2);
+                    var colIdx:int = ti % 2;
+                    var swW:int = ti == 4 ? PHONE_W - 24 : 164;
+                    TownwhisperComponents.swatchCard(
+                        content, 12 + colIdx * 172, y + rowIdx * 58, swW, 50,
+                        themes[ti][0], themes[ti][1], themes[ti][0] == themeName,
+                        function(tk:String):void {
+                            CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "phone_theme", tk);
+                        }
+                    );
+                }
+                y += 184;
 
-            addLabel(14, y, 320, 12, true, TownwhisperTheme.GOLD_COLOR, "Тема телефона:");
-            y += 18;
-            var themes:Array = [
-                ["dusk", "Сумерки"],
-                ["sunrise", "Рассвет"],
-                ["rain", "Дождь"],
-                ["paper", "Бумага"],
-                ["contrast", "Контраст"]
+                MessengerVisuals.label(content, "Эффекты эмоций", 14, y, 240, 12, TownwhisperTheme.MUTED_COLOR);
+                y += 20;
+                TownwhisperComponents.segmentedBar(content, 12, y, PHONE_W - 24, 32, [
+                    ["full", "Полные"],
+                    ["subtle", "Мягкие"],
+                    ["off", "Выкл"]
+                ], fxMode, function(fk:String):void {
+                    CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "effects_mode", fk);
+                });
+                y += 44;
+
+                // Mini live bubble preview
+                var sampleColors:Array = TownwhisperTheme.speechPalette(TownwhisperTheme.bubbleStyle, "joy", false);
+                var prev:Sprite = new Sprite();
+                prev.x = 12; prev.y = y;
+                prev.alpha = opacity / 100;
+                content.addChild(prev);
+                prev.graphics.lineStyle(1.5, sampleColors[3], .85);
+                MessengerVisuals.box(prev.graphics, 0, 0, PHONE_W - 24, 54, 16, sampleColors[1]);
+                prev.graphics.lineStyle();
+                MessengerVisuals.box(prev.graphics, 12, 8, 92, 16, 8, sampleColors[0]);
+                MessengerVisuals.label(prev, "Предпросмотр", 18, 9, 82, 10, 0xFFFFFF, false, true);
+                MessengerVisuals.label(prev, "Встретимся вечером у парка?", 14, 29, PHONE_W - 52, 13, sampleColors[2]);
+                return;
+            }
+
+            // HUD tab: visual 16:9 viewport position diagram
+            MessengerVisuals.label(content, "Положение кнопки TownWhisper на экране", 14, y, 320, 12, TownwhisperTheme.MUTED_COLOR);
+            y += 22;
+            TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 176, 16);
+            var screenFrame:Shape = new Shape();
+            screenFrame.graphics.lineStyle(1, TownwhisperTheme.DIVIDER_COLOR, .5);
+            MessengerVisuals.box(screenFrame.graphics, 24, y + 12, PHONE_W - 48, 152, 10, TownwhisperTheme.FIELD);
+            content.addChild(screenFrame);
+            MessengerVisuals.label(content, "Экран игры", 136, y + 78, 96, 11, TownwhisperTheme.MUTED_COLOR);
+
+            var anchors:Array = [
+                ["top_left", "Слева верх", 32, y + 20],
+                ["mid_left", "Слева центр", 32, y + 74],
+                ["bottom_left", "Слева низ", 32, y + 128],
+                ["top_right", "Справа верх", PHONE_W - 144, y + 20]
             ];
-            for (var ti:int = 0; ti < themes.length; ti++)
+            for (var a:int = 0; a < anchors.length; a++)
             {
-                (function(tk:String, idx:int, lbl:String):void {
-                    var trow:int = int(idx / 3);
-                    var tcol:int = idx % 3;
-                    var tw:int = trow == 0 ? 108 : 164;
-                    var tstep:int = trow == 0 ? 114 : 170;
-                    addBtn(12 + tcol * tstep, y + trow * 30, tw, 26, lbl, function():void {
-                        CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "phone_theme", tk);
-                    }, tk == themeName);
-                })(themes[ti][0], ti, themes[ti][1]);
+                (function(ak:String, albl:String, ax:int, ay:int):void {
+                    TownwhisperComponents.ghostButton(content, ax, ay, 112, 26, albl, function():void {
+                        CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "hud_position", ak);
+                    }, ak == hudPos);
+                })(anchors[a][0], anchors[a][1], anchors[a][2], anchors[a][3]);
             }
-            y += 66;
+            y += 188;
 
-            addLabel(14, y, 320, 12, true, TownwhisperTheme.GOLD_COLOR, "Положение кнопки HUD:");
-            y += 18;
-            var positions:Array = [
-                ["top_left", "Слева верх"],
-                ["mid_left", "Слева центр"],
-                ["bottom_left", "Слева низ"],
-                ["top_right", "Справа верх"],
-                ["hidden", "Скрыть"]
-            ];
-            for (var p:int = 0; p < positions.length; p++)
-            {
-                (function(pk:String, idx:int, lbl:String):void {
-                    var row:int = int(idx / 2);
-                    var col:int = idx % 2;
-                    addBtn(12 + col * 170, y + row * 28, 164, 24, lbl, function():void {
-                        CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "hud_position", pk);
-                    }, pk == hudPos);
-                })(positions[p][0], p, positions[p][1]);
-            }
+            TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 54, 14);
+            MessengerVisuals.label(content, "Скрыть кнопку HUD", 24, y + 10, 224, 13, TownwhisperTheme.INK_COLOR, false, true);
+            MessengerVisuals.label(content, "Меню доступно по Ctrl+Shift+T", 24, y + 29, 232, 11, TownwhisperTheme.MUTED_COLOR);
+            TownwhisperComponents.toggleSwitch(content, PHONE_W - 68, y + 15, hudPos == "hidden", function(hideNow:Boolean):void {
+                CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "hud_position", hideNow ? "hidden" : "mid_left");
+            });
         }
 
-        // ==================== 6. MEMORY V2 (memory_v1) ====================
+        // ==================== 5. MEMORY V2 (memory_v1) ====================
         private function renderMemory(fields:Array):void
         {
             var simId:String = fields.length > 0 ? String(fields[0]) : "";
@@ -728,40 +786,51 @@ package
             lastRetry = function():void {
                 CommunicationManager.PostServerCommand("townwhisper.memory", "open", simId, filterKind);
             };
-            var pal:Object = beginScreen("Память · " + simName);
+            var pal:Object = beginScreen("Память", simName);
 
-            var tabs:Array = [["all", "Все"], ["manual", "Ручные"], ["dialogue", "Диалоги"], ["reflection", "Дневник"]];
-            var tx:int = 12;
-            for (var t:int = 0; t < tabs.length; t++)
-            {
-                (function(fk:String, bx:int, lbl:String):void {
-                    addBtn(bx, 52, 82, 26, lbl, function():void {
-                        memoryConfirmId = "";
-                        CommunicationManager.PostServerCommand("townwhisper.memory", "open", simId, fk);
-                    }, fk == filterKind);
-                })(tabs[t][0], tx, tabs[t][1]);
-                tx += 86;
-            }
+            TownwhisperComponents.segmentedBar(content, 12, 60, PHONE_W - 24, 30, [
+                ["all", "Все"],
+                ["manual", "Заметки"],
+                ["dialogue", "Диалоги"],
+                ["reflection", "Дневник"]
+            ], filterKind, function(fk:String):void {
+                memoryConfirmId = "";
+                CommunicationManager.PostServerCommand("townwhisper.memory", "open", simId, fk);
+            });
 
-            var y:int = 86;
+            var y:int = 98;
+            // Inline add-memory bar (100% in-game without browser)
+            TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 42, 13);
+            var memIn:TextField = addInputBox(18, y + 6, PHONE_W - 82, 30, "Добавить заметку…", 220);
+            TownwhisperComponents.primaryButton(content, PHONE_W - 58, y + 6, 40, 30, "+", function():void {
+                var txt:String = memIn.text.replace(/^\s+|\s+$/g, "");
+                if (txt.length < 2) return;
+                CommunicationManager.PostServerCommand("townwhisper.memory", "add", simId, MessengerVisuals.hex(txt));
+            });
+            y += 50;
+
             y = renderStatusBanner(y, state, statusMsg, pal);
             if (state == "loading" || state == "error") return;
 
             var rows:Array = rawItems ? rawItems.split(";") : [];
             if (state == "empty" || rows.length == 0)
             {
-                drawCard(12, y, PHONE_W - 24, 68, pal);
-                addLabel(24, y + 16, PHONE_W - 48, 13, false, TownwhisperTheme.MUTED_COLOR,
-                         "В выбранном фильтре пока нет воспоминаний V2.");
+                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 72, 14);
+                MessengerVisuals.label(content, "Записей пока нет", 24, y + 14, PHONE_W - 48, 14, TownwhisperTheme.INK_COLOR, false, true);
+                MessengerVisuals.label(content, "Добавьте заметку выше или пообщайтесь с симом.", 24, y + 36, PHONE_W - 48, 12, TownwhisperTheme.MUTED_COLOR);
                 return;
             }
 
-            for (var i:int = 0; i < Math.min(4, rows.length); i++)
+            var shownCount:int = Math.min(3, rows.length);
+            if (shownCount > 1)
+                MessengerVisuals.box(content.graphics, 21, y + 18, 2, (shownCount - 1) * 96, 1, TownwhisperTheme.DIVIDER_COLOR, .65);
+
+            for (var i:int = 0; i < shownCount; i++)
             {
                 var p:Array = String(rows[i]).split("~");
                 if (p.length < 4) continue;
                 var mid:String = p[0];
-                var mkind:String = p[1];
+                var mkind:String = TownwhisperComponents.memoryKindRu(p[1]);
                 var pinned:Boolean = p[2] == "1";
                 var summary:String = p[3];
 
@@ -782,28 +851,35 @@ package
                             }
                         );
                     })(mid);
-                    y += 74;
+                    y += 76;
                     continue;
                 }
 
-                drawCard(12, y, PHONE_W - 24, 84, pal, pinned ? TownwhisperTheme.GOLD_COLOR : 0);
-                addLabel(22, y + 6, 178, 11, true, TownwhisperTheme.GOLD_COLOR,
-                         (pinned ? "★ " : "") + mkind);
+                // Timeline node dot
+                MessengerVisuals.box(content.graphics, 17, y + 14, 10, 10, 10, pinned ? TownwhisperTheme.GOLD_COLOR : TownwhisperTheme.ACCENT_COLOR);
+
+                TownwhisperComponents.drawCard(content, 36, y, PHONE_W - 48, 88, 14, pinned ? TownwhisperTheme.GOLD_COLOR : 0);
+                TownwhisperComponents.statusPill(content, 46, y + 8, 92, 20,
+                    (pinned ? "★ " : "") + mkind, uint(pal.field), pinned ? TownwhisperTheme.GOLD_COLOR : TownwhisperTheme.MUTED_COLOR);
+
                 (function(targetMid:String, curPin:Boolean, rowY:int):void {
-                    addBtn(PHONE_W - 148, rowY + 5, 62, 24, curPin ? "Откр." : "Закр.", function():void {
+                    TownwhisperComponents.iconButton(content, PHONE_W - 82, rowY + 6, 26, curPin ? "★" : "☆", function():void {
                         CommunicationManager.PostServerCommand("townwhisper.memory", "pin", simId, targetMid + ":" + (curPin ? "0" : "1"));
                     }, curPin);
-                    addBtn(PHONE_W - 80, rowY + 5, 60, 24, "Удал.", function():void {
+                    TownwhisperComponents.iconButton(content, PHONE_W - 50, rowY + 6, 26, "×", function():void {
                         memoryConfirmId = targetMid;
                         renderMemory(fields);
-                    });
+                    }, false);
                 })(mid, pinned, y);
-                addLabel(22, y + 30, PHONE_W - 44, 12, false, TownwhisperTheme.INK_COLOR, summary);
-                y += 90;
+
+                var sumField:TextField = MessengerVisuals.label(content, summary, 46, y + 34, PHONE_W - 68, 12, TownwhisperTheme.INK_COLOR, true);
+                sumField.autoSize = "none";
+                sumField.height = 46;
+                y += 96;
             }
         }
 
-        // ==================== 5. CO-OP MULTIPLAYER (coop_v1) ====================
+        // ==================== 6. CO-OP MULTIPLAYER (coop_v1) ====================
         private function renderCoop(fields:Array):void
         {
             var code:String = fields.length > 0 ? String(fields[0]) : "";
@@ -819,49 +895,51 @@ package
             lastRetry = function():void {
                 CommunicationManager.PostServerCommand("townwhisper.coop", "open");
             };
-            var pal:Object = beginScreen(code ? ("Кооп · " + code) : "Кооп · Общий город");
+            var pal:Object = beginScreen(
+                code ? ("Комната " + code) : "Совместная игра",
+                code ? roomName : "Общий город",
+                null,
+                code ? "Выйти" : "",
+                code ? function():void { CommunicationManager.PostServerCommand("townwhisper.coop", "leave"); } : null,
+                code ? "↻" : "",
+                code ? function():void { CommunicationManager.PostServerCommand("townwhisper.coop", "open"); } : null
+            );
 
-            var y:int = 52;
+            var y:int = 60;
             y = renderStatusBanner(y, state, statusMsg, pal);
             if (state == "loading") return;
 
             if (!code)
             {
-                drawCard(12, y, PHONE_W - 24, 118, pal);
-                addLabel(22, y + 8, PHONE_W - 44, 12, true, TownwhisperTheme.GOLD, "Создать комнату");
-                var roomIn:TextField = addInputBox(22, y + 28, PHONE_W - 44, 30, "Название комнаты…", 60);
-                addBtn(22, y + 68, PHONE_W - 44, 32, "Создать комнату", function():void {
+                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 124, 16, TownwhisperTheme.GOLD_COLOR);
+                MessengerVisuals.label(content, "Создать комнату", 24, y + 12, PHONE_W - 48, 14, TownwhisperTheme.INK_COLOR, false, true);
+                var roomIn:TextField = addInputBox(24, y + 36, PHONE_W - 48, 32, "Название комнаты…", 60);
+                TownwhisperComponents.primaryButton(content, 24, y + 78, PHONE_W - 48, 34, "Создать комнату", function():void {
                     var nm:String = roomIn.text.replace(/^\s+|\s+$/g, "") || "Общий город";
                     CommunicationManager.PostServerCommand("townwhisper.coop", "create", MessengerVisuals.hex(nm));
-                }, true);
-                y += 128;
+                });
+                y += 136;
 
-                drawCard(12, y, PHONE_W - 24, 112, pal);
-                addLabel(22, y + 8, PHONE_W - 44, 12, true, TownwhisperTheme.GOLD, "Войти по коду (TW-XXXX)");
-                var codeIn:TextField = addInputBox(22, y + 28, PHONE_W - 146, 30, "TW-XXXX", 12);
-                addBtn(PHONE_W - 116, y + 28, 94, 30, "Войти", function():void {
+                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 118, 16);
+                MessengerVisuals.label(content, "Войти по коду", 24, y + 12, PHONE_W - 48, 14, TownwhisperTheme.INK_COLOR, false, true);
+                var codeIn:TextField = addInputBox(24, y + 36, PHONE_W - 142, 32, "TW-XXXX", 12);
+                TownwhisperComponents.primaryButton(content, PHONE_W - 110, y + 36, 86, 32, "Войти", function():void {
                     var c:String = codeIn.text.replace(/^\s+|\s+$/g, "").toUpperCase();
                     if (c.length < 4) return;
                     CommunicationManager.PostServerCommand("townwhisper.coop", "join", c);
-                }, true);
-                addLabel(22, y + 66, PHONE_W - 44, 11, false, TownwhisperTheme.MUTED,
-                         "Синхронизирует комнату, присутствие, чат и приглашения игроков.");
+                });
+                MessengerVisuals.label(content, "Синхронизирует участников, присутствие, чат и приглашения.",
+                                       24, y + 78, PHONE_W - 48, 11, TownwhisperTheme.MUTED_COLOR, true);
                 return;
             }
 
-            addLabel(14, y, 220, 13, true, TownwhisperTheme.INK, roomName);
-            addBtn(PHONE_W - 92, y - 4, 80, 26, "Выйти", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.coop", "leave");
-            });
-            y += 28;
-
-            addBtn(12, y, 224, 26, "Общая ветка: " + (sharedBranch ? "Вкл" : "Выкл"), function():void {
+            // Shared branch toggle row
+            TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 42, 13);
+            MessengerVisuals.label(content, "Общая ветка сохранения", 24, y + 12, 232, 12, TownwhisperTheme.INK_COLOR);
+            TownwhisperComponents.toggleSwitch(content, PHONE_W - 68, y + 9, sharedBranch, function(on:Boolean):void {
                 CommunicationManager.PostServerCommand("townwhisper.coop", "toggle_branch");
-            }, sharedBranch);
-            addBtn(242, y, 106, 26, "Обновить", function():void {
-                CommunicationManager.PostServerCommand("townwhisper.coop", "open");
             });
-            y += 32;
+            y += 50;
 
             var players:Array = playersRaw ? playersRaw.split(";") : [];
             for (var p:int = 0; p < Math.min(4, players.length); p++)
@@ -870,18 +948,20 @@ package
                 if (pf.length < 5) continue;
                 var pid:String = pf[0];
                 var online:Boolean = pf[2] == "1";
-                drawCard(12, y, PHONE_W - 24, 32, pal);
-                addLabel(22, y + 6, 210, 12, false, online ? TownwhisperTheme.GOLD : TownwhisperTheme.MUTED,
-                         (online ? "● " : "○ ") + pf[1] + (pf[3] ? (" · " + pf[3]) : ""));
+                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 36, 12);
+                MessengerVisuals.box(content.graphics, 22, y + 14, 8, 8, 8, online ? 0x8FE0AE : TownwhisperTheme.MUTED_COLOR);
+                MessengerVisuals.fit(MessengerVisuals.label(content, "", 36, y + 9, 206, 12,
+                    online ? TownwhisperTheme.INK_COLOR : TownwhisperTheme.MUTED_COLOR),
+                    pf[1] + (pf[3] ? (" · " + pf[3]) : ""));
                 if (pid && pid != selfMemberId)
                 {
                     (function(targetPid:String, rowY:int):void {
-                        addBtn(PHONE_W - 96, rowY + 3, 76, 26, "Позвать", function():void {
+                        TownwhisperComponents.ghostButton(content, PHONE_W - 92, rowY + 5, 72, 26, "Позвать", function():void {
                             CommunicationManager.PostServerCommand("townwhisper.coop", "invite", targetPid, "visit");
                         });
                     })(pid, y);
                 }
-                y += 36;
+                y += 42;
             }
 
             var invites:Array = invitesRaw ? invitesRaw.split(";") : [];
@@ -913,13 +993,14 @@ package
                 }
                 else
                 {
-                    drawCard(12, y, PHONE_W - 24, 42, pal, TownwhisperTheme.GOLD_COLOR);
-                    addLabel(22, y + 6, 178, 11, false, TownwhisperTheme.INK_COLOR, inf[1] + ": " + (inf[3] || inf[2]));
+                    TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 42, 12, TownwhisperTheme.GOLD_COLOR);
+                    MessengerVisuals.fit(MessengerVisuals.label(content, "", 22, y + 11, 178, 11, TownwhisperTheme.INK_COLOR),
+                        inf[1] + ": " + (inf[3] || inf[2]));
                     (function(targetIid:String, rowY:int):void {
-                        addBtn(PHONE_W - 140, rowY + 7, 58, 26, "Да", function():void {
+                        TownwhisperComponents.primaryButton(content, PHONE_W - 134, rowY + 7, 54, 26, "Да", function():void {
                             CommunicationManager.PostServerCommand("townwhisper.coop", "respond", targetIid, "accept");
-                        }, true);
-                        addBtn(PHONE_W - 78, rowY + 7, 58, 26, "Нет", function():void {
+                        });
+                        TownwhisperComponents.ghostButton(content, PHONE_W - 74, rowY + 7, 54, 26, "Нет", function():void {
                             CommunicationManager.PostServerCommand("townwhisper.coop", "respond", targetIid, "decline");
                         });
                     })(iid, y);
@@ -930,64 +1011,44 @@ package
             var msgs:Array = msgsRaw ? msgsRaw.split(";") : [];
             for (var m:int = 0; m < Math.min(3, msgs.length); m++)
             {
+                if (y > PHONE_H - 94) break;
                 var mf:Array = String(msgs[m]).split("~");
                 if (mf.length < 3) continue;
-                drawCard(12, y, PHONE_W - 24, 34, pal);
-                var tag:String = mf[0] == "ooc" ? "[OOC] " : "";
-                addLabel(22, y + 7, PHONE_W - 44, 11, false, TownwhisperTheme.INK, tag + mf[1] + ": " + mf[2]);
+                var isOoc:Boolean = mf[0] == "ooc";
+                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 34, 11, 0, isOoc ? .62 : .92);
+                MessengerVisuals.fit(MessengerVisuals.label(content, "", 22, y + 8, PHONE_W - 44, 11,
+                    isOoc ? TownwhisperTheme.MUTED_COLOR : TownwhisperTheme.INK_COLOR),
+                    (isOoc ? "[OOC] " : "") + mf[1] + ": " + mf[2]);
                 y += 38;
             }
 
-            var inputY:int = Math.max(y + 4, PHONE_H - 42);
-            var modeLabel:String = coopChatMode == "ooc" ? "OOC" : "IC";
-            addBtn(12, inputY, 44, 30, modeLabel, function():void {
+            var inputY:int = PHONE_H - 44;
+            MessengerVisuals.divider(content, inputY - 8, 12, PHONE_W - 12);
+            TownwhisperComponents.ghostButton(content, 12, inputY, 44, 32, coopChatMode == "ooc" ? "OOC" : "IC", function():void {
                 coopChatMode = coopChatMode == "ooc" ? "ic" : "ooc";
                 renderCoop(fields);
-            });
-            var chatIn:TextField = addInputBox(60, inputY, PHONE_W - 160, 30, "Сообщение…", 280);
-            addBtn(PHONE_W - 94, inputY, 82, 30, "Отпр.", function():void {
+            }, coopChatMode == "ooc");
+            var chatIn:TextField = addInputBox(62, inputY, PHONE_W - 154, 32, "Сообщение…", 280);
+            TownwhisperComponents.primaryButton(content, PHONE_W - 86, inputY, 74, 32, "Отпр.", function():void {
                 var txt:String = chatIn.text.replace(/^\s+|\s+$/g, "");
                 if (!txt) return;
                 CommunicationManager.PostServerCommand("townwhisper.coop", "say", coopChatMode, MessengerVisuals.hex(txt));
-            }, true);
+            });
         }
 
-        // ==================== HELPERS ====================
-        private function drawCard(x:int, y:int, w:int, h:int, pal:Object, borderColor:uint = 0):void
-        {
-            var c:Sprite = new Sprite();
-            c.x = x; c.y = y;
-            c.graphics.lineStyle(1, borderColor ? borderColor : pal.edge, borderColor ? 0.8 : 0.35);
-            c.graphics.beginFill(pal.surface, 0.94);
-            c.graphics.drawRoundRect(0, 0, w, h, 14, 14);
-            c.graphics.endFill();
-            content.addChild(c);
-        }
-
-        private function addLabel(x:int, y:int, w:int, size:int, bold:Boolean, color:uint, text:String):TextField
-        {
-            var tf:TextField = new TextField();
-            tf.x = x; tf.y = y; tf.width = w; tf.height = size + 46;
-            tf.wordWrap = true; tf.multiline = true; tf.selectable = false;
-            tf.embedFonts = true;
-            tf.defaultTextFormat = new TextFormat("$TextFont", size, color, bold);
-            tf.text = text;
-            content.addChild(tf);
-            return tf;
-        }
-
+        // ==================== INPUT HELPER ====================
         private function addInputBox(x:int, y:int, w:int, h:int, placeholder:String, maxChars:int, multiline:Boolean = false):TextField
         {
             var pal:Object = TownwhisperTheme.palette;
             var box:Shape = new Shape();
-            box.graphics.lineStyle(1, pal.edge, 0.65);
-            box.graphics.beginFill(pal.field, 0.96);
+            box.graphics.lineStyle(1, uint(pal.divider), .58);
+            box.graphics.beginFill(uint(pal.field), .98);
             box.graphics.drawRoundRect(x, y, w, h, 10, 10);
             box.graphics.endFill();
             content.addChild(box);
 
             var tf:TextField = new TextField();
-            tf.x = x + 6; tf.y = y + 4; tf.width = w - 12; tf.height = h - 8;
+            tf.x = x + 8; tf.y = y + 5; tf.width = w - 16; tf.height = h - 10;
             tf.type = TextFieldType.INPUT;
             tf.multiline = multiline;
             tf.wordWrap = multiline;
@@ -996,28 +1057,18 @@ package
             tf.defaultTextFormat = new TextFormat("$TextFont", 12, TownwhisperTheme.INK_COLOR);
             tf.text = "";
             content.addChild(tf);
+
+            if (placeholder && !multiline)
+            {
+                var ph:TextField = MessengerVisuals.label(content, placeholder, x + 8, y + 6, w - 16, 12, TownwhisperTheme.MUTED_COLOR);
+                tf.addEventListener(Event.CHANGE, function(e:Event):void { ph.visible = !tf.text; });
+            }
+
             HudConversation.lockExternalInput(tf);
             boundInputs.push(tf);
             if (!activeInput) activeInput = tf;
             else activeSecondInput = tf;
             return tf;
-        }
-
-        private function addBtn(x:int, y:int, w:int, h:int, labelText:String, onClick:Function, active:Boolean = false):Sprite
-        {
-            var pal:Object = TownwhisperTheme.palette;
-            var base:uint = active ? pal.accent : pal.surface;
-            var b:Sprite = TownwhisperTheme.button(content, x, y, w, h, onClick, active, base);
-            var tf:TextField = new TextField();
-            tf.x = 4; tf.y = Math.round((h - 17) * 0.5); tf.width = w - 8; tf.height = 20;
-            tf.selectable = false;
-            tf.embedFonts = true;
-            var fmt:TextFormat = new TextFormat("$TextFont", 11, active ? TownwhisperTheme.GOLD_COLOR : TownwhisperTheme.INK_COLOR, active);
-            fmt.align = "center";
-            tf.defaultTextFormat = fmt;
-            tf.text = labelText;
-            b.addChild(tf);
-            return b;
         }
     }
 }

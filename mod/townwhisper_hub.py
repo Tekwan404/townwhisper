@@ -1,7 +1,4 @@
-"""Allowlisted entry points for the separate HUD panel."""
-import os
-import webbrowser
-
+"""Allowlisted entry points for the in-game HUD hub (100% native Scaleform UI)."""
 import services
 import sims4.commands
 from relationships.relationship_track import RelationshipTrack
@@ -19,83 +16,11 @@ NATIVE_PANEL_PAGES = {
     "sim_editor": "sim",
     "coop": "coop",
     "ui_settings": "ui_config",
-}
-
-STUDIO_SECTIONS = {
-    "studio": "home",
+    "memory_v2": "memory",
     "memory_studio": "memory",
+    "studio": "inbox",
+    "inbox": "inbox",
 }
-
-
-def studio_base_url():
-    custom = os.environ.get("TOWNWHISPER_STUDIO_URL", "").strip().rstrip("/")
-    if custom:
-        return custom
-    port = os.environ.get("TOWNWHISPER_API_PORT", "8765").strip() or "8765"
-    return "http://127.0.0.1:{}/phone".format(port)
-
-
-_studio_alarm = None
-
-
-def open_studio_section(section="home", actor=None, zone=None):
-    import alarms
-    import clock
-    from uuid import uuid4
-    from phase0_context import collect_context, collect_scene
-    from phase0_dialogue import read_local_token, show_native_notice, sim_name, valid_token
-    from townwhisper_branch import current_branch
-    from townwhisper_forms import service_request
-
-    global _studio_alarm
-    url = "{}#{}".format(studio_base_url(), section)
-    branch, token = current_branch(services), read_local_token()
-
-    def valid():
-        return current(actor, zone) and current_branch(services) == branch
-
-    if not branch or not valid_token(token):
-        show_native_notice(actor, actor, "TownWhisper", "Откройте сохранение и проверьте связь с сервером.")
-        return
-    tracks = RelationshipTrack.FRIENDSHIP_TRACK, RelationshipTrack.ROMANCE_TRACK
-    manager = services.sim_info_manager()
-    session = str(uuid4())
-    contacts = read_contacts(actor, manager.get, *tracks)[:24]
-    payload = {
-        "session_id": session, "actor_sim_id": str(actor.sim_id), "actor_name": sim_name(actor),
-        "branch_id": branch,
-        "contacts": [
-            {"sim_id": str(sim.sim_id), "name": sim_name(sim), "friendship": friendship, "romance": romance,
-             "game_context": collect_scene(collect_context(actor, sim, *tracks), sim, ())}
-            for sim, friendship, romance in contacts
-        ],
-    }
-
-    def opened(result):
-        global _studio_alarm
-        if not result or not result.get("opened"):
-            show_native_notice(actor, actor, "TownWhisper", "Студия недоступна. Проверьте связь с сервером.")
-            return
-        if _studio_alarm is not None:
-            alarms.cancel_alarm(_studio_alarm)
-
-        def renew(alarm):
-            global _studio_alarm
-            if not valid():
-                alarms.cancel_alarm(alarm)
-                _studio_alarm = None
-                return
-            service_request(actor, "/v1/phone/lease", {"session_id": session, "active": True},
-                            token, valid, lambda _: None, timeout=3)
-
-        _studio_alarm = alarms.add_alarm_real_time(actor, clock.interval_in_real_seconds(2), renew,
-                                                   repeating=True, cross_zone=True)
-        try:
-            webbrowser.open_new_tab(url)
-        except (OSError, webbrowser.Error):
-            show_native_notice(actor, actor, "TownWhisper", "Браузер не открылся.")
-
-    service_request(actor, "/v1/phone/session", payload, token, valid, opened, timeout=5)
 
 
 def pick_sim(actor, callback, nearby=False, adults_only=False, include_actor=False):
@@ -164,8 +89,6 @@ def hub_action(action: str = "", _connection=None):
     if action in NATIVE_PANEL_PAGES:
         from townwhisper_phone import phone_home
         phone_home(NATIVE_PANEL_PAGES[action], _connection)
-    elif action in STUDIO_SECTIONS:
-        open_studio_section(STUDIO_SECTIONS[action], actor, zone)
     elif action == "talk":
         pick_sim(actor, open_pie_chat, nearby=True)
     elif action in ("hug", "high_five"):

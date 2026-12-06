@@ -6,28 +6,24 @@ package
     import flash.events.KeyboardEvent;
     import flash.events.MouseEvent;
     import flash.text.TextField;
-    import flash.text.TextFormat;
     import flash.ui.Keyboard;
     import olympus.io.CommunicationManager;
 
     /**
-     * TownWhisper 1.3.1 — Unified 6-Section In-Game HUD Hub.
-     * Replaces the confusing fragmented v1 trigger with a clearly labeled, repositionable
-     * entry point (`TownWhisper · Меню`, Ctrl+Shift+T) giving 1-click access to:
-     * 0: Диалог | 1: Лента и Телефон | 2: Дерево связей | 3: Персонаж и Память | 4: Кооп | 5: Настройки
+     * TownWhisper 1.3.1 — Compact unobtrusive HUD trigger + Quick Hub (Ctrl+Shift+T).
      */
     internal final class HudTownwhisper
     {
-        public static const WIDTH:int = 664;
-        public static const HEIGHT:int = 360;
+        public static const WIDTH:int = 640;
+        public static const HEIGHT:int = 336;
 
         public static const TABS:Array = [
-            "Диалог",
-            "Лента",
-            "Связи",
-            "Персонаж",
-            "Кооп",
-            "Настройки"
+            ["0", "Диалог"],
+            ["1", "Лента"],
+            ["2", "Связи"],
+            ["3", "Персонаж"],
+            ["4", "Кооп"],
+            ["5", "Настройки"]
         ];
 
         private static var active:HudTownwhisper;
@@ -75,8 +71,12 @@ package
             rootLayer = new Sprite();
             view.addChild(rootLayer);
 
-            triggerBtn = makeButton(0, 0, 148, 36, "TownWhisper · Меню", toggle);
+            triggerBtn = new Sprite();
+            triggerBtn.buttonMode = true;
+            triggerBtn.mouseChildren = false;
+            triggerBtn.addEventListener(MouseEvent.CLICK, toggle);
             rootLayer.addChild(triggerBtn);
+            paintTrigger();
 
             panel = new Sprite();
             panel.visible = false;
@@ -91,6 +91,21 @@ package
             drawTab(0);
         }
 
+        private function paintTrigger():void
+        {
+            if (!triggerBtn) return;
+            TownwhisperComponents.clearContainer(triggerBtn);
+            var pal:Object = TownwhisperTheme.forTheme(themeName);
+            triggerBtn.graphics.clear();
+            triggerBtn.graphics.lineStyle(1, uint(pal.edge), .55);
+            triggerBtn.graphics.beginFill(uint(pal.panel), .90);
+            triggerBtn.graphics.drawRoundRect(0, 0, 124, 30, 15);
+            triggerBtn.graphics.endFill();
+            triggerBtn.graphics.lineStyle();
+            MessengerVisuals.box(triggerBtn.graphics, 10, 11, 8, 8, 8, uint(pal.gold));
+            MessengerVisuals.label(triggerBtn, "TownWhisper", 24, 6, 94, 12, uint(pal.ink), false, true);
+        }
+
         public function setHudPosition(pos:String):void
         {
             hudPosition = pos || "mid_left";
@@ -100,17 +115,18 @@ package
         public function setTheme(name:String):void
         {
             themeName = name || "dusk";
-            drawTab(activeTab);
+            paintTrigger();
+            if (isOpen) drawTab(activeTab);
         }
 
         public function position(event:Event = null):void
         {
             if (stageRef == null || triggerBtn == null) return;
             triggerBtn.visible = (hudPosition != "hidden");
-            if (hudPosition == "top_left") { triggerBtn.x = 20; triggerBtn.y = 76; }
-            else if (hudPosition == "bottom_left") { triggerBtn.x = 20; triggerBtn.y = Math.max(120, stageRef.stageHeight - 120); }
-            else if (hudPosition == "top_right") { triggerBtn.x = Math.max(20, stageRef.stageWidth - 172); triggerBtn.y = 76; }
-            else { triggerBtn.x = 20; triggerBtn.y = Math.max(84, stageRef.stageHeight * 0.44); }
+            if (hudPosition == "top_left") { triggerBtn.x = 18; triggerBtn.y = 74; }
+            else if (hudPosition == "bottom_left") { triggerBtn.x = 18; triggerBtn.y = Math.max(120, stageRef.stageHeight - 118); }
+            else if (hudPosition == "top_right") { triggerBtn.x = Math.max(18, stageRef.stageWidth - 144); triggerBtn.y = 74; }
+            else { triggerBtn.x = 18; triggerBtn.y = Math.max(84, stageRef.stageHeight * 0.44); }
 
             panel.scaleX = panel.scaleY = Math.min(1, (stageRef.stageWidth - 24) / WIDTH, (stageRef.stageHeight - 24) / HEIGHT);
             panel.x = Math.round((stageRef.stageWidth - WIDTH * panel.scaleX) * 0.5);
@@ -145,112 +161,87 @@ package
             activeTab = index;
             var pal:Object = TownwhisperTheme.forTheme(themeName);
             panel.graphics.clear();
-            panel.graphics.lineStyle(1.5, pal.accent, 0.45);
-            panel.graphics.beginFill(pal.shell, 0.96);
+            panel.graphics.lineStyle(1, uint(pal.edge), .52);
+            panel.graphics.beginFill(uint(pal.panel), .97);
             panel.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 22, 22);
             panel.graphics.endFill();
+            panel.graphics.lineStyle();
 
-            while (contentLayer.numChildren > 0) contentLayer.removeChildAt(0);
+            TownwhisperComponents.clearContainer(contentLayer);
 
-            var title:TextField = makeLabel(22, 16, 420, 22, true, TownwhisperTheme.INK, "TownWhisper");
-            contentLayer.addChild(title);
-            contentLayer.addChild(makeButton(WIDTH - 52, 14, 34, 30, "✕", function(e:MouseEvent):void { hide(); }));
+            MessengerVisuals.label(contentLayer, "TownWhisper", 22, 16, 260, 19, uint(pal.ink), false, true);
+            MessengerVisuals.label(contentLayer, "Быстрый доступ · Ctrl+Shift+T", 156, 21, 260, 12, uint(pal.muted));
+            TownwhisperComponents.iconButton(contentLayer, WIDTH - 50, 14, 30, "×", function():void { hide(); });
 
-            for (var i:int = 0; i < TABS.length; i++)
-            {
-                var tabIdx:int = i;
-                var bx:int = 20 + i * 104;
-                var btn:Sprite = makeButton(bx, 58, 98, 36, TABS[i], function(idx:int):Function {
-                    return function(e:MouseEvent):void { drawTab(idx); };
-                }(tabIdx), i == activeTab);
-                contentLayer.addChild(btn);
-            }
+            TownwhisperComponents.segmentedBar(contentLayer, 20, 56, WIDTH - 40, 34, TABS, String(activeTab), function(k:String):void {
+                drawTab(int(k));
+            });
 
             if (activeTab == 0)
             {
-                addAction(20, 120, 198, "Поговорить с симом", "talk");
-                addAction(232, 120, 198, "Позвать в гости", "visit");
-                addAction(444, 120, 198, "Пригласить на свидание", "date");
-                addAction(20, 174, 198, "Обнять сима", "hug");
-                addAction(232, 174, 198, "Дать пять", "high_five");
-                addAction(444, 174, 198, "Открыть Студию (Web)", "studio");
+                addActionCard(20, 108, 192, "Поговорить с симом", "Начать живой диалог", "talk", true);
+                addActionCard(224, 108, 192, "Позвать в гости", "Запланировать визит", "visit", false);
+                addActionCard(428, 108, 192, "На свидание", "Выбрать время и место", "date", false);
+                addActionCard(20, 182, 192, "Обнять сима", "Тёплый жест рядом", "hug", false);
+                addActionCard(224, 182, 192, "Дать пять", "Дружеская реакция", "high_five", false);
+                addActionCard(428, 182, 192, "Телефон сима", "Входящие и контакты", "inbox", false);
             }
             else if (activeTab == 1)
             {
-                addAction(20, 120, 298, "Открыть соцсеть TownFeed", "feed");
-                addAction(336, 120, 306, "Открыть сообщения симов", "messages");
-                contentLayer.addChild(makeButton(20, 174, 298, 42, "Открыть телефон в игре", function(e:MouseEvent):void {
+                addActionCard(20, 108, 294, "Соцсеть TownFeed", "Лента постов и комментариев", "feed", true);
+                addActionCard(326, 108, 294, "Сообщения симов", "Входящие и диалоги", "messages", false);
+                addCustomCard(20, 182, 294, "Открыть телефон в игре", "Перейти к входящим СМС", function():void {
                     CommunicationManager.PostServerCommand("townwhisper.phone_home", "inbox");
                     hide();
-                }));
+                });
             }
             else if (activeTab == 2)
             {
-                addAction(20, 120, 306, "Открыть дерево связей и слухов", "tree");
-                addAction(340, 120, 302, "Открыть переписки", "messages");
+                addActionCard(20, 108, 294, "Связи и слухи", "Фильтр отношений и слухи города", "tree", true);
+                addActionCard(326, 108, 294, "Переписки", "Список диалогов активного сима", "messages", false);
             }
             else if (activeTab == 3)
             {
-                addAction(20, 120, 306, "Редактор сима (история, привычки, цели)", "sim_editor");
-                addAction(340, 120, 302, "Менеджер памяти и дневник", "memory_studio");
-                addAction(20, 174, 198, "Память в игре", "memory");
-                addAction(232, 174, 198, "Отменить последний ход", "undo");
-                addAction(444, 174, 198, "Сбросить память пары", "reset");
-                addAction(20, 228, 230, "Редактировать личность в игре", "story");
+                addActionCard(20, 108, 294, "Профиль и характер", "История, привычки, цели, ползунки", "sim_editor", true);
+                addActionCard(326, 108, 294, "Память V2", "Воспоминания и заметки", "memory_v2", false);
+                addActionCard(20, 182, 192, "Память в игре", "Лента воспоминаний", "memory", false);
+                addActionCard(224, 182, 192, "Отменить ход", "Откатить последнюю реплику", "undo", false);
+                addActionCard(428, 182, 192, "Сбросить память", "Очистить память пары", "reset", false);
+                addActionCard(20, 256, 294, "Личность в игре", "Быстрая правка анкеты сима", "story", false);
             }
             else if (activeTab == 4)
             {
-                addAction(20, 120, 306, "Открыть комнату совместной игры (Кооп)", "coop");
-                addAction(340, 120, 302, "Общая лента TownFeed", "feed");
+                addActionCard(20, 108, 294, "Комната Кооп", "Создать или войти по коду TW-XXXX", "coop", true);
+                addActionCard(326, 108, 294, "Общая лента", "TownFeed общей ветки", "feed", false);
             }
             else
             {
-                addAction(20, 120, 306, "Настройки UI, таймеров и LLM", "ui_settings");
-                addAction(340, 120, 302, "Настройки в игре", "settings");
-                contentLayer.addChild(makeButton(20, 174, 306, 42, "Проверить связь с сервером", function(e:MouseEvent):void {
+                addActionCard(20, 108, 294, "Таймеры, тема и HUD", "Облачка, шрифт, прозрачность", "ui_settings", true);
+                addActionCard(326, 108, 294, "Настройки мода", "Телефон, разговор, автономность", "settings", false);
+                addCustomCard(20, 182, 294, "Связь с сервером", "Проверить диагностику и токен", function():void {
                     CommunicationManager.PostServerCommand("townwhisper.status");
-                }));
+                    hide();
+                });
             }
         }
 
-        private function addAction(x:int, y:int, w:int, label:String, command:String):void
+        private function addActionCard(x:int, y:int, w:int, title:String, sub:String, command:String, primary:Boolean):void
         {
-            contentLayer.addChild(makeButton(x, y, w, 42, label, function(e:MouseEvent):void {
+            addCustomCard(x, y, w, title, sub, function():void {
                 CommunicationManager.PostServerCommand("townwhisper.hub", command);
                 hide();
-            }));
+            }, primary);
         }
 
-        private function makeLabel(x:int, y:int, w:int, size:int, bold:Boolean, color:uint, text:String):TextField
-        {
-            var tf:TextField = new TextField();
-            tf.x = x; tf.y = y; tf.width = w; tf.height = size + 10;
-            tf.selectable = false;
-            tf.embedFonts = true;
-            tf.defaultTextFormat = new TextFormat("$TextFont", size, color, bold);
-            tf.text = text;
-            return tf;
-        }
-
-        private function makeButton(x:int, y:int, w:int, h:int, text:String, onClick:Function, active:Boolean = false):Sprite
+        private function addCustomCard(x:int, y:int, w:int, title:String, sub:String, onClick:Function, primary:Boolean = false):void
         {
             var pal:Object = TownwhisperTheme.forTheme(themeName);
-            var s:Sprite = new Sprite();
-            s.x = x; s.y = y; s.buttonMode = true; s.mouseChildren = false;
-            s.graphics.lineStyle(1, active ? pal.accent : TownwhisperTheme.MUTED, active ? 0.9 : 0.25);
-            s.graphics.beginFill(active ? pal.accent : pal.surface, 0.96);
-            s.graphics.drawRoundRect(0, 0, w, h, 12, 12);
-            s.graphics.endFill();
-
-            var tf:TextField = new TextField();
-            tf.x = 8; tf.y = Math.round((h - 19) * 0.5); tf.width = w - 16; tf.height = 22;
-            tf.selectable = false;
-            tf.embedFonts = true;
-            tf.defaultTextFormat = new TextFormat("$TextFont", 13, TownwhisperTheme.INK, active);
-            tf.text = text;
-            s.addChild(tf);
-            s.addEventListener(MouseEvent.CLICK, onClick);
-            return s;
+            var card:Sprite = TownwhisperTheme.button(contentLayer, x, y, w, 62, onClick, primary,
+                primary ? uint(pal.accent) : uint(pal.surface), 14);
+            var ink:uint = primary ? uint(pal.inkOnAccent) : uint(pal.ink);
+            var subInk:uint = primary ? uint(pal.inkOnAccent) : uint(pal.muted);
+            MessengerVisuals.fit(MessengerVisuals.label(card, "", 14, 11, w - 28, 14, ink, false, true), title);
+            MessengerVisuals.fit(MessengerVisuals.label(card, "", 14, 34, w - 28, 11, subInk), sub);
         }
     }
 }

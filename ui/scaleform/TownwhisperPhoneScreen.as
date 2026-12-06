@@ -3,6 +3,7 @@ package
     import flash.display.Bitmap;
     import flash.display.DisplayObject;
     import flash.display.DisplayObjectContainer;
+    import flash.display.GradientType;
     import flash.display.Graphics;
     import flash.display.Shape;
     import flash.display.Sprite;
@@ -14,6 +15,7 @@ package
     import flash.text.TextFieldType;
     import flash.text.TextFormat;
     import flash.events.TimerEvent;
+    import flash.geom.Matrix;
     import flash.geom.Point;
     import flash.geom.Rectangle;
     import flash.utils.Timer;
@@ -29,14 +31,11 @@ package
         private static const SCREEN_MARGIN:int = 18;
         private static const BUTTON_GAP_RATIO:Number = .009;
         private static const FALLBACK_BAR_RATIO:Number = .11;
-        private static const GOLD:uint = TownwhisperTheme.GOLD;
-        private static const INK:uint = TownwhisperTheme.INK;
-        private static const MUTED:uint = TownwhisperTheme.MUTED;
         private static const CONTACTS_ID:String = "13694543232286540471";
         private static const CONTACTS_HEX:String = "0xbe0cca8351ab42b7";
         private static const SETTINGS_ID:String = "11975403884092785944";
         private static const SETTINGS_HEX:String = "0xa6312e62592f0518";
-        private static const TILE_COLORS:Array = [0x31534C, 0x3E4567, 0x644843, 0x304B63, 0x375850, 0x504764];
+        private static const TILE_COLORS:Array = [0x2C4D46, 0x394061, 0x5B413C, 0x2B455C, 0x32524B, 0x4A415E];
         private static var hotkeyStage:Stage;
         private static var launcher:DisplayObject;
         private static var mounted:TownwhisperPhoneScreen;
@@ -176,7 +175,7 @@ package
                 content.y = (MessengerVisuals.HEIGHT - content.height) / 2;
             }
             displayArea.addChild(content);
-            if (motion) MessengerVisuals.animate(content, 9);
+            if (motion) MessengerVisuals.animate(content, 8);
         }
 
         private function clearDisplay():void
@@ -197,16 +196,39 @@ package
             displayArea.y = PhoneBody.SCREEN_TOP;
             displayArea.scrollRect = new Rectangle(0, 0, MessengerVisuals.WIDTH, MessengerVisuals.HEIGHT);
             handset.addChild(displayArea);
-            clock = MessengerVisuals.label(handset, gameClock, 21, 2, 70, 13, TownwhisperTheme.INK_COLOR);
+
+            clock = MessengerVisuals.label(handset, gameClock, 20, 4, 62, 12, 0xFBF4E9, false, true);
             island = new PhoneIsland();
-            island.x = 96;
-            island.y = 2;
+            island.x = 97;
+            island.y = 4;
             handset.addChild(island);
-            var close:Sprite = TownwhisperTheme.button(handset, 335, 3, 29, 19, function():void { closePhone(); });
-            centeredText(close, "×", 1, -2, 27, 16);
-            var home:Sprite = TownwhisperTheme.button(handset, 128, 595, 124, 19, goHome, false, 0x202B2C);
-            centeredText(home, "Домой", 2, 0, 120, 12);
-            MessengerVisuals.animate(handset, 13);
+
+            var closeBtn:Sprite = new Sprite();
+            closeBtn.x = 342; closeBtn.y = 4;
+            closeBtn.buttonMode = true; closeBtn.mouseChildren = false;
+            MessengerVisuals.box(closeBtn.graphics, 0, 0, 24, 19, 9, 0x1D282A, .9);
+            centeredText(closeBtn, "×", 0, -1, 24, 15, 0xFBF4E9);
+            closeBtn.addEventListener(MouseEvent.CLICK, function(e:MouseEvent):void { closePhone(); });
+            handset.addChild(closeBtn);
+
+            // Sleek home indicator bar in bottom bezel
+            var homeHit:Sprite = new Sprite();
+            homeHit.x = 116; homeHit.y = 595;
+            homeHit.buttonMode = true; homeHit.mouseChildren = false;
+            var paintHomeBar:Function = function(alphaVal:Number):void {
+                homeHit.graphics.clear();
+                homeHit.graphics.beginFill(0xFFFFFF, 0);
+                homeHit.graphics.drawRect(0, 0, 148, 20);
+                homeHit.graphics.endFill();
+                MessengerVisuals.box(homeHit.graphics, 20, 9, 108, 4.5, 3, 0xFBF4E9, alphaVal);
+            };
+            paintHomeBar(.48);
+            homeHit.addEventListener(MouseEvent.ROLL_OVER, function(e:MouseEvent):void { paintHomeBar(.88); });
+            homeHit.addEventListener(MouseEvent.ROLL_OUT, function(e:MouseEvent):void { paintHomeBar(.48); });
+            homeHit.addEventListener(MouseEvent.CLICK, function(e:MouseEvent):void { goHome(); });
+            handset.addChild(homeHit);
+
+            MessengerVisuals.animate(handset, 12);
         }
 
         private function refreshShell():void
@@ -385,91 +407,131 @@ package
             prepareHandset();
             clearDisplay();
             homeScreen = new Sprite();
-            homeScreen.x = (MessengerVisuals.WIDTH - WIDTH) / 2;
-            homeScreen.y = 12;
+            homeScreen.x = 0;
+            homeScreen.y = 0;
             displayArea.addChild(homeScreen);
 
             var home:Boolean = !screens.length;
             var section:InteractionCategory = home ? null : screens[screens.length - 1] as InteractionCategory;
             var navTitle:String = home ? "Телефон" : section ? String(section.displayText) : "Действия";
             if (home) drawHome();
-            else
-            {
-                label(homeScreen, navTitle, 20, 49, 2.4, TownwhisperTheme.INK_COLOR, 289);
-                drawActions(section);
-            }
-            if (motion) MessengerVisuals.animate(homeScreen, 9);
+            else drawActions(section, navTitle);
+            if (motion) MessengerVisuals.animate(homeScreen, 8);
         }
 
         private function drawHome():void
         {
+            // Zone 1: Ambient Hero Widget (336x86)
             var hero:Sprite = new Sprite();
-            hero.x = 16;
-            hero.y = 5;
-            hero.scrollRect = new Rectangle(0, 0, 296, 111);
+            hero.x = 12; hero.y = 8;
+            hero.scrollRect = new Rectangle(0, 0, 336, 86);
             homeScreen.addChild(hero);
             var art:Bitmap = PhoneIconAtlas.wallpaper(TownwhisperTheme.themeId);
-            art.width = 336; art.height = 111;
+            art.width = 360; art.height = 104;
+            art.x = -12; art.y = -8;
             hero.addChild(art);
-            var border:Shape = new Shape();
-            border.graphics.lineStyle(1, TownwhisperTheme.EDGE, .7);
-            border.graphics.drawRect(0, 0, 295, 110);
-            hero.addChild(border);
-            label(hero, "Townwhisper", 12, 21, 2.35, TownwhisperTheme.INK_COLOR, 246);
-            var inboxSize:String = unreadCount ? "Непрочитанных: " + unreadCount : "Входящие";
-            label(hero, inboxSize, 15, 60, 1.25, TownwhisperTheme.GOLD_COLOR, 188);
-            pill(17, 123, 105, 26, "Оформление", openAppearance);
-            pill(128, 123, 88, 26, quiet ? "Без звука" : "Со звуком", toggleSilence);
-            pill(222, 123, 89, 26, "Сервис", function():void {
+            var scrim:Shape = new Shape();
+            var m:Matrix = new Matrix();
+            m.createGradientBox(336, 86, Math.PI * .22);
+            scrim.graphics.beginGradientFill(GradientType.LINEAR, [0x0D1615, 0x0D1615, 0x0D1615],
+                                             [.78, .48, .22], [0, 145, 255], m);
+            scrim.graphics.drawRoundRect(0, 0, 336, 86, 18);
+            scrim.graphics.endFill();
+            scrim.graphics.lineStyle(1, TownwhisperTheme.EDGE, .42);
+            scrim.graphics.drawRoundRect(0, 0, 335, 85, 18);
+            hero.addChild(scrim);
+
+            var heroTap:Sprite = new Sprite();
+            heroTap.buttonMode = true;
+            heroTap.graphics.beginFill(0xFFFFFF, 0);
+            heroTap.graphics.drawRect(0, 0, 250, 86);
+            heroTap.graphics.endFill();
+            heroTap.addEventListener(MouseEvent.CLICK, function(e:MouseEvent):void {
+                CommunicationManager.PostServerCommand("townwhisper.phone_home", "inbox");
+            });
+            hero.addChild(heroTap);
+
+            MessengerVisuals.label(hero, "TownWhisper", 14, 14, 224, 20, 0xFBF4E9, false, true);
+            var subText:String = unreadCount ? ("Новых сообщений: " + unreadCount) : "Город на связи · Входящие ›";
+            MessengerVisuals.fit(MessengerVisuals.label(hero, "", 14, 46, 232, 13,
+                unreadCount ? 0xF3CE92 : 0xD5E2DD), subText);
+
+            // Compact top-right icon actions inside hero (Sound + Server Status)
+            heroIconBtn(hero, 264, 12, quiet ? "sound_off" : "sound_on", toggleSilence);
+            heroIconBtn(hero, 298, 12, "status", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.status");
             });
+
+            // Zone 2: TownWhisper Native Apps (3x2 illustrated icon grid)
             nativeAppBar();
-            var dock:Shape = new Shape();
-            homeScreen.addChild(dock);
-            MessengerVisuals.box(dock.graphics, 12, 432, 304, 98, 25, TownwhisperTheme.FIELD);
-            dockApp(23, "inbox", "СМС");
-            dockApp(122, "contacts", "Контакты");
-            dockApp(221, "settings", "Настройки");
+
+            // Zone 3: Stock Sims 4 Apps
             var apps:Array = categories.slice();
             if (tools.length) apps.push(null);
-            drawPager(apps.length);
+            MessengerVisuals.label(homeScreen, "ПРИЛОЖЕНИЯ ИГРЫ", 16, 252, 180, 10, TownwhisperTheme.MUTED_COLOR, false, true);
+            drawInlinePager(apps.length, 248);
             for (var index:int = page * 6; index < Math.min(apps.length, page * 6 + 6); index++)
                 addApp(apps[index] as InteractionCategory, index);
+
+            // Zone 4: Floating Frosted Dock (3 primary apps)
+            var dock:Shape = new Shape();
+            homeScreen.addChild(dock);
+            dock.graphics.lineStyle(1, TownwhisperTheme.DIVIDER_COLOR, .42);
+            dock.graphics.beginFill(TownwhisperTheme.FIELD, .92);
+            dock.graphics.drawRoundRect(12, 486, 336, 70, 20);
+            dock.graphics.endFill();
+            dock.graphics.lineStyle();
+            dockApp(22, "inbox", "СМС");
+            dockApp(131, "contacts", "Контакты");
+            dockApp(240, "settings", "Настройки");
+        }
+
+        private function heroIconBtn(owner:Sprite, x:Number, y:Number, glyphKind:String, onClick:Function):void
+        {
+            var b:Sprite = new Sprite();
+            b.x = x; b.y = y;
+            b.buttonMode = true; b.mouseChildren = false;
+            MessengerVisuals.box(b.graphics, 0, 0, 28, 28, 14, 0x101A19, .72);
+            var g:Shape = PhoneBody.appGlyph(glyphKind, 0xFBF4E9);
+            g.scaleX = g.scaleY = .8;
+            g.x = 4.4; g.y = 4.4;
+            b.addChild(g);
+            b.addEventListener(MouseEvent.CLICK, function(e:MouseEvent):void { onClick(); });
+            owner.addChild(b);
         }
 
         private function dockApp(x:Number, kind:String, title:String):void
         {
             var caption:TextField;
-            var item:Sprite = widget(x, 442, 84, 75, TownwhisperTheme.palette.accent, function():void {
-                caption.text = "Открываем…";
+            var item:Sprite = TownwhisperTheme.button(homeScreen, x, 493, 98, 56, function():void {
+                caption.text = "…";
                 CommunicationManager.PostServerCommand("townwhisper.phone_home", kind);
-            });
-            var icon:Shape = PhoneBody.glyph(kind);
-            icon.x = 25; icon.y = 12;
+            }, kind == "inbox" && unreadCount > 0, TownwhisperTheme.SURFACE, 15);
+            var icon:Shape = PhoneBody.appGlyph(kind, TownwhisperTheme.INK_COLOR);
+            icon.x = 37; icon.y = 7;
             item.addChild(icon);
-            caption = centeredText(item, title, 4, 50, 76, 14);
-            if (kind == "inbox" && unreadCount) unreadBadge(item, 55, 3);
+            caption = centeredText(item, title, 4, 34, 90, 11, TownwhisperTheme.INK_COLOR);
+            if (kind == "inbox" && unreadCount) unreadBadge(item, 68, 3);
         }
 
         private function unreadBadge(owner:Sprite, x:Number, y:Number):void
         {
             var badge:Shape = new Shape();
-            MessengerVisuals.box(badge.graphics, x, y, 26, 19, 19, GOLD);
+            MessengerVisuals.box(badge.graphics, x, y, 24, 17, 9, TownwhisperTheme.GOLD_COLOR);
             owner.addChild(badge);
             var count:String = unreadCount > 99 ? "99+" : String(unreadCount);
-            var field:TextField = centeredText(owner, count, x + 1, y + 1, 24, 11);
-            field.textColor = 0x242323;
+            centeredText(owner, count, x, y + 1, 24, 10, 0x181B1A);
         }
 
         private function nativeAppBar():void
         {
             var apps:Array = [
-                ["feed", "Лента"],
-                ["tree", "Связи"],
-                ["memory", "Память"],
-                ["sim", "Персонаж"],
-                ["coop", "Кооп"],
-                ["ui_config", "Настройки"]
+                ["feed", "Лента", 0x7E4239],
+                ["tree", "Связи", 0x2C6456],
+                ["memory", "Память", 0x474375],
+                ["sim", "Персонаж", 0x7A5A2B],
+                ["coop", "Кооп", 0x2B5875],
+                ["ui_config", "Таймеры", 0x45585B]
             ];
             for (var i:int = 0; i < apps.length; i++)
             {
@@ -477,11 +539,20 @@ package
                 var row:int = int(i / 3);
                 var kind:String = apps[i][0];
                 var title:String = apps[i][1];
-                (function(targetKind:String, btnX:Number, btnY:Number, btnTitle:String):void {
-                    pill(btnX, btnY, 96, 25, btnTitle, function():void {
+                var tint:uint = uint(apps[i][2]);
+                (function(targetKind:String, btnX:Number, btnY:Number, btnTitle:String, badgeTint:uint):void {
+                    var tile:Sprite = TownwhisperTheme.button(homeScreen, btnX, btnY, 106, 64, function():void {
                         CommunicationManager.PostServerCommand("townwhisper.phone_home", targetKind);
-                    });
-                })(kind, 14 + col * 102, 154 + row * 28, title);
+                    }, false, TownwhisperTheme.SURFACE, 15);
+                    var iconBg:Shape = new Shape();
+                    MessengerVisuals.box(iconBg.graphics, 37, 7, 32, 32, 11, badgeTint);
+                    tile.addChild(iconBg);
+                    var glyph:Shape = PhoneBody.appGlyph(targetKind, 0xFBF4E9);
+                    glyph.scaleX = glyph.scaleY = .92;
+                    glyph.x = 42; glyph.y = 12;
+                    tile.addChild(glyph);
+                    centeredText(tile, btnTitle, 4, 42, 98, 11, TownwhisperTheme.INK_COLOR);
+                })(kind, 12 + col * 115, 104 + row * 71, title, tint);
             }
         }
 
@@ -492,54 +563,63 @@ package
             var isMessenger:Boolean = category != null && (/^(общение|социальное|social|communication|chat)$/i.test(title) ||
                 String(Object(category).CategoryInfo.key) == "105919");
             var messageLabel:TextField;
-            var tile:Sprite = widget(20 + (slot % 3) * 98, 214 + int(slot / 3) * 84, 91, 78,
-                                     TILE_COLORS[index % TILE_COLORS.length],
-                                     function():void {
-                                         if (isMessenger)
-                                         {
-                                             messageLabel.text = "Открываем…";
-                                             CommunicationManager.PostServerCommand("townwhisper.phone_home", "inbox");
-                                         }
-                                         else openSection(category);
-                                     });
+            var tile:Sprite = TownwhisperTheme.button(
+                homeScreen, 12 + (slot % 3) * 115, 272 + int(slot / 3) * 102, 106, 94,
+                function():void {
+                    if (isMessenger)
+                    {
+                        messageLabel.text = "…";
+                        CommunicationManager.PostServerCommand("townwhisper.phone_home", "inbox");
+                    }
+                    else openSection(category);
+                },
+                false, TownwhisperTheme.SURFACE, 16
+            );
+            var well:Shape = new Shape();
+            MessengerVisuals.box(well.graphics, 30, 10, 46, 46, 14, TILE_COLORS[index % TILE_COLORS.length], .92);
+            tile.addChild(well);
             if (isMessenger)
             {
-                var art:Shape = PhoneBody.glyph("inbox");
-                art.scaleX = art.scaleY = 1.45;
-                art.x = 22; art.y = 9;
+                var art:Shape = PhoneBody.appGlyph("inbox", 0xFBF4E9);
+                art.scaleX = art.scaleY = 1.25;
+                art.x = 38; art.y = 18;
                 tile.addChild(art);
-                messageLabel = centeredText(tile, "Сообщения", 5, 60, 81, 13);
-                if (unreadCount) unreadBadge(tile, 61, 4);
+                messageLabel = centeredText(tile, "Сообщения", 4, 62, 98, 11, TownwhisperTheme.INK_COLOR);
+                if (unreadCount) unreadBadge(tile, 76, 5);
                 return;
             }
             var icon:Bitmap = PhoneIconAtlas.forCategory(title, category == null);
-            icon.width = icon.height = 46;
-            icon.x = 22.5;
-            icon.y = 8;
+            icon.width = icon.height = 36;
+            icon.x = 35;
+            icon.y = 15;
             tile.addChild(icon);
             var lines:Array = SpeechLettering.wrap(title, 13);
             for (var line:int = 0; line < Math.min(2, lines.length); line++)
-                centeredText(tile, lines[line], 5, 57 + line * 13, 81, 12);
+                centeredText(tile, lines[line], 4, 60 + line * 13, 98, 11, TownwhisperTheme.INK_COLOR);
             if (category && category.ShouldDisplayNotification())
             {
                 var dot:Shape = new Shape();
-                capsule(dot.graphics, 73, 9, 8, 8, GOLD);
+                MessengerVisuals.box(dot.graphics, 88, 10, 8, 8, 8, TownwhisperTheme.GOLD_COLOR);
                 tile.addChild(dot);
             }
         }
 
-        private function drawActions(section:InteractionCategory):void
+        private function drawActions(section:InteractionCategory, navTitle:String):void
         {
-            actionChip(20, 7, 95, "‹ Назад", goBack);
+            TownwhisperComponents.screenHeader(homeScreen, navTitle, goBack, "Действия телефона");
             var entries:Array = (section ? section.items : tools).filter(function(entry:Object, index:int, all:Array):Boolean {
                 if (entry is InteractionCategory) return true;
                 var guid:String = String(entry.affordance_id).toLowerCase();
                 return guid != CONTACTS_ID && guid != CONTACTS_HEX && guid != SETTINGS_ID && guid != SETTINGS_HEX;
             });
-            drawPager(entries.length);
-            for (var index:int = page * 6; index < Math.min(entries.length, page * 6 + 6); index++)
-                addAction(entries[index], 104 + index % 6 * 60);
-            if (!entries.length) label(homeScreen, "Нет доступных действий", 20, 112, 1.4, MUTED, 288);
+            for (var index:int = page * 7; index < Math.min(entries.length, page * 7 + 7); index++)
+                addAction(entries[index], 62 + (index % 7) * 62);
+            if (!entries.length)
+            {
+                TownwhisperComponents.drawCard(homeScreen, 12, 66, 336, 62, 14);
+                MessengerVisuals.label(homeScreen, "Нет доступных действий", 24, 86, 312, 13, TownwhisperTheme.MUTED_COLOR);
+            }
+            drawFooterPager(entries.length, 7);
         }
 
         private function addAction(entry:Object, top:Number):void
@@ -551,29 +631,44 @@ package
             var title:String = child ? String(child.displayText) : String(entry.loc_string);
             var detail:String = disabled ? String(entry.disabled_text) : "";
             var highlighted:Boolean = !child && selectedAffordance && entry.affordance_id == selectedAffordance;
-            var row:Sprite = widget(20, top, 288, 51, highlighted ? 0x6E554C : TownwhisperTheme.SURFACE, callback);
-            var lines:Array = SpeechLettering.wrap(title, 38);
-            var y:int = detail || lines.length > 1 ? 10 : 18;
-            label(row, lines[0], 10, y - 3, 1.1, disabled ? MUTED : INK, 250);
-            if (detail) label(row, detail, 10, 24, 1.1, MUTED, 250);
-            else if (lines.length > 1) label(row, lines.slice(1).join(" "), 10, 24, 1.1, INK, 250);
-            if (child) label(row, "›", 268, 14, 1.6, GOLD, 18);
+
+            var row:Sprite = TownwhisperTheme.button(homeScreen, 12, top, 336, 54, callback,
+                                                     highlighted, highlighted ? TownwhisperTheme.ACCENT_COLOR : TownwhisperTheme.SURFACE, 13);
+            if (disabled) row.alpha = .62;
+            var titleInk:uint = highlighted ? TownwhisperTheme.INK_ON_ACCENT : (disabled ? TownwhisperTheme.MUTED_COLOR : TownwhisperTheme.INK_COLOR);
+            var lines:Array = SpeechLettering.wrap(title, 36);
+            var y:int = detail || lines.length > 1 ? 8 : 17;
+            MessengerVisuals.fit(MessengerVisuals.label(row, "", 14, y, 286, 13, titleInk, false, !disabled), lines[0]);
+            if (detail)
+                MessengerVisuals.fit(MessengerVisuals.label(row, "", 14, 28, 286, 11, TownwhisperTheme.MUTED_COLOR), detail);
+            else if (lines.length > 1)
+                MessengerVisuals.fit(MessengerVisuals.label(row, "", 14, 28, 286, 12, titleInk), lines.slice(1).join(" "));
+            if (child) MessengerVisuals.label(row, "›", 312, 13, 18, 19, TownwhisperTheme.GOLD_COLOR);
             else if (entry.display_notification)
             {
                 var dot:Shape = new Shape();
-                capsule(dot.graphics, 273, 12, 6, 6, GOLD);
+                MessengerVisuals.box(dot.graphics, 314, 22, 7, 7, 7, TownwhisperTheme.GOLD_COLOR);
                 row.addChild(dot);
             }
         }
 
-        private function drawPager(total:int):void
+        private function drawInlinePager(total:int, top:int):void
         {
             var pages:int = Math.max(1, Math.ceil(total / 6));
             if (pages <= 1) return;
-            var top:int = screens.length ? 473 : 389;
-            if (page > 0) pill(65, top, 35, 29, "‹", function():void { page--; draw(true); });
-            if (page + 1 < pages) pill(228, top, 35, 29, "›", function():void { page++; draw(true); });
-            centeredText(homeScreen, (page + 1) + " / " + pages, 109, top + 5, 110, 14);
+            if (page > 0) TownwhisperComponents.iconButton(homeScreen, 256, top - 3, 22, "‹", function():void { page--; draw(true); });
+            centeredText(homeScreen, (page + 1) + "/" + pages, 280, top, 40, 11, TownwhisperTheme.MUTED_COLOR);
+            if (page + 1 < pages) TownwhisperComponents.iconButton(homeScreen, 322, top - 3, 22, "›", function():void { page++; draw(true); });
+        }
+
+        private function drawFooterPager(total:int, perPage:int):void
+        {
+            var pages:int = Math.max(1, Math.ceil(total / perPage));
+            if (pages <= 1) return;
+            var top:int = 524;
+            if (page > 0) TownwhisperComponents.ghostButton(homeScreen, 12, top, 78, 30, "‹ Назад", function():void { page--; draw(true); });
+            centeredText(homeScreen, (page + 1) + " / " + pages, 120, top + 6, 120, 12, TownwhisperTheme.MUTED_COLOR);
+            if (page + 1 < pages) TownwhisperComponents.ghostButton(homeScreen, 270, top, 78, 30, "Дальше ›", function():void { page++; draw(true); });
         }
 
         private function openSection(category:InteractionCategory):void
@@ -590,10 +685,6 @@ package
             page = int(previousPages.pop());
             draw(true);
         }
-        private function openAppearance():void
-        {
-            CommunicationManager.PostServerCommand("townwhisper.appearance", "open");
-        }
 
         private function toggleSilence():void
         {
@@ -602,49 +693,14 @@ package
             draw();
         }
 
-        private function actionChip(x:Number, y:Number, width:Number, title:String, click:Function):void
+        private function centeredText(target:Sprite, value:String, x:Number, y:Number, width:Number, size:int, color:uint = 0xFFFFFFFF):TextField
         {
-            var item:Sprite = widget(x, y, width, 31, 0x42665C, click);
-            label(item, title, 10, 6, 1.4, INK, width - 18);
-        }
-
-        private function pill(x:Number, y:Number, width:Number, height:Number, title:String, click:Function):void
-        {
-            var item:Sprite = widget(x, y, width, height, TownwhisperTheme.SURFACE, click);
-            centeredText(item, title, 3, (height - 18) / 2, width - 6, 13);
-        }
-
-        private function widget(x:Number, y:Number, width:Number, height:Number, tint:uint, click:Function):Sprite
-        {
-            if (click) return TownwhisperTheme.button(homeScreen, x, y, width, height, click, false, tint);
-            var item:Sprite = new Sprite();
-            item.x = x; item.y = y;
-            capsule(item.graphics, 0, 0, width, height, tint);
-            homeScreen.addChild(item);
-            return item;
-        }
-
-        private function capsule(target:Graphics, x:Number, y:Number, width:Number, height:Number, tint:uint):void
-        {
-            target.beginFill(tint);
-            target.drawRoundRect(x, y, width, height, 13);
-            target.endFill();
-        }
-
-        private function label(target:Sprite, value:String, x:Number, y:Number, size:Number, color:uint,
-                               width:Number = 180):void
-        {
-            MessengerVisuals.fit(MessengerVisuals.label(target, "", x, y, width, Math.round(size * 11), color), value);
-        }
-
-        private function centeredText(target:Sprite, value:String, x:Number, y:Number, width:Number, size:int):TextField
-        {
-            var field:TextField = MessengerVisuals.label(target, "", x, y, width, size);
+            var field:TextField = MessengerVisuals.label(target, "", x, y, width, size, color);
             var format:TextFormat = field.defaultTextFormat;
             format.align = "center";
             field.defaultTextFormat = format;
             field.text = value;
-            while (size > 11 && field.textWidth + 4 > field.width)
+            while (size > 10 && field.textWidth + 4 > field.width)
             {
                 format.size = --size;
                 field.defaultTextFormat = format;
@@ -653,6 +709,5 @@ package
             MessengerVisuals.fit(field, value);
             return field;
         }
-
     }
 }
