@@ -13,12 +13,11 @@ package
                                              onPause:Function, onThought:Function, onWhisper:Function)
         {
             super();
-            var pal:Object = TownwhisperTheme.palette;
             var hasCmd:Boolean = Boolean(commandState && commandState.length > 0);
             var barH:Number = hasCmd ? 54 : 30;
-            graphics.lineStyle(1, uint(pal.divider), .52);
-            graphics.beginFill(uint(pal.panel), .90);
-            graphics.drawRoundRect(0, 0, width, barH, 12);
+            graphics.lineStyle(1, TownwhisperTheme.EDGE, .55);
+            graphics.beginFill(TownwhisperTheme.SHELL, .94);
+            graphics.drawRoundRect(0, 0, width, barH, 13);
             graphics.endFill();
             graphics.lineStyle();
 
@@ -44,13 +43,12 @@ package
 
             if (hasCmd)
             {
-                // Distinct system/world action status strip visually separate from the Sim's dialogue
-                graphics.lineStyle(1, TownwhisperTheme.GOLD_COLOR, .48);
-                MessengerVisuals.box(graphics, 6, 30, width - 12, 20, 8, uint(pal.field), .96);
+                graphics.lineStyle(1, TownwhisperTheme.ACCENT_COLOR, .52);
+                MessengerVisuals.box(graphics, 6, 30, width - 12, 20, 8, TownwhisperTheme.FIELD, .96);
                 graphics.lineStyle();
-                MessengerVisuals.box(graphics, 12, 37, 6, 6, 6, TownwhisperTheme.GOLD_COLOR);
+                MessengerVisuals.box(graphics, 12, 37, 6, 6, 6, TownwhisperTheme.ACCENT_COLOR);
                 MessengerVisuals.fit(
-                    MessengerVisuals.label(this, "", 22, 32, width - 34, 11, TownwhisperTheme.GOLD_COLOR, false, true),
+                    MessengerVisuals.label(this, "", 22, 32, width - 34, 11, TownwhisperTheme.ACCENT_COLOR, false, true),
                     "ДЕЙСТВИЕ · " + commandState
                 );
             }

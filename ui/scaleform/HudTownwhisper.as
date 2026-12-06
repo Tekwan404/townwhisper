@@ -5,6 +5,7 @@ package
     import flash.events.Event;
     import flash.events.KeyboardEvent;
     import flash.events.MouseEvent;
+    import flash.filters.DropShadowFilter;
     import flash.text.TextField;
     import flash.ui.Keyboard;
     import olympus.io.CommunicationManager;
@@ -97,13 +98,14 @@ package
             TownwhisperComponents.clearContainer(triggerBtn);
             var pal:Object = TownwhisperTheme.forTheme(themeName);
             triggerBtn.graphics.clear();
-            triggerBtn.graphics.lineStyle(1, uint(pal.edge), .55);
-            triggerBtn.graphics.beginFill(uint(pal.panel), .90);
-            triggerBtn.graphics.drawRoundRect(0, 0, 124, 30, 15);
+            triggerBtn.graphics.lineStyle(1.2, uint(pal.edge), .72);
+            triggerBtn.graphics.beginFill(uint(pal.shell), .94);
+            triggerBtn.graphics.drawRoundRect(0, 0, 128, 32, 16);
             triggerBtn.graphics.endFill();
             triggerBtn.graphics.lineStyle();
-            MessengerVisuals.box(triggerBtn.graphics, 10, 11, 8, 8, 8, uint(pal.gold));
-            MessengerVisuals.label(triggerBtn, "TownWhisper", 24, 6, 94, 12, uint(pal.ink), false, true);
+            MessengerVisuals.box(triggerBtn.graphics, 11, 12, 8, 8, 8, uint(pal.accent));
+            MessengerVisuals.label(triggerBtn, "TownWhisper", 25, 7, 96, 12, 0xF5F7FA, false, true);
+            triggerBtn.filters = [new DropShadowFilter(4, 90, 0x050914, .48, 8, 8)];
         }
 
         public function setHudPosition(pos:String):void
@@ -125,7 +127,7 @@ package
             triggerBtn.visible = (hudPosition != "hidden");
             if (hudPosition == "top_left") { triggerBtn.x = 18; triggerBtn.y = 74; }
             else if (hudPosition == "bottom_left") { triggerBtn.x = 18; triggerBtn.y = Math.max(120, stageRef.stageHeight - 118); }
-            else if (hudPosition == "top_right") { triggerBtn.x = Math.max(18, stageRef.stageWidth - 144); triggerBtn.y = 74; }
+            else if (hudPosition == "top_right") { triggerBtn.x = Math.max(18, stageRef.stageWidth - 148); triggerBtn.y = 74; }
             else { triggerBtn.x = 18; triggerBtn.y = Math.max(84, stageRef.stageHeight * 0.44); }
 
             panel.scaleX = panel.scaleY = Math.min(1, (stageRef.stageWidth - 24) / WIDTH, (stageRef.stageHeight - 24) / HEIGHT);
@@ -159,19 +161,12 @@ package
         private function drawTab(index:int):void
         {
             activeTab = index;
-            var pal:Object = TownwhisperTheme.forTheme(themeName);
-            panel.graphics.clear();
-            panel.graphics.lineStyle(1, uint(pal.edge), .52);
-            panel.graphics.beginFill(uint(pal.panel), .97);
-            panel.graphics.drawRoundRect(0, 0, WIDTH, HEIGHT, 22, 22);
-            panel.graphics.endFill();
-            panel.graphics.lineStyle();
-
+            TownwhisperTheme.panel(panel, WIDTH, HEIGHT);
             TownwhisperComponents.clearContainer(contentLayer);
 
-            MessengerVisuals.label(contentLayer, "TownWhisper", 22, 16, 260, 19, uint(pal.ink), false, true);
-            MessengerVisuals.label(contentLayer, "Быстрый доступ · Ctrl+Shift+T", 156, 21, 260, 12, uint(pal.muted));
-            TownwhisperComponents.iconButton(contentLayer, WIDTH - 50, 14, 30, "×", function():void { hide(); });
+            MessengerVisuals.label(contentLayer, "TownWhisper", 22, 15, 260, 19, 0xF5F7FA, false, true);
+            MessengerVisuals.label(contentLayer, "Быстрый доступ · Ctrl+Shift+T", 156, 20, 260, 12, 0x9EB0CE);
+            TownwhisperComponents.iconButton(contentLayer, WIDTH - 50, 13, 30, "×", function():void { hide(); });
 
             TownwhisperComponents.segmentedBar(contentLayer, 20, 56, WIDTH - 40, 34, TABS, String(activeTab), function(k:String):void {
                 drawTab(int(k));
@@ -237,9 +232,9 @@ package
         {
             var pal:Object = TownwhisperTheme.forTheme(themeName);
             var card:Sprite = TownwhisperTheme.button(contentLayer, x, y, w, 62, onClick, primary,
-                primary ? uint(pal.accent) : uint(pal.surface), 14);
-            var ink:uint = primary ? uint(pal.inkOnAccent) : uint(pal.ink);
-            var subInk:uint = primary ? uint(pal.inkOnAccent) : uint(pal.muted);
+                primary ? uint(pal.accent) : uint(pal.cardLight), 14);
+            var ink:uint = primary ? uint(pal.inkOnAccent) : uint(pal.cardLightInk);
+            var subInk:uint = primary ? uint(pal.inkOnAccent) : uint(pal.cardLightMuted);
             MessengerVisuals.fit(MessengerVisuals.label(card, "", 14, 11, w - 28, 14, ink, false, true), title);
             MessengerVisuals.fit(MessengerVisuals.label(card, "", 14, 34, w - 28, 11, subInk), sub);
         }

@@ -30,7 +30,7 @@ package
             super();
             buttonMode = true;
             mouseChildren = false;
-            labelField = MessengerVisuals.label(this, "", 18, 1, 158, 11, TownwhisperTheme.INK);
+            labelField = MessengerVisuals.label(this, "", 18, 1, 158, 11, 0xF5F7FA);
             var fmt:TextFormat = labelField.defaultTextFormat;
             fmt.align = "center";
             labelField.defaultTextFormat = fmt;
@@ -56,23 +56,21 @@ package
 
         private function paint(kind:String, text:String):void
         {
-            var pal:Object = TownwhisperTheme.palette;
-            var border:uint = kind == "error" ? TownwhisperTheme.ERROR_COLOR :
-                (kind == "invite" || kind == "message") ? TownwhisperTheme.GOLD_COLOR : uint(pal.divider);
-            var dotColor:uint = kind == "error" ? 0xFF7B7B :
-                kind == "invite" ? 0xF3CE92 :
-                kind == "message" ? 0x8FE0AE : 0x6AA898;
+            var border:uint = kind == "error" ? 0xFF8A9E :
+                (kind == "invite" ? 0xF6C976 : kind == "message" ? 0x58DEC9 : 0x334569);
+            var dotColor:uint = kind == "error" ? 0xFF6B81 :
+                kind == "invite" ? 0xF6C976 : 0x58DEC9;
             graphics.clear();
-            graphics.lineStyle(1, border, kind == "status" ? .45 : .82);
-            graphics.beginFill(0x0B1113, .96);
+            graphics.lineStyle(1, border, kind == "status" ? .48 : .88);
+            graphics.beginFill(0x0B111F, .96);
             graphics.drawRoundRect(0, 0, 186, 19, 10);
             graphics.endFill();
             graphics.lineStyle();
             graphics.beginFill(dotColor, 1);
             graphics.drawCircle(10, 9.5, 3);
             graphics.endFill();
-            labelField.textColor = kind == "error" ? 0xFFA398 :
-                (kind == "invite" ? 0xF3CE92 : 0xFBF4E9);
+            labelField.textColor = kind == "error" ? 0xFFA3B2 :
+                (kind == "invite" ? 0xF6C976 : 0xF5F7FA);
             MessengerVisuals.fit(labelField, text || "TownWhisper");
         }
 

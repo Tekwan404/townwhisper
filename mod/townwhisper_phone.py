@@ -194,7 +194,17 @@ def phone_home(page: str = "", _connection=None):
         clock = services.game_clock_service()
         if clock is not None and zone is not None:
             now = clock.now()
-            value = "{:02}:{:02}".format(now.hour(), now.minute())
+            day_names = ("Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб")
+            try:
+                day_idx = int(now.day()) % 7
+            except (AttributeError, TypeError, ValueError):
+                day_idx = 0
+            try:
+                mood_obj = actor.get_mood()
+                mood_key = getattr(mood_obj, "__name__", "fine").replace("mood_", "")
+            except (AttributeError, TypeError):
+                mood_key = "fine"
+            value = "{:02}:{:02}|{}|{}".format(now.hour(), now.minute(), day_names[day_idx], mood_key)
             frame = encode_hud(HUD_PHONE_PREFIX, "home_clock", value)
             send_widget_frame(actor, frame, lambda: current(actor, zone), HUD_PHONE_PREFIX)
         return

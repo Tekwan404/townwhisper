@@ -1,10 +1,12 @@
 package
 {
     import flash.display.DisplayObjectContainer;
+    import flash.display.GradientType;
     import flash.display.Graphics;
     import flash.display.Shape;
     import flash.display.Sprite;
     import flash.events.MouseEvent;
+    import flash.geom.Matrix;
     import flash.text.TextField;
     import flash.text.TextFormat;
 
@@ -19,12 +21,23 @@ package
         }
 
         public static function drawCard(owner:Sprite, x:Number, y:Number, w:Number, h:Number,
-                                        radius:Number = 14, borderColor:uint = 0, fillAlpha:Number = 0.94):void
+                                        radius:Number = 14, borderColor:uint = 0, fillAlpha:Number = 0.96):void
         {
             var pal:Object = TownwhisperTheme.palette;
             var stroke:uint = borderColor ? borderColor : uint(pal.divider);
-            owner.graphics.lineStyle(1, stroke, borderColor ? .82 : .32);
+            owner.graphics.lineStyle(1, stroke, borderColor ? .85 : .38);
             owner.graphics.beginFill(uint(pal.surface), fillAlpha);
+            owner.graphics.drawRoundRect(x, y, w, h, radius);
+            owner.graphics.endFill();
+            owner.graphics.lineStyle();
+        }
+
+        public static function drawLightCard(owner:Sprite, x:Number, y:Number, w:Number, h:Number,
+                                             radius:Number = 14, borderColor:uint = 0):void
+        {
+            var stroke:uint = borderColor ? borderColor : 0xDCD5C7;
+            owner.graphics.lineStyle(1, stroke, borderColor ? .92 : .85);
+            owner.graphics.beginFill(TownwhisperTheme.CARD_LIGHT, 1);
             owner.graphics.drawRoundRect(x, y, w, h, radius);
             owner.graphics.endFill();
             owner.graphics.lineStyle();
@@ -36,46 +49,70 @@ package
         {
             var bar:Sprite = new Sprite();
             owner.addChild(bar);
+            var m:Matrix = new Matrix();
+            m.createGradientBox(MessengerVisuals.WIDTH, HEADER_H, Math.PI * .5);
+            bar.graphics.beginGradientFill(GradientType.LINEAR,
+                [TownwhisperTheme.withLight(TownwhisperTheme.SHELL, 10), TownwhisperTheme.SHELL], [1, 1], [0, 255], m);
+            bar.graphics.drawRect(0, 0, MessengerVisuals.WIDTH, HEADER_H);
+            bar.graphics.endFill();
+            bar.graphics.lineStyle(1, TownwhisperTheme.EDGE, .42);
+            bar.graphics.moveTo(0, HEADER_H);
+            bar.graphics.lineTo(MessengerVisuals.WIDTH, HEADER_H);
+            bar.graphics.lineStyle();
+
             var rightEdge:int = MessengerVisuals.WIDTH - 12;
 
             if (onBack != null)
-                iconButton(bar, 12, 10, 32, "‹", onBack, false);
+                headerIconBtn(bar, 12, 10, 32, "‹", onBack);
 
             if (rightLabel && onRight != null)
             {
                 var rw:int = rightLabel.length <= 2 ? 32 : Math.min(82, Math.max(54, rightLabel.length * 8 + 18));
                 rightEdge -= rw;
-                if (rightLabel.length <= 2) iconButton(bar, rightEdge, 10, 32, rightLabel, onRight, false);
-                else ghostButton(bar, rightEdge, 11, rw, 30, rightLabel, onRight, false);
+                if (rightLabel.length <= 2) headerIconBtn(bar, rightEdge, 10, 32, rightLabel, onRight);
+                else headerPillBtn(bar, rightEdge, 11, rw, 30, rightLabel, onRight);
                 rightEdge -= 6;
             }
             if (secondRightLabel && onSecondRight != null)
             {
                 var sw:int = secondRightLabel.length <= 2 ? 32 : Math.min(76, Math.max(50, secondRightLabel.length * 8 + 16));
                 rightEdge -= sw;
-                if (secondRightLabel.length <= 2) iconButton(bar, rightEdge, 10, 32, secondRightLabel, onSecondRight, false);
-                else ghostButton(bar, rightEdge, 11, sw, 30, secondRightLabel, onSecondRight, false);
+                if (secondRightLabel.length <= 2) headerIconBtn(bar, rightEdge, 10, 32, secondRightLabel, onSecondRight);
+                else headerPillBtn(bar, rightEdge, 11, sw, 30, secondRightLabel, onSecondRight);
                 rightEdge -= 6;
             }
 
             var titleX:int = onBack != null ? 52 : 14;
             var titleW:int = Math.max(80, rightEdge - titleX - 4);
             var titleY:int = subtitle ? 8 : 14;
-            var tf:TextField = MessengerVisuals.label(bar, "", titleX, titleY, titleW, 16, TownwhisperTheme.INK_COLOR, false, true);
+            var tf:TextField = MessengerVisuals.label(bar, "", titleX, titleY, titleW, 16, 0xF5F7FA, false, true);
             MessengerVisuals.fit(tf, title);
             if (subtitle)
             {
-                var sf:TextField = MessengerVisuals.label(bar, "", titleX, 29, titleW, 11, TownwhisperTheme.MUTED_COLOR);
+                var sf:TextField = MessengerVisuals.label(bar, "", titleX, 29, titleW, 11, 0x9EB0CE);
                 MessengerVisuals.fit(sf, subtitle);
             }
-            MessengerVisuals.divider(bar, HEADER_H, 12, MessengerVisuals.WIDTH - 12);
             return bar;
+        }
+
+        private static function headerIconBtn(owner:Sprite, x:Number, y:Number, size:Number, glyph:String, onClick:Function):Sprite
+        {
+            var btn:Sprite = TownwhisperTheme.button(owner, x, y, size, size, onClick, false, 0x24314B, size * .42);
+            centerLabel(btn, glyph, size, size, 16, 0xF5F7FA, true);
+            return btn;
+        }
+
+        private static function headerPillBtn(owner:Sprite, x:Number, y:Number, w:Number, h:Number, txt:String, onClick:Function):Sprite
+        {
+            var btn:Sprite = TownwhisperTheme.button(owner, x, y, w, h, onClick, false, 0x24314B, 11);
+            centerLabel(btn, txt, w, h, 12, 0xF5F7FA, true);
+            return btn;
         }
 
         public static function primaryButton(owner:Sprite, x:Number, y:Number, w:Number, h:Number,
                                              title:String, onClick:Function):Sprite
         {
-            var btn:Sprite = TownwhisperTheme.button(owner, x, y, w, h, onClick, true, TownwhisperTheme.ACCENT_COLOR, 12);
+            var btn:Sprite = TownwhisperTheme.button(owner, x, y, w, h, onClick, true, TownwhisperTheme.ACCENT_COLOR, 11);
             centerLabel(btn, title, w, h, 13, TownwhisperTheme.INK_ON_ACCENT, true);
             return btn;
         }
@@ -85,7 +122,17 @@ package
         {
             var base:uint = active ? TownwhisperTheme.ACCENT_COLOR : TownwhisperTheme.SURFACE;
             var ink:uint = active ? TownwhisperTheme.INK_ON_ACCENT : TownwhisperTheme.INK_COLOR;
-            var btn:Sprite = TownwhisperTheme.button(owner, x, y, w, h, onClick, active, base, 11);
+            var btn:Sprite = TownwhisperTheme.button(owner, x, y, w, h, onClick, active, base, 10);
+            centerLabel(btn, title, w, h, 12, ink, active);
+            return btn;
+        }
+
+        public static function lightGhostButton(owner:Sprite, x:Number, y:Number, w:Number, h:Number,
+                                                title:String, onClick:Function, active:Boolean = false):Sprite
+        {
+            var base:uint = active ? TownwhisperTheme.ACCENT_COLOR : 0xEAE4D8;
+            var ink:uint = active ? TownwhisperTheme.INK_ON_ACCENT : TownwhisperTheme.CARD_LIGHT_INK;
+            var btn:Sprite = TownwhisperTheme.button(owner, x, y, w, h, onClick, active, base, 10);
             centerLabel(btn, title, w, h, 12, ink, active);
             return btn;
         }
@@ -95,7 +142,7 @@ package
         {
             var base:uint = active ? TownwhisperTheme.ACCENT_COLOR : TownwhisperTheme.SURFACE;
             var ink:uint = active ? TownwhisperTheme.INK_ON_ACCENT : TownwhisperTheme.INK_COLOR;
-            var btn:Sprite = TownwhisperTheme.button(owner, x, y, size, size, onClick, active, base, size * .38);
+            var btn:Sprite = TownwhisperTheme.button(owner, x, y, size, size, onClick, active, base, size * .40);
             if (glyphText)
                 centerLabel(btn, glyphText, size, size, size >= 32 ? 16 : 14, ink, true);
             return btn;
@@ -115,9 +162,9 @@ package
             bar.x = x; bar.y = y;
             owner.addChild(bar);
             var pal:Object = TownwhisperTheme.palette;
-            bar.graphics.lineStyle(1, uint(pal.divider), .38);
+            bar.graphics.lineStyle(1, uint(pal.divider), .45);
             bar.graphics.beginFill(uint(pal.field), .96);
-            bar.graphics.drawRoundRect(0, 0, w, h, 12);
+            bar.graphics.drawRoundRect(0, 0, w, h, h * .5);
             bar.graphics.endFill();
             bar.graphics.lineStyle();
 
@@ -138,20 +185,18 @@ package
                     var sh:Number = h - pad * 2;
                     if (act)
                     {
-                        seg.graphics.lineStyle(1, TownwhisperTheme.GOLD_COLOR, .55);
-                        seg.graphics.beginFill(uint(pal.surface), 1);
-                        seg.graphics.drawRoundRect(0, 0, sw, sh, 9);
+                        seg.graphics.beginFill(TownwhisperTheme.ACCENT_COLOR, 1);
+                        seg.graphics.drawRoundRect(0, 0, sw, sh, sh * .5);
                         seg.graphics.endFill();
-                        seg.graphics.lineStyle();
                     }
                     else
                     {
                         seg.graphics.beginFill(0xFFFFFF, 0);
-                        seg.graphics.drawRoundRect(0, 0, sw, sh, 9);
+                        seg.graphics.drawRoundRect(0, 0, sw, sh, sh * .5);
                         seg.graphics.endFill();
                     }
                     var tf:TextField = centerLabel(seg, txt, sw, sh, count >= 5 ? 10 : 11,
-                        act ? TownwhisperTheme.GOLD_COLOR : TownwhisperTheme.MUTED_COLOR, act);
+                        act ? TownwhisperTheme.INK_ON_ACCENT : TownwhisperTheme.MUTED_COLOR, act);
                     MessengerVisuals.fit(tf, txt);
                     seg.addEventListener(MouseEvent.CLICK, function(e:MouseEvent):void {
                         if (onSelect != null) onSelect(k);
@@ -171,14 +216,13 @@ package
             sw.mouseChildren = false;
             var w:Number = 44;
             var h:Number = 24;
-            var pal:Object = TownwhisperTheme.palette;
-            sw.graphics.lineStyle(1, checked ? TownwhisperTheme.GOLD_COLOR : uint(pal.divider), checked ? .7 : .55);
-            sw.graphics.beginFill(checked ? uint(pal.accent) : uint(pal.field), 1);
+            sw.graphics.lineStyle(1, checked ? TownwhisperTheme.ACCENT_COLOR : 0xB8C2D4, .65);
+            sw.graphics.beginFill(checked ? TownwhisperTheme.ACCENT_COLOR : 0xCFD6E2, 1);
             sw.graphics.drawRoundRect(0, 0, w, h, h);
             sw.graphics.endFill();
             sw.graphics.lineStyle();
             var knobX:Number = checked ? w - 12 : 12;
-            sw.graphics.beginFill(checked ? TownwhisperTheme.INK_ON_ACCENT : TownwhisperTheme.MUTED_COLOR, 1);
+            sw.graphics.beginFill(0xFFFFFF, 1);
             sw.graphics.drawCircle(knobX, h * .5, 8.5);
             sw.graphics.endFill();
             if (onToggle != null)
@@ -193,30 +237,38 @@ package
 
         public static function rangeSlider(owner:Sprite, x:Number, y:Number, w:Number,
                                            label:String, value:int, minVal:int, maxVal:int,
-                                           step:int, suffix:String, onChange:Function):Sprite
+                                           step:int, suffix:String, onChange:Function,
+                                           onLight:Boolean = true):Sprite
         {
             var row:Sprite = new Sprite();
             row.x = x; row.y = y;
             owner.addChild(row);
-            var pal:Object = TownwhisperTheme.palette;
+            var textInk:uint = onLight ? TownwhisperTheme.CARD_LIGHT_INK : TownwhisperTheme.INK_COLOR;
+            var pillBg:uint = onLight ? 0xE6E0D3 : TownwhisperTheme.FIELD;
+            var pillInk:uint = onLight ? 0x151F35 : TownwhisperTheme.ACCENT_COLOR;
+            var trackBg:uint = onLight ? 0xD8D1C4 : TownwhisperTheme.FIELD;
 
-            var lbl:TextField = MessengerVisuals.label(row, label, 0, 0, w - 62, 12, TownwhisperTheme.INK_COLOR, false, false);
+            var lbl:TextField = MessengerVisuals.label(row, label, 0, 0, w - 62, 12, textInk, false, true);
             MessengerVisuals.fit(lbl, label);
-            statusPill(row, w - 58, 0, 58, 18, String(value) + suffix, uint(pal.field), TownwhisperTheme.GOLD_COLOR);
+            statusPill(row, w - 58, 0, 58, 18, String(value) + suffix, pillBg, pillInk);
 
             var trackX:Number = 26;
             var trackW:Number = Math.max(60, w - 52);
-            var trackY:Number = 26;
             var ratio:Number = maxVal > minVal ? Math.max(0, Math.min(1, (value - minVal) / (maxVal - minVal))) : 0;
 
-            var minusBtn:Sprite = iconButton(row, 0, 18, 22, "−", function():void {
+            var btnBase:uint = onLight ? 0xE6E0D3 : TownwhisperTheme.SURFACE;
+            var btnInk:uint = onLight ? TownwhisperTheme.CARD_LIGHT_INK : TownwhisperTheme.INK_COLOR;
+            var mBtn:Sprite = TownwhisperTheme.button(row, 0, 18, 22, 22, function():void {
                 var nxt:int = Math.max(minVal, value - step);
                 if (nxt != value && onChange != null) onChange(nxt);
-            }, false);
-            var plusBtn:Sprite = iconButton(row, w - 22, 18, 22, "+", function():void {
+            }, false, btnBase, 8);
+            centerLabel(mBtn, "−", 22, 22, 13, btnInk, true);
+
+            var pBtn:Sprite = TownwhisperTheme.button(row, w - 22, 18, 22, 22, function():void {
                 var nxt:int = Math.min(maxVal, value + step);
                 if (nxt != value && onChange != null) onChange(nxt);
-            }, false);
+            }, false, btnBase, 8);
+            centerLabel(pBtn, "+", 22, 22, 13, btnInk, true);
 
             var trackHit:Sprite = new Sprite();
             trackHit.x = trackX; trackHit.y = 18;
@@ -225,13 +277,13 @@ package
             g.beginFill(0xFFFFFF, 0);
             g.drawRect(0, 0, trackW, 22);
             g.endFill();
-            MessengerVisuals.box(g, 0, 8, trackW, 6, 3, uint(pal.field));
+            MessengerVisuals.box(g, 0, 8, trackW, 6, 3, trackBg);
             if (ratio > 0)
-                MessengerVisuals.box(g, 0, 8, Math.max(6, trackW * ratio), 6, 3, uint(pal.accent));
+                MessengerVisuals.box(g, 0, 8, Math.max(6, trackW * ratio), 6, 3, TownwhisperTheme.ACCENT_COLOR);
             var thumbX:Number = Math.max(7, Math.min(trackW - 7, trackW * ratio));
-            g.lineStyle(2, uint(pal.panel), 1);
-            g.beginFill(TownwhisperTheme.GOLD_COLOR, 1);
-            g.drawCircle(thumbX, 11, 7);
+            g.lineStyle(2, TownwhisperTheme.SHELL, .9);
+            g.beginFill(0xFFFFFF, 1);
+            g.drawCircle(thumbX, 11, 7.5);
             g.endFill();
             g.lineStyle();
             trackHit.addEventListener(MouseEvent.CLICK, function(e:MouseEvent):void {
@@ -254,19 +306,19 @@ package
             card.buttonMode = true;
             card.mouseChildren = false;
             var g:Graphics = card.graphics;
-            g.lineStyle(selected ? 2 : 1, selected ? TownwhisperTheme.GOLD_COLOR : TownwhisperTheme.DIVIDER_COLOR, selected ? .95 : .42);
-            g.beginFill(uint(TownwhisperTheme.SURFACE), .95);
+            g.lineStyle(selected ? 2 : 1, selected ? TownwhisperTheme.ACCENT_COLOR : 0xD7D0C2, selected ? 1 : .8);
+            g.beginFill(TownwhisperTheme.CARD_LIGHT, 1);
             g.drawRoundRect(0, 0, w, h, 12);
             g.endFill();
             g.lineStyle();
 
             var swW:Number = (w - 14) / 3;
             MessengerVisuals.box(g, 7, 7, swW - 2, 16, 4, uint(look.shell));
-            MessengerVisuals.box(g, 7 + swW, 7, swW - 2, 16, 4, uint(look.surface));
+            MessengerVisuals.box(g, 7 + swW, 7, swW - 2, 16, 4, uint(look.cardLight));
             MessengerVisuals.box(g, 7 + swW * 2, 7, swW, 16, 4, uint(look.accent));
 
             var tf:TextField = MessengerVisuals.label(card, title, 7, 27, w - 14, 12,
-                selected ? TownwhisperTheme.GOLD_COLOR : TownwhisperTheme.INK_COLOR, false, selected);
+                selected ? TownwhisperTheme.SHELL : TownwhisperTheme.CARD_LIGHT_INK, false, selected);
             MessengerVisuals.fit(tf, title);
             if (onSelect != null)
                 card.addEventListener(MouseEvent.CLICK, function(e:MouseEvent):void { onSelect(themeId); });
@@ -280,9 +332,9 @@ package
             var pill:Sprite = new Sprite();
             pill.x = x;
             pill.y = y;
-            MessengerVisuals.box(pill.graphics, 0, 0, w, h, Math.min(12, h * .5), tint);
+            MessengerVisuals.box(pill.graphics, 0, 0, w, h, h * .5, tint);
             owner.addChild(pill);
-            var tf:TextField = centerLabel(pill, label, w, h, 11, inkColor, false);
+            var tf:TextField = centerLabel(pill, label, w, h, 11, inkColor, true);
             MessengerVisuals.fit(tf, label);
             return pill;
         }
@@ -290,11 +342,14 @@ package
         public static function confirmBar(owner:Sprite, x:Number, y:Number, w:Number, promptText:String,
                                           confirmLabel:String, onConfirm:Function, onCancel:Function):void
         {
-            drawCard(owner, x, y, w, 66, 12, TownwhisperTheme.ERROR_COLOR);
-            MessengerVisuals.fit(MessengerVisuals.label(owner, promptText, x + 10, y + 7, w - 20, 12, TownwhisperTheme.ERROR_COLOR), promptText);
+            owner.graphics.lineStyle(1.2, TownwhisperTheme.ERROR_ON_LIGHT, .85);
+            MessengerVisuals.box(owner.graphics, x, y, w, 68, 12, TownwhisperTheme.ERROR_LIGHT_BG);
+            owner.graphics.lineStyle();
+            MessengerVisuals.fit(MessengerVisuals.label(owner, promptText, x + 10, y + 8, w - 20, 12, TownwhisperTheme.ERROR_ON_LIGHT, false, true), promptText);
             var bw:int = Math.floor((w - 28) / 2);
-            primaryButton(owner, x + 10, y + 32, bw, 26, confirmLabel, onConfirm);
-            ghostButton(owner, x + 18 + bw, y + 32, bw, 26, "Отмена", onCancel, false);
+            var delBtn:Sprite = TownwhisperTheme.button(owner, x + 10, y + 34, bw, 26, onConfirm, true, TownwhisperTheme.ERROR_ON_LIGHT, 9);
+            centerLabel(delBtn, confirmLabel, bw, 26, 12, 0xFFFFFF, true);
+            lightGhostButton(owner, x + 18 + bw, y + 34, bw, 26, "Отмена", onCancel, false);
         }
 
         public static function moodRu(raw:String):String
@@ -322,8 +377,8 @@ package
             return map.hasOwnProperty(k) ? String(map[k]) : (raw || "Запись");
         }
 
-        private static function centerLabel(owner:Sprite, text:String, w:Number, h:Number,
-                                            size:int, color:uint, bold:Boolean):TextField
+        public static function centerLabel(owner:Sprite, text:String, w:Number, h:Number,
+                                           size:int, color:uint, bold:Boolean):TextField
         {
             var tf:TextField = MessengerVisuals.label(owner, "", 3, Math.max(1, Math.round((h - (size + 5)) * .5)), w - 6, size, color, false, bold);
             var fmt:TextFormat = tf.defaultTextFormat;

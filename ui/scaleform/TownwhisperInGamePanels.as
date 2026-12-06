@@ -204,23 +204,25 @@ package
         {
             if (state == "loading")
             {
-                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 40, 12, TownwhisperTheme.GOLD_COLOR);
-                MessengerVisuals.fit(MessengerVisuals.label(content, "", 24, y + 11, PHONE_W - 48, 12, TownwhisperTheme.GOLD_COLOR),
+                TownwhisperComponents.drawLightCard(content, 12, y, PHONE_W - 24, 40, 12, TownwhisperTheme.ACCENT_COLOR);
+                MessengerVisuals.fit(MessengerVisuals.label(content, "", 24, y + 11, PHONE_W - 48, 12, TownwhisperTheme.SHELL, false, true),
                                      msg || "Загрузка данных…");
                 return y + 48;
             }
             if (state == "error")
             {
-                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 78, 14, TownwhisperTheme.ERROR_COLOR);
-                MessengerVisuals.label(content, msg || "Ошибка связи с сервером.", 24, y + 10, PHONE_W - 48, 12, TownwhisperTheme.ERROR_COLOR, true);
+                content.graphics.lineStyle(1, TownwhisperTheme.ERROR_ON_LIGHT, .85);
+                MessengerVisuals.box(content.graphics, 12, y, PHONE_W - 24, 78, 14, TownwhisperTheme.ERROR_LIGHT_BG);
+                content.graphics.lineStyle();
+                MessengerVisuals.label(content, msg || "Ошибка связи с сервером.", 24, y + 10, PHONE_W - 48, 12, TownwhisperTheme.ERROR_ON_LIGHT, true, true);
                 if (lastRetry != null)
                     TownwhisperComponents.primaryButton(content, 24, y + 42, 118, 28, "Повторить", lastRetry);
                 return y + 86;
             }
             if (msg)
             {
-                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 32, 11, TownwhisperTheme.GOLD_COLOR, .88);
-                MessengerVisuals.fit(MessengerVisuals.label(content, "", 24, y + 7, PHONE_W - 48, 11, TownwhisperTheme.GOLD_COLOR), msg);
+                TownwhisperComponents.drawLightCard(content, 12, y, PHONE_W - 24, 32, 11, TownwhisperTheme.ACCENT_COLOR);
+                MessengerVisuals.fit(MessengerVisuals.label(content, "", 24, y + 7, PHONE_W - 48, 11, TownwhisperTheme.SHELL, false, true), msg);
                 return y + 38;
             }
             return y;
@@ -295,33 +297,33 @@ package
                 card.x = 12; card.y = y;
                 content.addChild(card);
 
-                // Author avatar initial + name + mood pill
                 var initial:String = author ? author.substr(0, 1).toUpperCase() : "S";
-                MessengerVisuals.box(card.graphics, 12, 10, 28, 28, 14, TownwhisperTheme.ACCENT_COLOR);
-                var initTf:TextField = MessengerVisuals.label(card, initial, 12, 14, 28, 13, TownwhisperTheme.INK_ON_ACCENT, false, true);
+                var initTf:TextField = MessengerVisuals.label(card, initial, 12, 14, 28, 13, 0xFFFFFF, false, true);
                 initTf.defaultTextFormat.align = "center";
                 initTf.setTextFormat(initTf.defaultTextFormat);
 
-                MessengerVisuals.fit(MessengerVisuals.label(card, "", 48, 9, 174, 13, TownwhisperTheme.INK_COLOR, false, true), author);
-                TownwhisperComponents.statusPill(card, 232, 10, 92, 20, moodLabel, uint(pal.field), TownwhisperTheme.GOLD_COLOR);
+                MessengerVisuals.fit(MessengerVisuals.label(card, "", 48, 9, 174, 13, TownwhisperTheme.CARD_LIGHT_INK, false, true), author);
+                TownwhisperComponents.statusPill(card, 232, 10, 92, 20, moodLabel, 0xEAE4D8, TownwhisperTheme.SHELL);
 
-                var bodyField:TextField = MessengerVisuals.label(card, bodyTxt, 12, 44, PHONE_W - 48, 12, TownwhisperTheme.INK_COLOR, true);
+                var bodyField:TextField = MessengerVisuals.label(card, bodyTxt, 12, 44, PHONE_W - 48, 12, TownwhisperTheme.CARD_LIGHT_INK, true);
                 var bodyH:Number = Math.min(64, Math.max(22, bodyField.height));
                 bodyField.autoSize = "none";
                 bodyField.height = bodyH;
 
                 var footerY:Number = 48 + bodyH;
-                MessengerVisuals.divider(card, footerY, 12, PHONE_W - 36);
                 var cardH:Number = footerY + 36;
-                TownwhisperComponents.drawCard(card, 0, 0, PHONE_W - 24, cardH, 14);
-                // Re-paint avatar dot on top of card background
-                MessengerVisuals.box(card.graphics, 12, 10, 28, 28, 14, TownwhisperTheme.ACCENT_COLOR);
+                TownwhisperComponents.drawLightCard(card, 0, 0, PHONE_W - 24, cardH, 14);
+                MessengerVisuals.box(card.graphics, 12, 10, 28, 28, 14, TownwhisperTheme.SHELL);
+                card.graphics.lineStyle(1, 0xDCD5C7, .85);
+                card.graphics.moveTo(12, footerY);
+                card.graphics.lineTo(PHONE_W - 36, footerY);
+                card.graphics.lineStyle();
 
                 (function(targetPid:String, lk:String, cc:String, fy:Number, ownerCard:Sprite):void {
-                    TownwhisperComponents.ghostButton(ownerCard, 12, fy + 5, 76, 26, "♥  " + lk, function():void {
+                    TownwhisperComponents.lightGhostButton(ownerCard, 12, fy + 5, 76, 26, "♥  " + lk, function():void {
                         CommunicationManager.PostServerCommand("townwhisper.feed", "like", targetPid);
                     });
-                    TownwhisperComponents.ghostButton(ownerCard, 94, fy + 5, 118, 26, "Комм · " + cc, function():void {
+                    TownwhisperComponents.lightGhostButton(ownerCard, 94, fy + 5, 118, 26, "Комм · " + cc, function():void {
                         CommunicationManager.PostServerCommand("townwhisper.feed", "comments", targetPid);
                     });
                 })(pid, likes, commCount, footerY, card);
@@ -451,13 +453,13 @@ package
                 (function(targetSid:String, nm:String, frVal:Number, roVal:Number, mTxt:String, rowY:int):void {
                     var row:Sprite = TownwhisperTheme.button(content, 12, rowY, PHONE_W - 24, 58, function():void {
                         CommunicationManager.PostServerCommand("townwhisper.tree", "open_sim", targetSid);
-                    }, false, TownwhisperTheme.SURFACE, 14);
+                    }, false, TownwhisperTheme.CARD_LIGHT, 14);
                     MessengerVisuals.portrait(row, targetSid, 9, 9, 40);
-                    MessengerVisuals.fit(MessengerVisuals.label(row, "", 58, 7, 178, 14, TownwhisperTheme.INK_COLOR, false, true), nm);
-                    TownwhisperComponents.statusPill(row, 236, 7, 74, 18, mTxt, uint(pal.field), TownwhisperTheme.MUTED_COLOR);
-                    MessengerVisuals.label(row, "›", 314, 18, 16, 18, TownwhisperTheme.GOLD_COLOR);
-                    drawMiniMeter(row, 58, 34, "Др", frVal, 0x7FC8AA);
-                    drawMiniMeter(row, 186, 34, "Рм", roVal, 0xE296AA);
+                    MessengerVisuals.fit(MessengerVisuals.label(row, "", 58, 7, 178, 14, TownwhisperTheme.CARD_LIGHT_INK, false, true), nm);
+                    TownwhisperComponents.statusPill(row, 236, 7, 74, 18, mTxt, 0xEAE4D8, TownwhisperTheme.SHELL);
+                    MessengerVisuals.label(row, "›", 314, 18, 16, 18, TownwhisperTheme.SHELL);
+                    drawMiniMeter(row, 58, 34, "Др", frVal, 0x2D9E78);
+                    drawMiniMeter(row, 186, 34, "Рм", roVal, 0xD15685);
                 })(sid, sname, fr, ro, moodRuTxt, y);
                 y += 64;
             }
@@ -465,14 +467,14 @@ package
 
         private function drawMiniMeter(owner:Sprite, x:Number, y:Number, tag:String, value:Number, tint:uint):void
         {
-            MessengerVisuals.label(owner, tag, x, y - 3, 24, 10, TownwhisperTheme.MUTED_COLOR);
+            MessengerVisuals.label(owner, tag, x, y - 3, 24, 10, TownwhisperTheme.CARD_LIGHT_MUTED);
             var track:Shape = new Shape();
-            MessengerVisuals.box(track.graphics, x + 22, y + 2, 64, 5, 3, TownwhisperTheme.FIELD);
+            MessengerVisuals.box(track.graphics, x + 22, y + 2, 64, 5, 3, 0xDDD6C8);
             var pct:Number = Math.min(1, Math.abs(value) / 100);
             if (pct > 0)
-                MessengerVisuals.box(track.graphics, x + 22, y + 2, Math.max(4, pct * 64), 5, 3, value < 0 ? TownwhisperTheme.ERROR_COLOR : tint);
+                MessengerVisuals.box(track.graphics, x + 22, y + 2, Math.max(4, pct * 64), 5, 3, value < 0 ? TownwhisperTheme.ERROR_ON_LIGHT : tint);
             owner.addChild(track);
-            MessengerVisuals.label(owner, (value > 0 ? "+" : "") + String(Math.round(value)), x + 90, y - 3, 30, 10, TownwhisperTheme.INK_COLOR);
+            MessengerVisuals.label(owner, (value > 0 ? "+" : "") + String(Math.round(value)), x + 90, y - 3, 30, 10, TownwhisperTheme.CARD_LIGHT_INK);
         }
 
         // ==================== 3. CHARACTER STUDIO (sim_studio_v1) ====================
@@ -551,7 +553,7 @@ package
                     ["flirt_openness", "Открытость флирту"],
                     ["autonomy_drive", "Инициативность"]
                 ];
-                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, sliderDefs.length * 52 + 12, 14);
+                TownwhisperComponents.drawLightCard(content, 12, y, PHONE_W - 24, sliderDefs.length * 52 + 12, 14);
                 var sy:int = y + 8;
                 for (var s:int = 0; s < sliderDefs.length; s++)
                 {
@@ -560,7 +562,7 @@ package
                     (function(k:String, lbl:String, cur:int, rowY:int):void {
                         TownwhisperComponents.rangeSlider(content, 24, rowY, PHONE_W - 48, lbl, cur, 0, 100, 5, "", function(nxt:int):void {
                             CommunicationManager.PostServerCommand("townwhisper.sim_profile", "set", simId, k, String(nxt));
-                        });
+                        }, true);
                     })(sKey, sliderDefs[s][1], sVal, sy);
                     sy += 52;
                 }
@@ -667,20 +669,20 @@ package
                 });
                 y += 42;
 
-                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 168, 14);
+                TownwhisperComponents.drawLightCard(content, 12, y, PHONE_W - 24, 168, 14);
                 TownwhisperComponents.rangeSlider(content, 24, y + 10, PHONE_W - 48, "Длительность (фикс)", durSec, 3, 30, 1, "с", function(v:int):void {
                     CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "bubble_duration_sec", String(v));
-                });
+                }, true);
                 TownwhisperComponents.rangeSlider(content, 24, y + 62, PHONE_W - 48, "Масштаб шрифта", fontScale, 85, 130, 5, "%", function(v:int):void {
                     CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "font_scale", String(v));
-                });
+                }, true);
                 TownwhisperComponents.rangeSlider(content, 24, y + 114, PHONE_W - 48, "Непрозрачность", opacity, 70, 100, 2, "%", function(v:int):void {
                     CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "bubble_opacity", String(v));
-                });
+                }, true);
                 y += 178;
 
-                TownwhisperComponents.drawCard(content, 12, y, PHONE_W - 24, 48, 14);
-                MessengerVisuals.label(content, "Внутренние мысли симов", 24, y + 14, 240, 13, TownwhisperTheme.INK_COLOR);
+                TownwhisperComponents.drawLightCard(content, 12, y, PHONE_W - 24, 48, 14);
+                MessengerVisuals.label(content, "Внутренние мысли симов", 24, y + 14, 240, 13, TownwhisperTheme.CARD_LIGHT_INK, false, true);
                 TownwhisperComponents.toggleSwitch(content, PHONE_W - 68, y + 12, showThoughts, function(on:Boolean):void {
                     CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "show_thoughts", on ? "1" : "0");
                 });
@@ -858,21 +860,21 @@ package
                 // Timeline node dot
                 MessengerVisuals.box(content.graphics, 17, y + 14, 10, 10, 10, pinned ? TownwhisperTheme.GOLD_COLOR : TownwhisperTheme.ACCENT_COLOR);
 
-                TownwhisperComponents.drawCard(content, 36, y, PHONE_W - 48, 88, 14, pinned ? TownwhisperTheme.GOLD_COLOR : 0);
+                TownwhisperComponents.drawLightCard(content, 36, y, PHONE_W - 48, 88, 14, pinned ? TownwhisperTheme.GOLD_COLOR : 0);
                 TownwhisperComponents.statusPill(content, 46, y + 8, 92, 20,
-                    (pinned ? "★ " : "") + mkind, uint(pal.field), pinned ? TownwhisperTheme.GOLD_COLOR : TownwhisperTheme.MUTED_COLOR);
+                    (pinned ? "★ " : "") + mkind, 0xEAE4D8, pinned ? 0x9A661A : TownwhisperTheme.SHELL);
 
                 (function(targetMid:String, curPin:Boolean, rowY:int):void {
-                    TownwhisperComponents.iconButton(content, PHONE_W - 82, rowY + 6, 26, curPin ? "★" : "☆", function():void {
+                    TownwhisperComponents.lightGhostButton(content, PHONE_W - 82, rowY + 6, 26, 26, curPin ? "★" : "☆", function():void {
                         CommunicationManager.PostServerCommand("townwhisper.memory", "pin", simId, targetMid + ":" + (curPin ? "0" : "1"));
                     }, curPin);
-                    TownwhisperComponents.iconButton(content, PHONE_W - 50, rowY + 6, 26, "×", function():void {
+                    TownwhisperComponents.lightGhostButton(content, PHONE_W - 50, rowY + 6, 26, 26, "×", function():void {
                         memoryConfirmId = targetMid;
                         renderMemory(fields);
                     }, false);
                 })(mid, pinned, y);
 
-                var sumField:TextField = MessengerVisuals.label(content, summary, 46, y + 34, PHONE_W - 68, 12, TownwhisperTheme.INK_COLOR, true);
+                var sumField:TextField = MessengerVisuals.label(content, summary, 46, y + 34, PHONE_W - 68, 12, TownwhisperTheme.CARD_LIGHT_INK, true);
                 sumField.autoSize = "none";
                 sumField.height = 46;
                 y += 96;
@@ -1039,10 +1041,9 @@ package
         // ==================== INPUT HELPER ====================
         private function addInputBox(x:int, y:int, w:int, h:int, placeholder:String, maxChars:int, multiline:Boolean = false):TextField
         {
-            var pal:Object = TownwhisperTheme.palette;
             var box:Shape = new Shape();
-            box.graphics.lineStyle(1, uint(pal.divider), .58);
-            box.graphics.beginFill(uint(pal.field), .98);
+            box.graphics.lineStyle(1, 0xDCD5C7, .9);
+            box.graphics.beginFill(TownwhisperTheme.CARD_LIGHT, 1);
             box.graphics.drawRoundRect(x, y, w, h, 10, 10);
             box.graphics.endFill();
             content.addChild(box);
@@ -1054,13 +1055,13 @@ package
             tf.wordWrap = multiline;
             tf.maxChars = maxChars;
             tf.embedFonts = true;
-            tf.defaultTextFormat = new TextFormat("$TextFont", 12, TownwhisperTheme.INK_COLOR);
+            tf.defaultTextFormat = new TextFormat("$TextFont", 12, TownwhisperTheme.CARD_LIGHT_INK);
             tf.text = "";
             content.addChild(tf);
 
             if (placeholder && !multiline)
             {
-                var ph:TextField = MessengerVisuals.label(content, placeholder, x + 8, y + 6, w - 16, 12, TownwhisperTheme.MUTED_COLOR);
+                var ph:TextField = MessengerVisuals.label(content, placeholder, x + 8, y + 6, w - 16, 12, TownwhisperTheme.CARD_LIGHT_MUTED);
                 tf.addEventListener(Event.CHANGE, function(e:Event):void { ph.visible = !tf.text; });
             }
 

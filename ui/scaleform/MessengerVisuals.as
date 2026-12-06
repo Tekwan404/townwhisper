@@ -23,7 +23,7 @@ package
         public static function get INK():uint { return TownwhisperTheme.INK_COLOR; }
         public static function get MUTED():uint { return TownwhisperTheme.MUTED_COLOR; }
         public static function get ACCENT():uint { return TownwhisperTheme.ACCENT_COLOR; }
-        public static const MINT:uint = 0x8FE0AE;
+        public static const MINT:uint = 0x58DEC9;
         public static const ERROR:uint = 0x542F38;
         public static function get LINE():uint { return TownwhisperTheme.DIVIDER_COLOR; }
         public static function get AMBER():uint { return TownwhisperTheme.GOLD_COLOR; }
@@ -32,10 +32,10 @@ package
         {
             var g:Graphics = owner.graphics;
             var light:Matrix = new Matrix();
-            light.createGradientBox(WIDTH, HEIGHT, Math.PI * .44);
+            light.createGradientBox(WIDTH, HEIGHT, Math.PI * .46);
             g.beginGradientFill(GradientType.LINEAR, TownwhisperTheme.palette.gradient,
                                 [1, 1, 1], [0, 115, 255], light);
-            g.drawRoundRect(0, 0, WIDTH, HEIGHT, 28);
+            g.drawRoundRect(0, 0, WIDTH, HEIGHT, 24);
             g.endFill();
         }
 
@@ -43,7 +43,7 @@ package
         {
             var line:Shape = new Shape();
             var g:Graphics = line.graphics;
-            g.lineStyle(1, LINE, .42);
+            g.lineStyle(1, LINE, .38);
             g.moveTo(left, y);
             g.lineTo(right, y);
             owner.addChild(line);
@@ -95,12 +95,12 @@ package
             holder.x = x; holder.y = y;
             holder.mouseEnabled = holder.mouseChildren = false;
             owner.addChild(holder);
-            holder.graphics.beginFill(TownwhisperTheme.FIELD);
+            holder.graphics.beginFill(0x2B3B5C);
             holder.graphics.drawCircle(size / 2, size / 2, size / 2);
             holder.graphics.endFill();
-            holder.graphics.beginFill(MUTED, .55);
-            holder.graphics.drawCircle(size / 2, size * .37, size * .14);
-            holder.graphics.drawRoundRect(size * .25, size * .57, size * .50, size * .27, size * .20);
+            holder.graphics.beginFill(0x9EB0CE, .75);
+            holder.graphics.drawCircle(size / 2, size * .37, size * .15);
+            holder.graphics.drawRoundRect(size * .24, size * .56, size * .52, size * .28, size * .20);
             holder.graphics.endFill();
             try
             {
@@ -143,15 +143,21 @@ package
             CommunicationManager.PostServerCommand("townwhisper.speech_status", "hud-portrait-unavailable");
         }
 
-        public static function animate(owner:Sprite, rise:Number = 4):void
+        public static function animate(owner:Sprite, rise:Number = 10):void
         {
+            if (!TownwhisperTheme.effectsEnabled)
+            {
+                owner.alpha = 1;
+                return;
+            }
             var restingY:Number = owner.y;
-            owner.alpha = .55;
+            owner.alpha = .4;
             owner.y += rise;
-            var timer:Timer = new Timer(25, 6);
+            // ~168ms smooth ease-out slide-up (6 steps x 28ms), non-blocking
+            var timer:Timer = new Timer(28, 6);
             timer.addEventListener(TimerEvent.TIMER, function(e:TimerEvent):void {
                 var remaining:Number = 1 - timer.currentCount / 6;
-                owner.alpha = 1 - .45 * remaining * remaining;
+                owner.alpha = 1 - .6 * remaining * remaining;
                 owner.y = restingY + rise * remaining * remaining;
             });
             timer.start();
@@ -166,7 +172,7 @@ package
 
         public static function gearIcon(g:Graphics):void
         {
-            var c:uint = TownwhisperTheme.MUTED_COLOR;
+            var c:uint = 0xF5F7FA;
             g.lineStyle(1.8, c, 1, true);
             g.drawCircle(16, 16, 5.5);
             g.drawCircle(16, 16, 2.2);
