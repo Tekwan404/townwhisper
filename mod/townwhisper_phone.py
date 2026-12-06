@@ -160,12 +160,12 @@ def phone_home(page: str = "", _connection=None):
     actor = services.active_sim_info()
     if actor is None:
         return
-    if page in ("feed", "tree", "sim", "coop", "ui_config"):
+    if page in ("feed", "tree", "sim", "coop", "ui_config", "memory"):
         _navigation += 1
         close_appearance()
         from townwhisper_profile import close_profile
         from townwhisper_thread import close_thread
-        from townwhisper_ingame_ui import cmd_coop, cmd_feed, cmd_sim_profile, cmd_tree, cmd_ui_config
+        from townwhisper_ingame_ui import cmd_coop, cmd_feed, cmd_memory, cmd_sim_profile, cmd_tree, cmd_ui_config
         close_profile()
         close_thread()
         _phone = None
@@ -180,6 +180,8 @@ def phone_home(page: str = "", _connection=None):
             cmd_coop("open")
         elif page == "ui_config":
             cmd_ui_config("open")
+        elif page == "memory":
+            cmd_memory("open")
         return
     if page not in ("contacts", "settings", "inbox", "badge", "clock", "home"):
         return

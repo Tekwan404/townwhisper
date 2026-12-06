@@ -56,6 +56,10 @@ package
         private static const STYLE_LABELS:Array = ["Обычно", "Шёпот", "Крик", "Мысль"];
         private static var anchor:Sprite;
         private static var card:Sprite;
+        private static var steerBar:ConversationSteerBar;
+        private static var holdPaused:Boolean;
+        private static var holdRemainingMs:Number;
+        private static var expiresStartedAt:Number;
         private static var fade:Timer;
         private static var expires:Timer;
         private static var pending:Array = [];
@@ -1409,12 +1413,17 @@ package
             anchor = new Sprite();
             var canReply:Boolean = !player && /^[0-9a-f]{32}$/.test(continuation);
             anchor.mouseEnabled = false;
-            anchor.mouseChildren = canReply || bubbleMode == "manual";
+            anchor.mouseChildren = true;
             card = new Sprite();
-            card.mouseEnabled = bubbleMode == "manual";
-            if (card.mouseEnabled) card.addEventListener(MouseEvent.CLICK, function(event:MouseEvent):void {
+            card.mouseEnabled = true;
+            holdPaused = false;
+            holdRemainingMs = 0;
+            expiresStartedAt = 0;
+            if (bubbleMode == "manual") card.addEventListener(MouseEvent.CLICK, function(event:MouseEvent):void {
                 if (event.target == card) beginExit();
             });
+            card.addEventListener(MouseEvent.ROLL_OVER, onSpeechHoverIn);
+            card.addEventListener(MouseEvent.ROLL_OUT, onSpeechHoverOut);
             body = MessengerVisuals.label(card, text, 16, 38, bubbleWidth - 32, Math.round(18 * bubbleFont), colors[2], true);
             var textHeight:int = Math.ceil(body.textHeight) + 6;
             body.autoSize = "none";
@@ -1478,6 +1487,27 @@ package
             card.filters = effectsMode == "off" ? [] : [new DropShadowFilter(3, 90, 0x251A2C, effectsMode == "subtle" ? .22 : .43, 12, 12)];
             card.alpha = 0;
             anchor.addChild(card);
+            if (!player)
+            {
+                steerBar = new ConversationSteerBar(
+                    bubbleWidth,
+                    false,
+                    "",
+                    function(pausedNow:Boolean):void {
+                        holdPaused = pausedNow;
+                        if (pausedNow) pauseExpiresTimer();
+                        else resumeExpiresTimer();
+                    },
+                    null,
+                    function():void {
+                        if (canReply) CommunicationManager.PostServerCommand("townwhisper.continue", "r" + continuation);
+                        else CommunicationManager.PostServerCommand("townwhisper.talk");
+                    }
+                );
+                steerBar.x = -bubbleWidth / 2;
+                steerBar.y = 4;
+                anchor.addChild(steerBar);
+            }
             viewport.addChild(anchor);
             CommunicationManager.CallGameService("BindDisplayObject", {
                 displayObject:anchor, objectId:objectId, attachPoint:"BALLOON",
@@ -1499,6 +1529,8 @@ package
             {
                 var lifetime:Number = bubbleMode == "fixed" ? bubbleSeconds * 1000 :
                     Math.min(26000, Math.max(6000, 5200 + text.length * 55));
+                holdRemainingMs = lifetime;
+                expiresStartedAt = new Date().getTime();
                 expires = new Timer(lifetime, 1);
                 expires.addEventListener(TimerEvent.TIMER_COMPLETE, beginExit);
                 expires.start();
@@ -1579,9 +1611,45 @@ package
             if (fade.currentCount == 6) { dismissSpeech(); nextSpeech(); }
         }
 
+        private static function pauseExpiresTimer():void
+        {
+            if (!expires || !expires.running) return;
+            var elapsed:Number = new Date().getTime() - expiresStartedAt;
+            holdRemainingMs = Math.max(1500, holdRemainingMs - elapsed);
+            expires.stop();
+        }
+
+        private static function resumeExpiresTimer():void
+        {
+            if (holdPaused || bubbleMode == "manual" || !expires || expires.running || holdRemainingMs <= 0) return;
+            expires.removeEventListener(TimerEvent.TIMER_COMPLETE, beginExit);
+            expiresStartedAt = new Date().getTime();
+            expires = new Timer(holdRemainingMs, 1);
+            expires.addEventListener(TimerEvent.TIMER_COMPLETE, beginExit);
+            expires.start();
+        }
+
+        private static function onSpeechHoverIn(event:MouseEvent):void
+        {
+            if (bubbleMode != "manual") pauseExpiresTimer();
+        }
+
+        private static function onSpeechHoverOut(event:MouseEvent):void
+        {
+            if (bubbleMode != "manual" && !holdPaused) resumeExpiresTimer();
+        }
+
         private static function dismissSpeech(event:TimerEvent = null):void
         {
             if (!anchor) return;
+            if (card)
+            {
+                card.removeEventListener(MouseEvent.ROLL_OVER, onSpeechHoverIn);
+                card.removeEventListener(MouseEvent.ROLL_OUT, onSpeechHoverOut);
+            }
+            steerBar = null;
+            holdPaused = false;
+            holdRemainingMs = 0;
             if (fade) { fade.stop(); fade.removeEventListener(TimerEvent.TIMER, reveal); fade.removeEventListener(TimerEvent.TIMER, fadeOut); fade = null; }
             if (expires) { expires.stop(); expires.removeEventListener(TimerEvent.TIMER_COMPLETE, beginExit); expires = null; }
             if (revealTimer) { revealTimer.stop(); revealTimer.removeEventListener(TimerEvent.TIMER, typeNext); revealTimer = null; }

@@ -213,7 +213,7 @@ async def load_ui_settings(conn) -> dict[str, Any]:
 async def save_ui_settings(conn, updates: dict[str, Any]) -> dict[str, Any]:
     current = await load_ui_settings(conn)
     clean = dict(current)
-    if updates.get("theme") in ("dusk", "sunrise", "rain"):
+    if updates.get("theme") in ("dusk", "sunrise", "rain", "paper", "contrast"):
         clean["theme"] = updates["theme"]
     if updates.get("dialogue_size") in ("compact", "standard", "wide", "large"):
         clean["dialogue_size"] = updates["dialogue_size"]

@@ -11,7 +11,7 @@ from townwhisper_native_speech import show_game_options
 
 
 APPEARANCE_FIELDS = {
-    "phone_theme": ("dusk", "sunrise", "rain"),
+    "phone_theme": ("dusk", "sunrise", "rain", "paper", "contrast"),
     "phone_size": ("standard", "compact", "large"),
     "bubble_style": ("paper", "night", "contrast"),
 }

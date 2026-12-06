@@ -68,21 +68,27 @@ def _http_json(
 
 class TestScaleformAndBuildArtifacts(unittest.TestCase):
     def test_actionscript_panels_contracts_and_no_remove_children(self):
-        phone_as = (ROOT / "ui" / "scaleform" / "TownwhisperPhoneScreen.as").read_text(encoding="utf-8")
-        panels_as = (ROOT / "ui" / "scaleform" / "TownwhisperInGamePanels.as").read_text(encoding="utf-8")
-        hud_as = (ROOT / "ui" / "scaleform" / "HudConversation.as").read_text(encoding="utf-8")
+        as_dir = ROOT / "ui" / "scaleform"
+        for as_file in as_dir.glob("*.as"):
+            self.assertNotIn(".removeChildren(", as_file.read_text(encoding="utf-8"), as_file.name)
+        phone_as = (as_dir / "TownwhisperPhoneScreen.as").read_text(encoding="utf-8")
+        panels_as = (as_dir / "TownwhisperInGamePanels.as").read_text(encoding="utf-8")
+        hud_as = (as_dir / "HudConversation.as").read_text(encoding="utf-8")
+        theme_as = (as_dir / "TownwhisperTheme.as").read_text(encoding="utf-8")
+        phone_css = (ROOT / "ui" / "phone" / "phone.css").read_text(encoding="utf-8")
 
-        self.assertNotIn(".removeChildren(", phone_as)
         self.assertIn("nativeAppBar", phone_as)
+        self.assertIn("PhoneIsland", phone_as)
         self.assertIn("TownwhisperInGamePanels", phone_as)
         self.assertIn("TownwhisperTheme.palette", panels_as)
-        self.assertIn("feed_v1", panels_as)
-        self.assertIn("tree_v1", panels_as)
-        self.assertIn("sim_studio_v1", panels_as)
-        self.assertIn("coop_v1", panels_as)
-        self.assertIn("ui_config_v1", panels_as)
+        for frame_kind in ("feed_v1", "tree_v1", "sim_studio_v1", "coop_v1", "ui_config_v1", "memory_v1", "island_v1"):
+            self.assertIn(frame_kind, panels_as)
         self.assertIn("dsave", hud_as)
         self.assertIn("dchunk", hud_as)
+        self.assertIn("ConversationSteerBar", hud_as)
+        for theme_id in ("dusk", "sunrise", "rain", "paper", "contrast"):
+            self.assertIn(theme_id, theme_as)
+            self.assertIn(f'[data-theme="{theme_id}"]', phone_css)
 
     def test_compiled_swf_contains_panels_and_five_frames_when_built(self):
         env_swf = os.environ.get("TOWNWHISPER_TEST_SWF")
@@ -97,11 +103,19 @@ class TestScaleformAndBuildArtifacts(unittest.TestCase):
             body = raw[8:]
         for symbol in (
             b"TownwhisperInGamePanels",
+            b"TownwhisperComponents",
+            b"TownwhisperNavigation",
+            b"PhoneIsland",
+            b"ConversationSteerBar",
+            b"InviteSheet",
+            b"TownwhisperFrameAssembler",
             b"feed_v1",
             b"tree_v1",
             b"sim_studio_v1",
             b"coop_v1",
             b"ui_config_v1",
+            b"memory_v1",
+            b"island_v1",
         ):
             self.assertIn(symbol, body, f"{symbol!r} not found in compiled SWF")
 
@@ -156,6 +170,84 @@ class TestDraftsAndAgePolicy(unittest.TestCase):
         self.assertFalse(adult_pair("UNKNOWN", "ADULT"))
         self.assertFalse(adult_pair("", "ADULT"))
         self.assertFalse(adult_pair(None, "YOUNGADULT"))
+
+    def test_chunked_hud_v2_frames_respect_utf8_2046_byte_limit(self):
+        sims4_cmd = types.ModuleType("sims4.commands")
+        sims4_cmd.CommandType = types.SimpleNamespace(Live=1)
+        sims4_cmd.Command = lambda *a, **kw: (lambda fn: fn)
+        sims4_pkg = types.ModuleType("sims4")
+        sims4_pkg.commands = sims4_cmd
+        diag_mod = types.ModuleType("townwhisper_diagnostics")
+        diag_mod.log = lambda *a, **kw: None
+        native_mod = types.ModuleType("townwhisper_native_speech")
+        native_mod.send_widget_frame = lambda *a, **kw: True
+        native_mod.show_native_notice = lambda *a, **kw: True
+        p0_diag = types.ModuleType("phase0_dialogue")
+        p0_diag.read_local_token = lambda: ""
+        p0_diag.show_native_notice = lambda *a, **kw: None
+        p0_diag.sim_name = lambda *a, **kw: "Sim"
+        p0_diag.valid_token = lambda *a, **kw: True
+        p0_wire = types.ModuleType("phase0_wire")
+        p0_wire.request_json = lambda *a, **kw: {}
+        branch_mod = types.ModuleType("townwhisper_branch")
+        branch_mod.current_branch = lambda *a, **kw: None
+        forms_mod = types.ModuleType("townwhisper_forms")
+        forms_mod.service_request = lambda *a, **kw: None
+        sett_mod = types.ModuleType("townwhisper_settings")
+        sett_mod.current = lambda *a, **kw: True
+        sett_mod.load_settings = lambda *a, **kw: {}
+        sett_mod.push_ui_state = lambda *a, **kw: None
+        sett_mod.save_setting = lambda *a, **kw: True
+        sett_mod.sync_ui_to_server = lambda *a, **kw: True
+        with patch.dict(
+            sys.modules,
+            {
+                "alarms": types.ModuleType("alarms"),
+                "clock": types.ModuleType("clock"),
+                "services": types.ModuleType("services"),
+                "sims4": sims4_pkg,
+                "sims4.commands": sims4_cmd,
+                "phase0_dialogue": p0_diag,
+                "phase0_wire": p0_wire,
+                "townwhisper_branch": branch_mod,
+                "townwhisper_diagnostics": diag_mod,
+                "townwhisper_forms": forms_mod,
+                "townwhisper_native_speech": native_mod,
+                "townwhisper_settings": sett_mod,
+            },
+        ):
+            sys.modules.pop("townwhisper_ingame_ui", None)
+            from mod.townwhisper_ingame_ui import chunk_hud_v2_frames
+
+            long_ru = ("Кириллический текст с символами | и % для проверки лимита кадра. " * 70)
+            frames = chunk_hud_v2_frames("memory_v1", 7, "req1", ["101", "Сим", "all", long_ru])
+            self.assertGreater(len(frames), 1)
+            for frame in frames:
+                # frame[1:-1] corresponds to payload byte commands inside Begin..End
+                self.assertLessEqual(len(frame) - 2, 2046)
+        sys.modules.pop("townwhisper_ingame_ui", None)
+
+    def test_ui_settings_accepts_all_five_themes(self):
+        sims4_cmd = types.ModuleType("sims4.commands")
+        sims4_cmd.CommandType = types.SimpleNamespace(Live=1)
+        sims4_cmd.Command = lambda *a, **kw: (lambda fn: fn)
+        sims4_pkg = types.ModuleType("sims4")
+        sims4_pkg.commands = sims4_cmd
+        with patch.dict(
+            sys.modules,
+            {
+                "services": types.ModuleType("services"),
+                "sims4": sims4_pkg,
+                "sims4.commands": sims4_cmd,
+                "townwhisper_native_speech": types.SimpleNamespace(show_game_options=lambda *a: True),
+            },
+        ):
+            sys.modules.pop("townwhisper_settings", None)
+            from mod.townwhisper_settings import valid_value
+
+            for theme_id in ("dusk", "sunrise", "rain", "paper", "contrast"):
+                self.assertTrue(valid_value("phone_theme", theme_id))
+        sys.modules.pop("townwhisper_settings", None)
 
 
 class TestEndToEndServerAndCoop(unittest.TestCase):

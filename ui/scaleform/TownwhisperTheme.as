@@ -14,11 +14,20 @@ package
         private static const GAME_TEXT_FONT:String = "$TextFont";
         private static const PALETTES:Object = {
             dusk: {shell:0x172320, edge:0xA88661, gradient:[0x2B4D48,0x203D3A,0x162D2C],
-                   panel:0x1C3330, surface:0x29443F, field:0x142A27, accent:0x366F62, hover:0x477D70},
+                   panel:0x1C3330, surface:0x29443F, field:0x142A27, accent:0x366F62, hover:0x477D70,
+                   ink:0xFBF4E9, muted:0xD5D0CA, gold:0xF5D29C, err:0xFFA398},
             sunrise: {shell:0x302117, edge:0xDFA16B, gradient:[0x69402D,0x533627,0x382921],
-                      panel:0x432E24, surface:0x573A2E, field:0x33231E, accent:0x8B4F38, hover:0x9D6349},
+                      panel:0x432E24, surface:0x573A2E, field:0x33231E, accent:0x8B4F38, hover:0x9D6349,
+                      ink:0xFBF4E9, muted:0xE4D8CC, gold:0xF5D29C, err:0xFFA398},
             rain: {shell:0x191B2F, edge:0xA89BD3, gradient:[0x3D3A60,0x312F52,0x22253D],
-                   panel:0x2B2C46, surface:0x393B59, field:0x222338, accent:0x575180, hover:0x68608F}
+                   panel:0x2B2C46, surface:0x393B59, field:0x222338, accent:0x575180, hover:0x68608F,
+                   ink:0xFBF4E9, muted:0xD5D0CA, gold:0xF5D29C, err:0xFFA398},
+            paper: {shell:0x2B3A35, edge:0xB88B4E, gradient:[0xF6EFE4,0xEDE3D3,0xE2D5C2],
+                    panel:0xFAF5EC, surface:0xEADFD0, field:0xFFFFFF, accent:0x2E6B5C, hover:0x3C7F6E,
+                    ink:0x1A2521, muted:0x576761, gold:0x8C5818, err:0xB63B30},
+            contrast: {shell:0x050608, edge:0xFFD452, gradient:[0x11151B,0x090C10,0x050608],
+                       panel:0x0C1016, surface:0x171F2A, field:0x07090D, accent:0x00A39A, hover:0x19BDB4,
+                       ink:0xFFFFFF, muted:0xB8C7D9, gold:0xFFD452, err:0xFF6B6B}
         };
         public static var themeId:String = "dusk";
         public static var phoneSize:String = "standard";
@@ -38,6 +47,10 @@ package
         public static function get SURFACE():uint { return palette.surface; }
         public static function get FIELD():uint { return palette.field; }
         public static function get EDGE():uint { return palette.edge; }
+        public static function get INK_COLOR():uint { return uint(palette.ink || INK); }
+        public static function get MUTED_COLOR():uint { return uint(palette.muted || MUTED); }
+        public static function get GOLD_COLOR():uint { return uint(palette.gold || GOLD); }
+        public static function get ERROR_COLOR():uint { return uint(palette.err || ERROR); }
 
         public static function sizeRatio(size:String):Number
         {

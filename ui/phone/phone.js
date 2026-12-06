@@ -14,6 +14,7 @@ const $clock = document.getElementById('clock');
 const $gameMeta = document.getElementById('game-meta');
 const $signal = document.getElementById('signal');
 const $llmPill = document.getElementById('llm-pill');
+const $island = document.getElementById('dynamic-island');
 const $workspace = document.getElementById('workspace');
 const $inspectorTitle = document.getElementById('inspector-title');
 const $inspectorBody = document.getElementById('inspector-body');
@@ -37,12 +38,16 @@ const state = {
   screen: 'home',
   simSubTab: 'behavior',       // behavior | story | diary
   memorySubTab: 'timeline',    // timeline | gossip
-  settingsSubTab: 'ui',        // ui | llm | world
+  settingsSubTab: 'ui',        // ui | theme | world | llm
   treeFilter: 'all',           // all | friendship | romance | rivalry | gossip
+  chatFilter: 'all',           // all | drafts
   memoryFilter: 'all',
   memoryQuery: '',
+  memoryConfirmId: '',
   contactQuery: '',
   speechStyle: 'normal',
+  serverStatus: 'checking',    // connected | checking | offline
+  lastCheckedAt: '',
   session: null,
   selectedSimId: null,
   modelEnabled: false,
@@ -272,7 +277,20 @@ function renderChats() {
   frag.append(search);
 
   const q = state.contactQuery.trim().toLowerCase();
-  for (const c of s.contacts.filter((x) => !q || x.name.toLowerCase().includes(q))) {
+  const filterRow = el('div', 'row-wrap');
+  for (const [fid, flbl] of [['all', 'Все контакты'], ['drafts', 'С черновиками']]) {
+    const fb = el('button', `quick-chip${state.chatFilter === fid ? ' world' : ''}`, flbl);
+    fb.onclick = () => { state.chatFilter = fid; render(); };
+    filterRow.append(fb);
+  }
+  frag.append(filterRow);
+
+  const contacts = s.contacts.filter((x) => {
+    if (q && !x.name.toLowerCase().includes(q)) return false;
+    if (state.chatFilter === 'drafts') return Boolean((state.drafts.get(x.sim_id) || '').trim());
+    return true;
+  });
+  for (const c of contacts) {
     const item = el('button', 'contact-item' + (c.sim_id === state.selectedSimId ? ' selected' : ''));
     const av = el('div', 'avatar', c.name.slice(0, 1).toUpperCase());
     av.dataset.mood = (c.mood || 'fine').toLowerCase();
@@ -287,7 +305,8 @@ function renderChats() {
     bars.append(frBar, roBar);
     info.append(bars);
 
-    item.append(av, info, el('span', 'tag accent', 'Чат'));
+    const hasDraft = Boolean((state.drafts.get(c.sim_id) || '').trim());
+    item.append(av, info, el('span', `tag ${hasDraft ? '' : 'accent'}`, hasDraft ? 'Черновик' : 'Чат'));
     item.onclick = () => { selectContact(c.sim_id); openChat(c.sim_id); };
     frag.append(item);
   }
@@ -338,12 +357,18 @@ async function openChat(simId) {
   } catch (err) { toast(err.message); }
 }
 
-async function sendChatText(contact, text) {
+async function sendChatText(contact, text, retryOpId = null) {
   if (!text || state.pending || !state.session) return;
+  const opId = retryOpId || crypto.randomUUID();
   state.pending = true;
-  state.drafts.set(contact.sim_id, '');
   const list = state.threads.get(contact.sim_id) || [];
-  list.push({ me: true, body: text, style: state.speechStyle });
+  let outMsg = retryOpId ? list.find((m) => m.me && m.opId === opId) : null;
+  if (!outMsg) {
+    outMsg = { me: true, body: text, style: state.speechStyle, opId, deliveryState: 'Отправляется' };
+    list.push(outMsg);
+  } else {
+    outMsg.deliveryState = 'Отправляется';
+  }
   state.threads.set(contact.sim_id, list);
   render();
 
@@ -351,11 +376,13 @@ async function sendChatText(contact, text) {
     const reply = await api('/v1/phone/message', {
       body: {
         session_id: state.session.session_id,
-        operation_id: crypto.randomUUID(),
+        operation_id: opId,
         sim_id: contact.sim_id,
         prompt: text,
       },
     });
+    state.drafts.set(contact.sim_id, '');
+    outMsg.deliveryState = 'Доставлено';
     list.push({
       me: false,
       body: reply.reply,
@@ -371,6 +398,8 @@ async function sendChatText(contact, text) {
     });
     loadMilestones();
   } catch (err) {
+    outMsg.deliveryState = 'Ошибка';
+    outMsg.failedOpId = opId;
     toast(err.message);
   } finally {
     state.pending = false;
@@ -433,8 +462,17 @@ function renderChat() {
     if (msg.style && msg.style !== 'normal') bubble.dataset.style = msg.style;
     wrap.append(bubble);
 
-    if (!msg.me || msg.card) {
+    if (!msg.me || msg.card || msg.deliveryState) {
       const meta = el('div', 'msg-meta');
+      if (msg.me && msg.deliveryState) {
+        const pill = el('span', 'status-pill' + (msg.deliveryState === 'Ошибка' ? ' err' : ''), msg.deliveryState);
+        meta.append(pill);
+        if (msg.deliveryState === 'Ошибка' && msg.failedOpId) {
+          const retryBtn = el('button', 'btn btn-ghost btn-sm', 'Повторить');
+          retryBtn.onclick = () => sendChatText(contact, msg.body, msg.failedOpId);
+          meta.append(retryBtn);
+        }
+      }
       if (!msg.me && msg.world_command?.intent) {
         const wLabel = WORLD_LABELS[msg.world_command.intent] || msg.world_command.intent;
         const extra = msg.world_command.companions?.length ? ` (${msg.world_command.companions.join(', ')})` : '';
@@ -703,6 +741,22 @@ function renderTreeScreen() {
     acts.append(bChat, bSim, bMem);
     detail.append(acts);
     frag.append(detail);
+
+    const compass = el('div', 'card compass-card');
+    compass.append(el('h3', '', 'Компас отношений'));
+    const memCount = state.memories.length;
+    if (memCount < 2) {
+      compass.append(el('p', 'muted', 'Недостаточно подтверждённых исторических записей в Memory V2 для расчёта тренда.'));
+    } else {
+      const positive = state.memories.filter((m) => m.emotion === 'joy' || m.emotion === 'flirt').length;
+      const tense = state.memories.filter((m) => m.emotion === 'anger' || m.emotion === 'sadness').length;
+      const trend = positive > tense ? 'Сближение' : tense > positive ? 'Напряжение' : 'Стабильный баланс';
+      compass.append(
+        el('p', '', `Сейчас: Дружба ${Math.round(c.friendship)} · Романтика ${Math.round(c.romance)}`),
+        el('p', 'muted', `Тренд по ${memCount} записям: ${trend} (+${positive} / −${tense})`)
+      );
+    }
+    frag.append(compass);
   }
   return frag;
 }
@@ -961,16 +1015,33 @@ function renderMemory() {
       } catch (err) { toast(err.message); }
     };
     const delBtn = el('button', 'icon-btn'); delBtn.title = 'Удалить'; delBtn.append(svgIcon('trash'));
-    delBtn.onclick = async () => {
-      try {
-        await api(`/v1/studio/memories/${m.memory_id}?branch_id=${state.session.branch_id}`, { method: 'DELETE' });
-        await loadMemories();
-      } catch (err) { toast(err.message); }
+    delBtn.onclick = () => {
+      state.memoryConfirmId = state.memoryConfirmId === m.memory_id ? '' : m.memory_id;
+      render();
     };
     btns.append(editBtn, pinBtn, delBtn);
     row.append(btns);
     card.append(row, el('div', '', m.summary));
     if (m.thought) card.append(el('div', 'thought-cloud', m.thought));
+    if (state.memoryConfirmId === m.memory_id) {
+      const box = el('div', 'confirm-box');
+      box.append(el('span', 'muted', 'Удалить воспоминание из будущего контекста?'));
+      const crow = el('div', 'row');
+      const okDel = el('button', 'btn btn-sm', 'Удалить');
+      okDel.onclick = async () => {
+        try {
+          await api(`/v1/studio/memories/${m.memory_id}?branch_id=${state.session.branch_id}`, { method: 'DELETE' });
+          state.memoryConfirmId = '';
+          toast('Удалено из памяти V2');
+          await loadMemories();
+        } catch (err) { toast(err.message); }
+      };
+      const cancelDel = el('button', 'btn btn-ghost btn-sm', 'Отмена');
+      cancelDel.onclick = () => { state.memoryConfirmId = ''; render(); };
+      crow.append(okDel, cancelDel);
+      box.append(crow);
+      card.append(box);
+    }
     frag.append(card);
   }
   return frag;
@@ -1074,7 +1145,12 @@ function renderSettings() {
     loadRuntimeAndUi();
   }
   const seg = el('div', 'seg');
-  for (const [id, lbl] of [['ui', 'Интерфейс и таймеры'], ['llm', 'Нейросеть (LLM)'], ['world', 'Мир и моды']]) {
+  for (const [id, lbl] of [
+    ['ui', 'Таймеры'],
+    ['theme', 'Тема телефона'],
+    ['world', 'Мир'],
+    ['llm', 'Сервер LLM'],
+  ]) {
     const b = el('button', state.settingsSubTab === id ? 'active' : '', lbl);
     b.onclick = () => { state.settingsSubTab = id; render(); };
     seg.append(b);
@@ -1094,18 +1170,27 @@ function renderSettings() {
     r.append(cb); return r;
   };
 
-  if (state.settingsSubTab === 'ui') {
+  if (state.settingsSubTab === 'ui' || state.settingsSubTab === 'theme') {
     const card = el('div', 'card');
-    card.append(el('h3', '', 'Оформление, размеры окон и таймеры облачков'));
-
-    const tGrid = el('div', 'preset-grid');
-    for (const [id, label, desc] of [['dusk', 'Сумерки', 'Хвоя и латунь'], ['sunrise', 'Рассвет', 'Светлая бумага'], ['rain', 'Дождь', 'Графит и сланец']]) {
-      const b = el('button', 'preset-btn' + (u.theme === id ? ' active' : ''));
-      b.append(el('strong', '', label), el('span', '', desc));
-      b.onclick = () => { u.theme = id; applyUiSettings(); render(); };
-      tGrid.append(b);
+    if (state.settingsSubTab === 'theme') {
+      card.append(el('h3', '', 'Внешний вид телефона (5 тем)'));
+      const tGrid = el('div', 'preset-grid');
+      for (const [id, label, desc] of [
+        ['dusk', 'Сумерки', 'Хвоя и латунь'],
+        ['sunrise', 'Рассвет', 'Светлая бумага'],
+        ['rain', 'Дождь', 'Графит и сланец'],
+        ['paper', 'Бумага', 'Тёплый лист и чернила'],
+        ['contrast', 'Контраст', 'Высокая читаемость'],
+      ]) {
+        const b = el('button', 'preset-btn' + (u.theme === id ? ' active' : ''));
+        b.append(el('strong', '', label), el('span', '', desc));
+        b.onclick = () => { u.theme = id; applyUiSettings(); render(); };
+        tGrid.append(b);
+      }
+      card.append(tGrid);
+    } else {
+      card.append(el('h3', '', 'Размеры окон и таймеры облачков'));
     }
-    card.append(tGrid);
 
     const mkSelect = (label, val, opts, onChange) => {
       const w = el('label', 'field', label);
@@ -1115,60 +1200,65 @@ function renderSettings() {
       w.append(s); return w;
     };
 
-    card.append(
-      mkSelect('Размер окон диалогов и телефона', u.dialogue_size, [
-        ['compact', 'Компактный (380px / облачко 260px)'],
-        ['standard', 'Стандартный (432px / облачко 315px)'],
-        ['wide', 'Широкий (510px / облачко 385px)'],
-        ['large', 'Крупный (580px / облачко 445px)'],
-      ], (v) => { u.dialogue_size = v; }),
-      mkSelect('Таймер исчезновения облачков в игре', u.bubble_duration_mode, [
-        ['auto', 'Автоматически по длине текста (6–26 сек)'],
-        ['fixed', 'Фиксированное время (задаётся ниже)'],
-        ['manual', 'Не скрывать — закрывать кликом вручную'],
-      ], (v) => { u.bubble_duration_mode = v; })
-    );
+    if (state.settingsSubTab === 'theme') {
+      card.append(
+        mkSelect('Размер окон диалогов и телефона', u.dialogue_size, [
+          ['compact', 'Компактный (380px / облачко 260px)'],
+          ['standard', 'Стандартный (432px / облачко 315px)'],
+          ['wide', 'Широкий (510px / облачко 385px)'],
+          ['large', 'Крупный (580px / облачко 445px)'],
+        ], (v) => { u.dialogue_size = v; }),
+        mkSelect('Эффекты эмоций в облачках', u.effects_mode, [
+          ['full', 'Полные эффекты и анимации'],
+          ['subtle', 'Деликатные (без тряски)'],
+          ['off', 'Отключить эффекты'],
+        ], (v) => { u.effects_mode = v; })
+      );
+    } else {
+      card.append(
+        mkSelect('Таймер исчезновения облачков в игре', u.bubble_duration_mode, [
+          ['auto', 'Автоматически по длине текста (6–26 сек)'],
+          ['fixed', 'Фиксированное время (задаётся ниже)'],
+          ['manual', 'Не скрывать — закрывать кликом вручную'],
+        ], (v) => { u.bubble_duration_mode = v; })
+      );
 
-    if (u.bubble_duration_mode === 'fixed') {
-      const r = el('div', 'slider-row');
-      const vTag = el('span', 'tag', `${u.bubble_duration_sec} сек`);
-      const h = el('div', 'row'); h.append(el('span', 'muted', 'Длительность показа облачка'), vTag);
-      const rng = el('input'); rng.type = 'range'; rng.min = '3'; rng.max = '30'; rng.value = String(u.bubble_duration_sec);
-      rng.oninput = () => { u.bubble_duration_sec = Number(rng.value); vTag.textContent = `${rng.value} сек`; };
-      r.append(h, rng); card.append(r);
+      if (u.bubble_duration_mode === 'fixed') {
+        const r = el('div', 'slider-row');
+        const vTag = el('span', 'tag', `${u.bubble_duration_sec} сек`);
+        const h = el('div', 'row'); h.append(el('span', 'muted', 'Длительность показа облачка'), vTag);
+        const rng = el('input'); rng.type = 'range'; rng.min = '3'; rng.max = '30'; rng.value = String(u.bubble_duration_sec);
+        rng.oninput = () => { u.bubble_duration_sec = Number(rng.value); vTag.textContent = `${rng.value} сек`; };
+        r.append(h, rng); card.append(r);
+      }
+
+      const fRow = el('div', 'slider-row');
+      const fTag = el('span', 'tag', `${u.font_scale}%`);
+      const fH = el('div', 'row'); fH.append(el('span', 'muted', 'Масштаб шрифта'), fTag);
+      const fRng = el('input'); fRng.type = 'range'; fRng.min = '85'; fRng.max = '130'; fRng.step = '5'; fRng.value = String(u.font_scale);
+      fRng.oninput = () => { u.font_scale = Number(fRng.value); fTag.textContent = `${fRng.value}%`; applyUiSettings(); };
+      fRow.append(fH, fRng);
+
+      const oRow = el('div', 'slider-row');
+      const oTag = el('span', 'tag', `${u.bubble_opacity}%`);
+      const oH = el('div', 'row'); oH.append(el('span', 'muted', 'Непрозрачность облачков'), oTag);
+      const oRng = el('input'); oRng.type = 'range'; oRng.min = '70'; oRng.max = '100'; oRng.step = '2'; oRng.value = String(u.bubble_opacity);
+      oRng.oninput = () => { u.bubble_opacity = Number(oRng.value); oTag.textContent = `${oRng.value}%`; };
+      oRow.append(oH, oRng);
+
+      card.append(
+        fRow,
+        oRow,
+        mkSelect('Позиция кнопки TownWhisper в игре', u.hud_position, [
+          ['mid_left', 'Слева по центру'],
+          ['top_left', 'Слева сверху'],
+          ['bottom_left', 'Слева снизу'],
+          ['top_right', 'Справа сверху'],
+          ['hidden', 'Скрыть кнопку (только Ctrl+Shift+T)'],
+        ], (v) => { u.hud_position = v; }),
+        mkToggle('Показывать облако внутренних мыслей сима', u.show_thoughts, (v) => { u.show_thoughts = v; applyUiSettings(); })
+      );
     }
-
-    const fRow = el('div', 'slider-row');
-    const fTag = el('span', 'tag', `${u.font_scale}%`);
-    const fH = el('div', 'row'); fH.append(el('span', 'muted', 'Масштаб шрифта'), fTag);
-    const fRng = el('input'); fRng.type = 'range'; fRng.min = '85'; fRng.max = '130'; fRng.step = '5'; fRng.value = String(u.font_scale);
-    fRng.oninput = () => { u.font_scale = Number(fRng.value); fTag.textContent = `${fRng.value}%`; applyUiSettings(); };
-    fRow.append(fH, fRng);
-
-    const oRow = el('div', 'slider-row');
-    const oTag = el('span', 'tag', `${u.bubble_opacity}%`);
-    const oH = el('div', 'row'); oH.append(el('span', 'muted', 'Непрозрачность облачков'), oTag);
-    const oRng = el('input'); oRng.type = 'range'; oRng.min = '70'; oRng.max = '100'; oRng.step = '2'; oRng.value = String(u.bubble_opacity);
-    oRng.oninput = () => { u.bubble_opacity = Number(oRng.value); oTag.textContent = `${oRng.value}%`; };
-    oRow.append(oH, oRng);
-
-    card.append(
-      fRow,
-      oRow,
-      mkSelect('Позиция кнопки TownWhisper в игре', u.hud_position, [
-        ['mid_left', 'Слева по центру'],
-        ['top_left', 'Слева сверху'],
-        ['bottom_left', 'Слева снизу'],
-        ['top_right', 'Справа сверху'],
-        ['hidden', 'Скрыть кнопку (только Ctrl+Shift+T)'],
-      ], (v) => { u.hud_position = v; }),
-      mkSelect('Эффекты эмоций в облачках', u.effects_mode, [
-        ['full', 'Полные эффекты и анимации'],
-        ['subtle', 'Деликатные (без тряски)'],
-        ['off', 'Отключить эффекты'],
-      ], (v) => { u.effects_mode = v; }),
-      mkToggle('Показывать облако внутренних мыслей сима', u.show_thoughts, (v) => { u.show_thoughts = v; applyUiSettings(); })
-    );
 
     const saveUiBtn = el('button', 'btn', 'Сохранить настройки интерфейса');
     saveUiBtn.disabled = Boolean(state.studioReady && !state.uiLoaded);
@@ -1184,7 +1274,11 @@ function renderSettings() {
     frag.append(card);
   } else if (state.settingsSubTab === 'llm') {
     const card = el('div', 'card');
-    card.append(el('h3', '', 'Настройки нейросети (LLM)'));
+    const stText = state.serverStatus === 'offline' ? 'Нет связи' : state.session ? 'Подключён к игре' : 'Сервер онлайн (ожидание игры)';
+    card.append(
+      el('h3', '', 'Сервер LLM и диагностика'),
+      el('p', 'muted', `Состояние: ${stText}${state.lastCheckedAt ? ' · Проверено: ' + state.lastCheckedAt : ''}`)
+    );
     const rtLoading = Boolean(state.studioReady && !state.runtime);
     if (rtLoading) card.append(el('p', 'muted', 'Загрузка текущих настроек с сервера...'));
     const mIn = el('input'); mIn.type = 'text'; mIn.value = rt.model || ''; mIn.oninput = () => { rt.model = mIn.value; };
@@ -1283,11 +1377,51 @@ function render() {
   else content = renderSettings();
   $view.replaceChildren(content);
   renderInspector();
+  updateDynamicIsland();
+}
+
+function updateDynamicIsland() {
+  if (!$island) return;
+  const pendingInv = (state.coopRoom?.invites || []).find(
+    (i) => i.status === 'pending' && i.to_player_id === (state.coopMemberId || state.playerId)
+  );
+  if (pendingInv) {
+    $island.dataset.kind = 'invite';
+    $island.textContent = `Приглашение от ${pendingInv.from_sim_name}`;
+    $island.onclick = () => navigate('coop');
+    return;
+  }
+  if (state.serverStatus === 'offline') {
+    $island.dataset.kind = 'error';
+    $island.textContent = 'Нет связи с сервером · нажми для проверки';
+    $island.onclick = () => pollState();
+    return;
+  }
+  if (state.coopRoom) {
+    $island.dataset.kind = 'ok';
+    const onCount = (state.coopRoom.players || []).filter((p) => p.online).length;
+    $island.textContent = `Кооп ${state.coopRoom.invite_code} · онлайн: ${onCount}`;
+    $island.onclick = () => navigate('coop');
+    return;
+  }
+  let draftCount = 0;
+  for (const v of state.drafts.values()) if (String(v || '').trim()) draftCount++;
+  if (draftCount > 0) {
+    $island.dataset.kind = 'ok';
+    $island.textContent = `Неотправленных черновиков: ${draftCount}`;
+    $island.onclick = () => navigate('chats');
+    return;
+  }
+  $island.dataset.kind = state.session ? 'ok' : '';
+  $island.textContent = state.session ? `Активный сим: ${state.session.actor_name}` : 'Сервер онлайн · Ожидание The Sims 4';
+  $island.onclick = () => navigate(state.session ? 'chats' : 'settings');
 }
 
 async function pollState() {
   try {
     const data = await api('/v1/phone/state');
+    state.serverStatus = 'connected';
+    state.lastCheckedAt = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const prevStudioReady = state.studioReady;
     state.modelEnabled = Boolean(data.model_enabled);
     state.studioReady = Boolean(data.studio_ready);
@@ -1321,8 +1455,11 @@ async function pollState() {
     } else {
       renderInspector();
     }
+    updateDynamicIsland();
   } catch (_) {
+    state.serverStatus = 'offline';
     $signal.classList.remove('online');
+    updateDynamicIsland();
   }
 }
 

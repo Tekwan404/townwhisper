@@ -49,6 +49,7 @@ package
         private var activePage:Sprite;
         private var handset:Sprite;
         private var shell:Shape;
+        private var island:PhoneIsland;
         private var displayArea:Sprite;
         private var homeScreen:Sprite;
         private var clock:TextField;
@@ -145,6 +146,12 @@ package
             if (isOpen() && mounted.clock) mounted.clock.text = value;
         }
 
+        public static function pushIsland(kind:String, title:String, cmd:String = "", arg:String = ""):void
+        {
+            if (isOpen() && mounted.island)
+                mounted.island.notify(kind, title, cmd, arg);
+        }
+
         public static function refreshAppearance():void
         {
             if (!isOpen()) return;
@@ -190,7 +197,11 @@ package
             displayArea.y = PhoneBody.SCREEN_TOP;
             displayArea.scrollRect = new Rectangle(0, 0, MessengerVisuals.WIDTH, MessengerVisuals.HEIGHT);
             handset.addChild(displayArea);
-            clock = MessengerVisuals.label(handset, gameClock, 21, 2, 85, 13, INK);
+            clock = MessengerVisuals.label(handset, gameClock, 21, 2, 70, 13, TownwhisperTheme.INK_COLOR);
+            island = new PhoneIsland();
+            island.x = 96;
+            island.y = 2;
+            handset.addChild(island);
             var close:Sprite = TownwhisperTheme.button(handset, 335, 3, 29, 19, function():void { closePhone(); });
             centeredText(close, "×", 1, -2, 27, 16);
             var home:Sprite = TownwhisperTheme.button(handset, 128, 595, 124, 19, goHome, false, 0x202B2C);
@@ -324,6 +335,8 @@ package
             HudConversation.phoneDetached(content);
             HudPhoneContacts.phoneDetached(content);
             TownwhisperInGamePanels.phoneDetached(content);
+            TownwhisperNavigation.clear();
+            if (island) { island.dispose(); island = null; }
             CommunicationManager.PostServerCommand("townwhisper.phone_home", "home");
             clearDisplay();
             if (layoutStage)
@@ -382,7 +395,7 @@ package
             if (home) drawHome();
             else
             {
-                label(homeScreen, navTitle, 20, 49, 2.4, INK, 289);
+                label(homeScreen, navTitle, 20, 49, 2.4, TownwhisperTheme.INK_COLOR, 289);
                 drawActions(section);
             }
             if (motion) MessengerVisuals.animate(homeScreen, 9);
@@ -402,12 +415,12 @@ package
             border.graphics.lineStyle(1, TownwhisperTheme.EDGE, .7);
             border.graphics.drawRect(0, 0, 295, 110);
             hero.addChild(border);
-            label(hero, "Townwhisper", 12, 21, 2.35, INK, 246);
+            label(hero, "Townwhisper", 12, 21, 2.35, TownwhisperTheme.INK_COLOR, 246);
             var inboxSize:String = unreadCount ? "Непрочитанных: " + unreadCount : "Входящие";
-            label(hero, inboxSize, 15, 60, 1.25, GOLD, 188);
-            pill(17, 127, 105, 30, "Оформление", openAppearance);
-            pill(130, 127, 86, 30, quiet ? "Без звука" : "Со звуком", toggleSilence);
-            pill(224, 127, 87, 30, "Сервис", function():void {
+            label(hero, inboxSize, 15, 60, 1.25, TownwhisperTheme.GOLD_COLOR, 188);
+            pill(17, 123, 105, 26, "Оформление", openAppearance);
+            pill(128, 123, 88, 26, quiet ? "Без звука" : "Со звуком", toggleSilence);
+            pill(222, 123, 89, 26, "Сервис", function():void {
                 CommunicationManager.PostServerCommand("townwhisper.status");
             });
             nativeAppBar();
@@ -451,24 +464,24 @@ package
         private function nativeAppBar():void
         {
             var apps:Array = [
-                ["feed", "Лента", 56],
-                ["tree", "Связи", 56],
-                ["sim", "Перс.", 58],
-                ["coop", "Кооп", 56],
-                ["ui_config", "Таймеры", 68]
+                ["feed", "Лента"],
+                ["tree", "Связи"],
+                ["memory", "Память"],
+                ["sim", "Персонаж"],
+                ["coop", "Кооп"],
+                ["ui_config", "Настройки"]
             ];
-            var bx:Number = 12;
             for (var i:int = 0; i < apps.length; i++)
             {
+                var col:int = i % 3;
+                var row:int = int(i / 3);
                 var kind:String = apps[i][0];
                 var title:String = apps[i][1];
-                var w:Number = apps[i][2];
-                (function(targetKind:String, btnX:Number, btnW:Number, btnTitle:String):void {
-                    pill(btnX, 163, btnW, 27, btnTitle, function():void {
+                (function(targetKind:String, btnX:Number, btnY:Number, btnTitle:String):void {
+                    pill(btnX, btnY, 96, 25, btnTitle, function():void {
                         CommunicationManager.PostServerCommand("townwhisper.phone_home", targetKind);
                     });
-                })(kind, bx, w, title);
-                bx += w + 3;
+                })(kind, 14 + col * 102, 154 + row * 28, title);
             }
         }
 
@@ -479,7 +492,7 @@ package
             var isMessenger:Boolean = category != null && (/^(общение|социальное|social|communication|chat)$/i.test(title) ||
                 String(Object(category).CategoryInfo.key) == "105919");
             var messageLabel:TextField;
-            var tile:Sprite = widget(20 + (slot % 3) * 98, 198 + int(slot / 3) * 95, 91, 88,
+            var tile:Sprite = widget(20 + (slot % 3) * 98, 214 + int(slot / 3) * 84, 91, 78,
                                      TILE_COLORS[index % TILE_COLORS.length],
                                      function():void {
                                          if (isMessenger)

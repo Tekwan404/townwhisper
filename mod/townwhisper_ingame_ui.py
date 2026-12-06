@@ -103,11 +103,61 @@ def _encode_hud_budgeted(kind, *fields):
     return encode_hud(HUD_DIALOGUE_PREFIX, kind, *(str(f) for f in fields))
 
 
+def chunk_hud_v2_frames(target_kind, rev, req_id, payload_fields, max_bytes=2046):
+    escaped = [str(f).replace("\t", " ") for f in payload_fields]
+    full_text = "\t".join(escaped)
+    safe_chunks = []
+    # Reserve worst-case header overhead for v2|<kind>|<rev>|<req>|<idx>|<cnt>|
+    header_budget = len("v2|{}|{}|{}|99|99|".format(target_kind, rev, req_id).encode("utf-8")) + 16
+    raw_cap = max(128, (max_bytes - header_budget) // 2)
+    pos = 0
+    if not full_text:
+        safe_chunks.append("")
+    while pos < len(full_text):
+        piece = full_text[pos:pos + raw_cap]
+        while piece:
+            probe_header = "v2|{}|{}|{}|99|99|".format(target_kind, rev, req_id)
+            esc_piece = piece.replace("%", "%25").replace("|", "%7C").replace("\0", "\ufffd")
+            if len((probe_header + esc_piece).encode("utf-8")) <= max_bytes:
+                break
+            piece = piece[:max(1, len(piece) - 40)]
+        safe_chunks.append(piece)
+        pos += len(piece)
+    total = len(safe_chunks)
+    frames = []
+    for idx, chunk in enumerate(safe_chunks):
+        frames.append(_encode_hud_budgeted("v2", target_kind, str(rev), str(req_id), str(idx), str(total), chunk))
+    return frames
+
+
 def _send_hud(actor, zone, kind, *fields):
     if actor is None or zone is None:
         return False
     frame = _encode_hud_budgeted(kind, *fields)
     return send_widget_frame(actor, frame, lambda: current(actor, zone), HUD_DIALOGUE_PREFIX)
+
+
+def _send_hud_chunked(actor, zone, target_kind, rev, req_id, *payload_fields):
+    if actor is None or zone is None:
+        return False
+    frames = chunk_hud_v2_frames(target_kind, rev, req_id, payload_fields)
+    ok = True
+    for frame in frames:
+        if not send_widget_frame(actor, frame, lambda: current(actor, zone), HUD_DIALOGUE_PREFIX):
+            ok = False
+    return ok
+
+
+def push_island(actor, zone, kind, title, cmd="", arg=""):
+    return _send_hud(
+        actor,
+        zone,
+        "island_v1",
+        _sanitize_field(kind, 16),
+        _sanitize_field(title, 60),
+        _sanitize_field(cmd, 48),
+        _sanitize_field(arg, 48),
+    )
 
 
 def _capture_context(kind="", sim_id="", back_to=None):
@@ -763,10 +813,12 @@ def _coop_poll_tick(_alarm):
                 if latest["message_id"] != _coop_state["last_msg_id"]:
                     _coop_state["last_msg_id"] = latest["message_id"]
                     if latest.get("sender_player_id") != member_id and latest.get("mode") != "system":
+                        push_island(actor, zone, "message", "{}: {}".format(latest.get("sender_name", ""), latest.get("body", ""))[:44], "townwhisper.coop", "open")
                         show_native_notice(actor, actor, "Кооп · " + latest.get("sender_name", ""), latest.get("body", ""))
             invites = [i for i in (st.get("invites") or []) if i.get("status") == "pending" and i.get("to_player_id") == member_id]
             if invites and invites[0]["invite_id"] != _coop_state["last_invite_id"]:
                 _coop_state["last_invite_id"] = invites[0]["invite_id"]
+                push_island(actor, zone, "invite", "Приглашение от {}".format(invites[0].get("from_sim_name", ""))[:44], "townwhisper.coop", "open")
                 show_native_notice(actor, actor, "Кооп · Приглашение",
                                    "{}: {}".format(invites[0].get("from_sim_name", ""), invites[0].get("note") or invites[0].get("kind", "")))
             if _panel_state.get("kind") == "coop_v1":
@@ -1015,3 +1067,106 @@ def cmd_coop(action: str = "open", arg1: str = "", arg2: str = "", _connection=N
         return
 
     refresh_room()
+
+
+# ==================== 6. IN-GAME MEMORY V2 SCREEN ====================
+def _send_memory_frame(actor, zone, sim_id, sim_label, filter_kind, items, state="ready", status_msg=""):
+    rows = []
+    for item in (items or [])[:4]:
+        mid = _sanitize_field(item.get("memory_id", ""), 40)
+        kind = _sanitize_field(item.get("kind", "dialogue"), 20)
+        pinned = "1" if item.get("pinned") else "0"
+        summary = _sanitize_field(item.get("summary", ""), 95)
+        rows.append("~".join((mid, kind, pinned, summary)))
+    packed = _fit_utf8(";".join(rows), 1550)
+    return _send_hud_chunked(
+        actor,
+        zone,
+        "memory_v1",
+        _panel_state["rev"],
+        "mem-" + str(_panel_state["rev"]),
+        str(sim_id),
+        _sanitize_field(sim_label, 40),
+        filter_kind or "all",
+        packed,
+        state,
+        _sanitize_field(status_msg, 120),
+    )
+
+
+@sims4.commands.Command("townwhisper.memory", command_type=sims4.commands.CommandType.Live)
+def cmd_memory(action: str = "open", sim_id_arg: str = "", extra: str = "", _connection=None):
+    target_sim, target_name = _resolve_target_sim(sim_id_arg)
+    if target_sim is None:
+        return
+    sid_str = str(target_sim.sim_id)
+    sim_label = target_name or ("Сим " + sid_str)
+    ctx = _capture_context("memory_v1", sid_str)
+    if ctx is None:
+        return
+    actor, zone, branch, _ = ctx
+    if branch is None:
+        _send_memory_frame(actor, zone, sid_str, sim_label, "all", [], state="empty", status_msg="Сохраните игру, чтобы открыть память V2.")
+        return
+
+    token = read_local_token()
+    if not valid_token(token):
+        _send_memory_frame(actor, zone, sid_str, sim_label, "all", [], state="error", status_msg="Локальный ключ сервера не найден [NET-03].")
+        return
+
+    filter_kind = extra if (action == "open" and extra in ("all", "manual", "dialogue", "reflection")) else "all"
+    _send_memory_frame(actor, zone, sid_str, sim_label, filter_kind, [], state="loading", status_msg="Загрузка памяти…")
+
+    def fetch_list(status_msg=""):
+        path = "/v1/studio/memories/{}?branch_id={}&kind={}".format(sid_str, _effective_branch(branch), filter_kind)
+
+        def on_loaded(res):
+            if not _is_panel_valid(ctx, expected_sim_id=sid_str):
+                return
+            entries = (res or {}).get("memories") or []
+            _send_memory_frame(actor, zone, sid_str, sim_label, filter_kind, entries, state="ready" if entries else "empty", status_msg=status_msg)
+
+        service_request(
+            actor,
+            path,
+            None,
+            token,
+            lambda: _is_panel_valid(ctx, expected_sim_id=sid_str),
+            on_loaded,
+            timeout=8,
+            transport=lambda _d, auth: get_json(path, auth),
+            on_error=lambda reason: _send_memory_frame(actor, zone, sid_str, sim_label, filter_kind, [], state="error", status_msg=_error_text(reason)),
+        )
+
+    if action == "pin" and ":" in extra:
+        mid, flag = extra.split(":", 1)
+        path = "/v1/studio/memories/{}/pin".format(mid)
+        service_request(
+            actor,
+            path,
+            {"branch_id": _effective_branch(branch), "pinned": flag == "1"},
+            token,
+            lambda: _is_panel_valid(ctx, expected_sim_id=sid_str),
+            lambda _res: fetch_list("Закреплено" if flag == "1" else "Откреплено"),
+            timeout=6,
+            transport=lambda data, auth: request_json("PATCH", path, data, auth),
+            on_error=lambda reason: _send_memory_frame(actor, zone, sid_str, sim_label, filter_kind, [], state="error", status_msg=_error_text(reason)),
+        )
+        return
+
+    if action == "delete" and extra:
+        path = "/v1/studio/memories/{}?branch_id={}".format(extra, _effective_branch(branch))
+        service_request(
+            actor,
+            path,
+            None,
+            token,
+            lambda: _is_panel_valid(ctx, expected_sim_id=sid_str),
+            lambda _res: fetch_list("Воспоминание исключено из контекста"),
+            timeout=6,
+            transport=lambda _d, auth: request_json("DELETE", path, None, auth),
+            on_error=lambda reason: _send_memory_frame(actor, zone, sid_str, sim_label, filter_kind, [], state="error", status_msg=_error_text(reason)),
+        )
+        return
+
+    fetch_list()
