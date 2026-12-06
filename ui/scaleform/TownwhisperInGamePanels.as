@@ -620,7 +620,7 @@ package
             var durSec:int = fields.length > 3 ? int(fields[3]) : 12;
             var fontScale:int = fields.length > 4 ? int(fields[4]) : 100;
             var opacity:int = fields.length > 5 ? int(fields[5]) : 96;
-            var hudPos:String = fields.length > 6 ? String(fields[6]) : "mid_left";
+            var hudPos:String = fields.length > 6 ? String(fields[6]) : "bottom_right";
             var fxMode:String = fields.length > 7 ? String(fields[7]) : "full";
             var showThoughts:Boolean = fields.length > 8 ? (fields[8] == "1") : true;
             var state:String = fields.length > 9 ? String(fields[9]) : "ready";
@@ -755,7 +755,8 @@ package
                 ["top_left", "Слева верх", 32, y + 20],
                 ["mid_left", "Слева центр", 32, y + 74],
                 ["bottom_left", "Слева низ", 32, y + 128],
-                ["top_right", "Справа верх", PHONE_W - 144, y + 20]
+                ["top_right", "Справа верх", PHONE_W - 144, y + 20],
+                ["bottom_right", "Справа низ", PHONE_W - 144, y + 128]
             ];
             for (var a:int = 0; a < anchors.length; a++)
             {
@@ -771,7 +772,7 @@ package
             MessengerVisuals.label(content, "Скрыть кнопку HUD", 24, y + 10, 224, 13, TownwhisperTheme.INK_COLOR, false, true);
             MessengerVisuals.label(content, "Меню доступно по Ctrl+Shift+T", 24, y + 29, 232, 11, TownwhisperTheme.MUTED_COLOR);
             TownwhisperComponents.toggleSwitch(content, PHONE_W - 68, y + 15, hudPos == "hidden", function(hideNow:Boolean):void {
-                CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "hud_position", hideNow ? "hidden" : "mid_left");
+                CommunicationManager.PostServerCommand("townwhisper.ui_config", "set", "hud_position", hideNow ? "hidden" : "bottom_right");
             });
         }
 

@@ -95,6 +95,8 @@ class TestScaleformAndBuildArtifacts(unittest.TestCase):
         self.assertIn("dchunk", hud_as)
         self.assertIn("ConversationSteerBar", hud_as)
         self.assertIn("speech_meta", hud_as)
+        self.assertIn("pie_ring_v1", hud_as)
+        self.assertIn("TownwhisperPieRing", hud_as)
         phone_js = (ROOT / "ui" / "phone" / "phone.js").read_text(encoding="utf-8")
         self.assertIn("memory-map-svg", phone_js)
         self.assertIn("unsaved-bar", phone_js)
@@ -116,7 +118,11 @@ class TestScaleformAndBuildArtifacts(unittest.TestCase):
             body = raw[8:]
         for symbol in (
             b"TownwhisperInGamePanels",
+            b"TownwhisperPieRing",
+            b"pie_ring_v1",
             b"TownwhisperComponents",
+            b"toyAppIcon",
+            b"drawLightCard",
             b"TownwhisperNavigation",
             b"PhoneIsland",
             b"ConversationSteerBar",

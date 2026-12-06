@@ -352,7 +352,7 @@ package
             var frameHeight:Number = PhoneBody.HEIGHT;
             var ratio:Number = TownwhisperTheme.sizeRatio(TownwhisperTheme.phoneSize);
             var fit:Number = Math.min(ratio, stage.stageWidth * ratio * .28 / (frameWidth * horizontalScale),
-                                     stage.stageHeight * ratio * .56 / (frameHeight * verticalScale),
+                                     stage.stageHeight * ratio * .60 / (frameHeight * verticalScale),
                                      (bottom - SCREEN_MARGIN) / (frameHeight * verticalScale));
             if (fit <= 0) return;
             scaleX = scaleY = fit;

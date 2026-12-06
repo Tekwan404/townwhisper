@@ -19,7 +19,7 @@ APPEARANCE_FIELDS = {
 UI_DISPLAY_ENUMS = {
     "dialogue_size": ("compact", "standard", "wide", "large"),
     "bubble_duration_mode": ("auto", "fixed", "manual"),
-    "hud_position": ("top_left", "mid_left", "bottom_left", "top_right", "hidden"),
+    "hud_position": ("top_left", "mid_left", "bottom_left", "top_right", "bottom_right", "hidden"),
     "effects_mode": ("full", "subtle", "off"),
 }
 
@@ -56,7 +56,7 @@ DEFAULTS = {
     "bubble_duration_sec": 12,
     "font_scale": 100,
     "bubble_opacity": 96,
-    "hud_position": "mid_left",
+    "hud_position": "bottom_right",
     "effects_mode": "full",
 }
 

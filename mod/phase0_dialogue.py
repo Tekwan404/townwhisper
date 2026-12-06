@@ -605,9 +605,12 @@ def show_chat(
         return _composer is not None and _composer[0] == session and is_current_context(context)
 
     def fallback():
+        _restore_modal_pause()
         fallback_composer(session, sim_info, recipient, description)
 
-    if not show_game_composer(sim_info, session, sim_name(recipient), current, fallback, invitation_kind, default_style):
+    if show_game_composer(sim_info, session, sim_name(recipient), current, fallback, invitation_kind, default_style):
+        _pause_for_modal()
+    else:
         fallback()
     return True
 
@@ -642,6 +645,38 @@ def fallback_composer(session, actor, recipient, description):
 
 
 _last_composer_send = None
+_saved_clock_speed = None
+
+
+def _pause_for_modal():
+    global _saved_clock_speed
+    if _saved_clock_speed is not None:
+        return
+    try:
+        from clock import ClockSpeedMode
+        clk = services.game_clock_service()
+        if clk is None:
+            return
+        speed = clk.clock_speed
+        if speed != ClockSpeedMode.PAUSED:
+            _saved_clock_speed = speed
+            clk.set_clock_speed(ClockSpeedMode.PAUSED)
+    except Exception:
+        pass
+
+
+def _restore_modal_pause():
+    global _saved_clock_speed
+    if _saved_clock_speed is None:
+        return
+    prev = _saved_clock_speed
+    _saved_clock_speed = None
+    try:
+        clk = services.game_clock_service()
+        if clk is not None:
+            clk.set_clock_speed(prev)
+    except Exception:
+        pass
 
 
 @sims4.commands.Command("townwhisper.compose", command_type=sims4.commands.CommandType.Live)
@@ -664,6 +699,7 @@ def compose_chunk(command: str = "", _connection=None):
     _, actor, context, token, previous_operation_id, parts, invitation_kind, group, _ = _composer
     if not is_current_context(context) or action == "cancel":
         _composer = None
+        _restore_modal_pause()
         live = current_conversation(context)
         if live:
             live.close("composer_closed")
@@ -684,6 +720,7 @@ def compose_chunk(command: str = "", _connection=None):
         return
     _last_composer_send = session
     _composer = None
+    _restore_modal_pause()
     submit_prompt(actor, context, token, previous_operation_id, prompt, style, invitation_kind, group)
 
 

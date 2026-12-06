@@ -1,6 +1,10 @@
 from functools import wraps
 
 import services
+try:
+    import sims4.commands as _sims4_commands
+except ImportError:
+    _sims4_commands = None
 from interactions.base.immediate_interaction import ImmediateSuperInteraction
 from sims.sim import Sim
 from sims4.resources import Types
@@ -25,9 +29,65 @@ _CONTACT_ACTIONS = (
     HIGH_FIVE_INTERACTION_ID, UNDO_INTERACTION_ID, ERASE_INTERACTION_ID,
 )
 
+_PIE_RING_LABELS = (
+    (INTERACTION_ID, "Сказать"),
+    (GROUP_INTERACTION_ID, "Сказать группе"),
+    (WHISPER_INTERACTION_ID, "Шепнуть"),
+    (PROFILE_INTERACTION_ID, "Профиль"),
+    (MEMORY_INTERACTION_ID, "Память"),
+    (VISIT_INTERACTION_ID, "В гости"),
+    (DATE_INTERACTION_ID, "На свидание"),
+    (HUG_INTERACTION_ID, "Обнять"),
+)
+
+_pie_session = None
+
+
+def _pie_ring_select(command: str = "", _connection=None):
+    global _pie_session
+    from interactions.context import InteractionContext
+    from interactions.priority import Priority
+    from phase0_dialogue import show_native_notice
+    from townwhisper_branch import current_branch
+
+    if not _pie_session or "x" not in command:
+        return
+    key, _, raw_id = command.partition("x")
+    sess_key, actor, target, recipient, zone, branch, actions = _pie_session
+    if key != sess_key:
+        return
+    _pie_session = None
+    if services.active_sim_info() is not actor or services.current_zone() is not zone:
+        return
+    if current_branch(services) != branch or recipient.get_sim_instance() is not target:
+        show_native_notice(actor, actor, "Townwhisper", "Сим или ветка сохранения изменились [MENU-02].")
+        return
+    try:
+        tuning_id = int(raw_id)
+    except ValueError:
+        return
+    action = actions.get(tuning_id)
+    sim = actor.get_sim_instance()
+    if sim is None or action is None:
+        return
+    context = InteractionContext(sim, InteractionContext.SOURCE_PIE_MENU, Priority.High)
+    if not sim.push_super_affordance(action, target, context):
+        show_native_notice(actor, recipient, "Townwhisper", "Игра не приняла выбранное действие [MENU-03].")
+        return
+    log("PIE_CONTACT_SELECT", "Выбрано действие в круговом меню Townwhisper", str(action.guid64))
+
+
+if _sims4_commands is not None:
+    pie_ring_select = _sims4_commands.Command(
+        "townwhisper.pie_select", command_type=_sims4_commands.CommandType.Live
+    )(_pie_ring_select)
+else:
+    pie_ring_select = _pie_ring_select
+
 
 class OpenContactMenu(ImmediateSuperInteraction):
     def _run_interaction_gen(self, timeline):
+        from uuid import uuid4
         from interactions.context import InteractionContext
         from interactions.priority import Priority
         from ui.ui_dialog_picker import BasePickerRow, UiItemPicker
@@ -35,6 +95,7 @@ class OpenContactMenu(ImmediateSuperInteraction):
         from phase0_dialogue import localized, show_native_notice
         from townwhisper_branch import current_branch
 
+        global _pie_session
         sim, target = self.sim, self.target
         if not isinstance(target, Sim) or target is sim:
             return False
@@ -52,6 +113,41 @@ class OpenContactMenu(ImmediateSuperInteraction):
         if not actions:
             show_native_notice(actor, recipient, "Townwhisper", "Действия Townwhisper не загрузились [MENU-01].")
             return False
+
+        # Prefer native radial PieRing when HUD channel is ready
+        try:
+            from townwhisper_native_speech import dialogue_ready, send_widget_frame
+            from townwhisper_speech_wire import HUD_DIALOGUE_PREFIX, encode_hud
+            import phase0_dialogue as _p0_mod
+            _get_sim_name = getattr(_p0_mod, "sim_name", None)
+        except ImportError:
+            dialogue_ready = None
+
+        if dialogue_ready is not None and dialogue_ready():
+            ring_items = []
+            for tid, lbl in _PIE_RING_LABELS:
+                if tid in actions:
+                    ring_items.append("{}~{}".format(tid, lbl))
+            if ring_items:
+                key = uuid4().hex
+                _pie_session = (key, actor, target, recipient, zone, branch, actions)
+                display_name = (
+                    _get_sim_name(recipient)
+                    if callable(_get_sim_name)
+                    else (getattr(recipient, "first_name", "") or "Сим")
+                )
+                frame = encode_hud(
+                    HUD_DIALOGUE_PREFIX, "pie_ring_v1", key, str(recipient.sim_id),
+                    str(display_name)[:40], ";".join(ring_items),
+                )
+                if send_widget_frame(
+                    actor, frame,
+                    lambda: services.active_sim_info() is actor and services.current_zone() is zone,
+                    HUD_DIALOGUE_PREFIX,
+                ):
+                    log("PIE_CONTACT_OPEN", "Открыто круговое меню Townwhisper")
+                    return True
+                _pie_session = None
 
         picker = UiItemPicker.TunableFactory().default(actor, title=localized("Townwhisper"))
         context = InteractionContext(sim, InteractionContext.SOURCE_PIE_MENU, Priority.High)
